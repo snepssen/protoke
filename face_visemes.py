@@ -98,9 +98,11 @@ def word_visemes(word):
 
 
 def viseme_timeline(words, minimum_hold=0.055):
-    """``[(start, end, viseme), ...]`` covering every word, in order."""
+    """``[(start, end, viseme), ...]`` for the reliably timed words."""
     spans = []
     for word in words:
+        if not word.get("timing_reliable", True):
+            continue
         start = float(word["start"])
         end = max(float(word["end"]), start + minimum_hold)
         sequence = word_visemes(word.get("text", ""))
@@ -124,8 +126,8 @@ def viseme_timeline(words, minimum_hold=0.055):
     return spans
 
 
-def _vocal_keyframes(track, start, end):
-    """Mouth keys for singing the lyric sheet does not describe.
+def _vocal_keyframes(track, start, end, minimum_seconds=0.35):
+    """Mouth keys for passages without reliably timed lyrics.
 
     A yodel or a held note has no words to derive a shape from, so the shape
     comes from the sound itself: how far the mouth opens follows the level,
@@ -135,7 +137,10 @@ def _vocal_keyframes(track, start, end):
     if track is None or not track:
         return []
     keys = []
-    for segment_start, segment_end in track.segments(start, end):
+    for segment_start, segment_end in track.segments(
+            start, end, minimum_seconds=minimum_seconds):
+        segment_start = max(start, segment_start)
+        segment_end = min(end, segment_end)
         step = 1.0 / 14.0          # fast enough for a yodel's alternation
         keys.append((max(start, segment_start - ANTICIPATE_SECONDS),
                      VISEMES[REST]))
@@ -169,27 +174,36 @@ def mouth_keyframes(words, vocals=None, idle_after=IDLE_AFTER):
     * only after ``idle_after`` seconds does it hand over to the resting
       expression, which is what the caller draws instead.
 
-    ``vocals`` fills the gaps where the sheet is silent but the singer is not.
+    ``vocals`` fills the gaps where lyric timings are missing or uncertain.
     """
     spans = viseme_timeline(words)
     if not spans and vocals is None:
         return []
     rest = VISEMES[REST]
     keys = []
+    uncertain = [(word["start"], word["end"]) for word in words
+                 if not word.get("timing_reliable", True)]
+    gaps = []
     if spans:
         keys.append((max(0.0, spans[0][0] - ANTICIPATE_SECONDS), rest))
+        gaps.append((0.0, spans[0][0], 0.35))
 
     for index, (start, end, viseme) in enumerate(spans):
         keys.append(((start + end) / 2.0, VISEMES[viseme]))
         following = spans[index + 1] if index + 1 < len(spans) else None
         if following is None:
             keys.append((end + RELEASE_SECONDS, rest))
+            gaps.append((end, 1e9, 0.35))
             continue
         gap = following[0] - end
         if gap <= GLIDE_GAP:
+            if gap >= 0.08 and any(left < following[0] and right > end
+                                  for left, right in uncertain):
+                gaps.append((end, following[0], 0.08))
             # Inside a phrase: no key at all, so the mouth travels straight
-            # from this articulation to the next one.
+            # from this articulation to the next unless vocals fill the gap.
             continue
+        gaps.append((end, following[0], 0.35))
         if gap < idle_after:
             # Between phrases: close towards a ready position, then lead back
             # in early rather than waiting for the next word to arrive.
@@ -200,19 +214,11 @@ def mouth_keyframes(words, vocals=None, idle_after=IDLE_AFTER):
             keys.append((following[0] - ANTICIPATE_SECONDS, rest))
 
     if vocals is not None and vocals:
-        # Wordless singing lives in the gaps the sheet leaves behind.
-        bounds = [0.0] + [point for span in spans
-                          for point in (span[0], span[1])]
-        edges = sorted(set(bounds))
-        gaps = [(spans[i][1], spans[i + 1][0]) for i in range(len(spans) - 1)
-                if spans[i + 1][0] - spans[i][1] > GLIDE_GAP]
-        if spans:
-            gaps.insert(0, (0.0, spans[0][0]))
-            gaps.append((spans[-1][1], spans[-1][1] + 3600.0))
-        else:
-            gaps = [(0.0, 3600.0)]
-        for gap_start, gap_end in gaps:
-            keys.extend(_vocal_keyframes(vocals, gap_start, gap_end))
+        if not spans:
+            gaps.append((0.0, 1e9, 0.35))
+        for gap_start, gap_end, minimum_seconds in gaps:
+            keys.extend(_vocal_keyframes(
+                vocals, gap_start, gap_end, minimum_seconds))
 
     keys.sort(key=lambda key: key[0])
     return keys

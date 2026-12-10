@@ -117,6 +117,9 @@ def javascript_audit() -> list[str]:
 
 
 def tests_pass() -> bool:
+    # Running this file from scripts/ does not add the checkout to sys.path.
+    # Load modules from the audited tree even if another copy is installed.
+    sys.path.insert(0, str(ROOT))
     suite = unittest.defaultTestLoader.discover(str(ROOT / "tests"))
     return unittest.TextTestRunner(verbosity=1).run(suite).wasSuccessful()
 

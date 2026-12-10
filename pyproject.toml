@@ -52,9 +52,9 @@ protoke = "app:main"
 
 [tool.setuptools]
 py-modules = [
-  "app", "bootstrap", "face_audio", "face_expression", "face_matrix", "face_presets",
+  "app", "audio_visuals", "bootstrap", "face_audio", "face_expression", "face_matrix", "face_presets",
   "face_preview", "face_render", "face_shapes", "face_visemes",
-  "lyrics_align", "lyrics_engine", "platform_support", "track_assets",
+  "lyric_sync", "party_motion", "lyrics_align", "lyrics_engine", "platform_support", "render_usage", "track_assets",
   "video_effects", "video_formats", "json_to_srt",
 ]
 

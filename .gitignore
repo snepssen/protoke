@@ -62,3 +62,8 @@ voice-corpus-rode/
 Voice-beta-rode/
 from-deck/
 media/
+
+# Native macOS studio builds
+macos/.build/
+macos/.swiftpm/
+macos/dist/

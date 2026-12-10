@@ -303,6 +303,22 @@ class WordlessVocalTests(unittest.TestCase):
                      for i in range(40))
         self.assertGreater(opened, 0.4)
 
+    def test_uncertain_lyrics_follow_audio_and_resume_visemes(self):
+        levels = [0.0] * 100 + self.fluttering(2.0) + [0.0] * 100
+        track = self.track(levels, threshold=0.25)
+        anchors = [{"text": "before", "start": 0.5, "end": 1.0},
+                   {"text": "after", "start": 5.0, "end": 5.5}]
+        uncertain = {"text": "unrecognised", "start": 1.0, "end": 5.0,
+                     "timing_reliable": False}
+        words = [anchors[0], uncertain, anchors[1]]
+        self.assertEqual(face_visemes.viseme_timeline(words),
+                         face_visemes.viseme_timeline(anchors))
+        keys = face_visemes.mouth_keyframes(words, vocals=track)
+        self.assertGreater(face_visemes.mouth_at(keys, 2.5)[0].aperture, 0.4)
+        without_audio = face_visemes.mouth_keyframes(words)
+        self.assertEqual([key for key in keys if key[0] > 5.0],
+                         [key for key in without_audio if key[0] > 5.0])
+
     def test_a_vocal_stem_gets_a_lower_bar_than_a_full_mix(self):
         # A separated vocal only has to be audible; a full mix has to look
         # like a voice as well.
@@ -768,9 +784,9 @@ class FilterGraphTests(unittest.TestCase):
     def test_face_sits_after_the_visual_treatment(self):
         graph, _ = video_effects.build_filter_graph(
             video_formats.VIDEO_FORMATS["landscape"], "lyrics.ass",
-            {"visualMode": "party", "waveform": "off"}, bpm=120,
+            {"visualMode": "party", "waveform": "off"}, party_commands="party.cmd",
             face_path="face.ass")
-        self.assertLess(graph.index("hue="), graph.index("face.ass"))
+        self.assertLess(graph.index("blend@party"), graph.index("face.ass"))
 
     def test_graph_is_unchanged_without_a_face(self):
         graph, _ = video_effects.build_filter_graph(

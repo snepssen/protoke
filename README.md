@@ -1,27 +1,20 @@
 # Protoke
 
-**[The page →](https://snepssen.github.io/protoke/)** · what it renders, the timing model, and the downloads.
+Turn audio and artwork into karaoke or narration videos with word-by-word
+lyrics, a beat-reactive equaliser, or an animated protogen visor.
+Render in 1920 × 1080 landscape or 1080 × 1920 portrait.
 
-*proto* + *karaoke*.
+Protoke runs locally. macOS has a native SwiftUI studio. Windows and Linux
+use the local web studio. The command-line renderer runs on all three.
 
-Turn an audio track, cover image, and word timings into a karaoke video with
-burned-in lyrics and an animated protogen-style visor face that mouths the
-words. Choose landscape (1920x1080) for desktop/YouTube or portrait
-(1080x1920) for Shorts and Reels.
+![Protoke’s macOS lyric editor showing a selected word on a shared waveform and timing timeline](docs/img/ui-sync.png)
 
-The face is the reason this exists, but it is optional in both directions:
-turn it off for a plain karaoke render, or drop the lyrics and background and
-put the face alone on black over a narration track.
-
-Runs on macOS, Windows and Linux.
-
-**[Project page →](https://snepssen.github.io/protoke/)** — a 28-second clip of
-what it renders, the face animating from the renderer's own exported geometry,
-and screenshots of the interface.
+[See the demo and the rest of the studio](https://snepssen.github.io/protoke/#app).
 
 ## Requirements
 
 - Python 3.10 or newer
+- macOS 14 or later and Swift 6 to build the native Mac app
 - ffmpeg built with the `subtitles`/libass filter. On macOS that is
   Homebrew's `ffmpeg-full`: plain `ffmpeg` no longer has libass.
 - A transcription engine, or an existing timed JSON file beside each track
@@ -31,9 +24,8 @@ whatever is missing before the app opens, and the default answer is yes.
 It never runs `sudo`: on apt, dnf and pacman it prints the ffmpeg command for
 you to run. `python3 bootstrap.py` asks again at any time.
 
-The rendering, alignment, face and ASS-generation modules use only Python's
-standard library. Every dependency is confined to an optional transcription
-engine.
+The renderer uses FFmpeg and Python. Transcription and vocal separation
+engines are optional when you provide the prepared assets they produce.
 
 ## Setup
 
@@ -52,45 +44,29 @@ because it pulls PyTorch, around a gigabyte.
 
 ## Start
 
-Double-click `Start Protoke.command` (macOS), run `start.bat`
-(Windows), or:
+On macOS 14 or later, double-click `Start Protoke.command` or run
+`./start.sh`. The launcher checks the render dependencies, builds the
+SwiftUI app and opens `macos/dist/Protoke.app`. Building requires a Swift 6
+toolchain. To rebuild with dependencies already installed, run:
 
 ```sh
-./start.sh
+./macos/build.sh --open
 ```
 
-The app opens in a desktop window when `pywebview` is installed, and in your
-browser otherwise — `--browser` forces the browser. Either way it is a
-token-protected page on `127.0.0.1`; the token changes every run, so use the
-page the app opens rather than typing the bare address.
+The Mac studio covers file selection, video styling, manual lyric timing and
+export. It uses a portable Swift package for the studio API and timing model,
+and starts the existing Python and FFmpeg engine on a private loopback port.
+The app bundle includes the engine source and uses the Python interpreter and
+FFmpeg installation on your Mac.
 
-**Why a webview and not Electron.** The interface is already a local web page
-and the backend is already Python, so a desktop shell only has to supply a
-window. pywebview uses the operating system's own webview: a couple of
-megabytes, one toolchain, one codebase. Electron would ship Node and Chromium
-*alongside* Python — two runtimes for one app, and a couple of hundred
-megabytes per platform. A native Swift shell would be macOS only, which is the
-opposite of the point.
+Windows (`start.bat`) and Linux (`./start.sh`) use the web interface. To
+open that interface on Mac, run `./start.sh --browser`. The command-line
+render workflow is available through `python3 app.py` on all three platforms.
 
-The interface itself stays about the video. The face has its own configurator
-(**Configure…** in the Face panel, with Look, Motion and Shape tabs), and
-transcription and vocal separation live under **Settings**, because neither is
-something you change per render.
-
-File chooser dialogs use the platform's native picker, falling back to Tk. On a
-desktop with neither — a headless Linux box, or one without `python3-tk` — the
-app asks for a typed path instead and resolves it the same way.
-
-Select a single file or a folder. Matching artwork and lyrics are selected
-automatically, so their rows turn green when the track is ready; those controls
-remain available only when you want an override. Choose an output folder if
-needed, set the format and lyric treatment, then create the video. A batch
-searches the chosen folder recursively and processes supported audio files
-sequentially.
-
-For each audio track, the app automatically finds sibling artwork and lyrics
-with the same logical filename. Punctuation and case do not need to match, so
+Add individual songs or a folder. The studio finds matching artwork and
+lyrics beside each audio file. Punctuation and case can differ, so
 `A04 Red Aura.wav` pairs with `A04 - Red Aura.png` and `A04 - Red Aura.md`.
+Choose fallback artwork for songs that share a background.
 
 Suno-style Markdown is cleaned for display without modifying the source file:
 the title, bracketed arrangement directions, Suno style tags, negative tags,
@@ -105,8 +81,8 @@ beside the landscape render.
 ## Transcription engines
 
 The tool has no built-in transcriber. `transcribe.probe()` reports which
-engines are installed and the app offers only those, so nothing is assumed
-about the machine it runs on. Automatic picks the best available.
+engines are installed. **Settings** shows which engine **Automatic** will use
+on your machine. Existing transcripts can be reused on any platform.
 
 | Engine | `--engine` | Platforms | Install |
 | --- | --- | --- | --- |
@@ -229,22 +205,17 @@ Eyes do not react to the music.
 
 ### The face editor
 
-The built-in expressions are a starting point, not a fixed menu. **Edit this
-face** in the Face panel opens a slider for every dial, with a looping preview
-beside them: the head moving, a blink, and the mouth travelling through a few
-articulations. Name it and save, and it joins the expression list and renders
-exactly as previewed.
+In the Mac studio, open **Look → Face & Audio → Edit Face**.
+Choose an expression and preview its placement, size and glow over the
+selected song's artwork. **Advanced shape** opens the eye, mouth and contour
+dials. Use **Save Face Preset** to reuse a shape and its head motion.
 
-The preview is drawn by the **renderer's own geometry**, sent frame by frame
-from the server rather than redrawn in the browser. A second implementation in
-JavaScript would drift from the first the moment either was touched, and an
-editor that lies about the result is worse than no editor.
+The preview uses the renderer's face geometry. **Render Preview** in Sync
+also includes the song audio, lyrics and selected motion effects.
 
 Saved faces live in the user configuration directory — `face-presets.json`,
-alongside the app's other settings rather than in the cache, because a cache is
-something you delete to reclaim disk and these are not. Every dial has a
-declared range, and what arrives from the browser is clamped to it: a preset
-that cannot be drawn is worse than one quietly brought back into bounds.
+alongside the app's other settings. The renderer clamps each dial to its
+supported range.
 
 ### Solid or matrix
 
@@ -357,11 +328,9 @@ identity, so re-rendering the same song in another colour does not pay for it
 again. `--keep-vocal-stem` also writes the vocal beside the track, where it is
 found directly from then on and can be used by other tools.
 
-Weights are never bundled. They download on first use and are cached, the same
-arrangement the transcription engines use. **This is the heaviest dependency in
-the tool** — `audio-separator` pulls PyTorch, around a gigabyte, with or
-without a GPU — which is why it is optional and why the full-mix estimate
-remains the default behaviour.
+Vocal separation is enabled by default when a separator is available. Model
+weights are downloaded on first use and cached. The full-mix estimate is
+available when separation is off or unavailable.
 
 Without any of it the estimate is honest but imperfect: on a busy mix it will
 occasionally mistake an instrument for a singer. `--no-separate-vocals` keeps
@@ -372,8 +341,12 @@ the estimate; `--no-face-vocals` turns the whole feature off.
 - **Colour** follows the sung-word colour unless you set it separately.
 - **Resting expression**, **placement** (upper, centre, lower), and **size** as
   a share of the frame.
-- **Neon bloom** and **follow wordless singing** toggle off, and **head
-  movement** scales from held still to lively.
+- **Follow vocal audio** drives the mouth through lyrics with uncertain timing
+  and through wordless singing. The affected lyrics stay visible without
+  per-word highlighting. Highlights and spelling-based mouth shapes resume
+  at the next reliably timed word.
+- **Neon bloom** toggles off, and **head movement** scales from held still to
+  lively.
 - The face **replaces the waveform equaliser** — selecting it turns the bars
   off, since the face carries the motion they used to.
 - It layers over Still, Ambient and Party Hard alike, and keeps its own colour
@@ -381,22 +354,68 @@ the estimate; `--no-face-vocals` turns the whole feature off.
 
 ## Motion and light
 
-- **Still** leaves the artwork clean and motionless.
-- **Ambient** adds slow cover drift and a shallow, fully fading edge glow.
-- **Party Hard** adds stronger movement and jumps the colour treatment once per
-  beat. Leave BPM empty to estimate it from the audio, or enter 40–240 BPM for
-  deterministic timing.
+- **Lyric treatment** includes Christmas, Halloween, Spring, Summer, Autumn,
+  Winter, and Rave palettes. Enable **Randomise active line colour** to vary
+  the active line within the palette while keeping the sung-word colour fixed.
+- **Motion & light** has independent controls for frame motion, edge lighting,
+  and hue shifts. Set the speed and strength of each. Leave Beat tempo on
+  Auto to follow tempo changes or set 40–240 BPM while the audio supplies
+  the beat offset.
+- **Frame motion** includes Beat bounce, Centre pulse, Gradient bloom, Outward
+  crest, Slow roll, Travelling wave, Edge stretch, and VHS slip. Choose one
+  or use **Shuffle** and tick the effects to include. Shuffle blends motions
+  over two beats. The crest travels through the whole frame with a soft
+  gradient, and a selected VHS slip plays once when there is a usable beat.
 
-Party Hard also exposes an **Extreme strobe** switch. This deliberately adds
-rapid full-frame flashes, RGB channel separation, spectrum trails, faster
-colour jumps, and a scrolling audio-reactive wash across the artwork. It is
+The **Extreme strobe** switch adds
+beat-aligned full-frame flashes, RGB channel separation, spectrum trails, and
+a scrolling audio-reactive wash across the artwork. It is
 off by default and carries an in-app photosensitivity warning because the
 result can trigger seizures. Any published output using it should include a
 prominent photosensitivity warning.
 
-The audio equaliser can be disabled or placed along the bottom or right edge.
-Its frequency bars are drawn from the real audio stream and remain behind the
-burned-in lyrics. It is unavailable while the face is on.
+The equaliser starts with bass at the centre, mirrored toward the edges.
+Logarithmic bands are balanced individually to keep mids and highs visible.
+The palette gives bass, melody, vocals, quiet bars and peaks their own
+colours. Peaks use the sung-word accent. The voice colour follows an isolated
+vocal when available and uses the vocal frequency range otherwise. Between
+lyric phrases, each detected beat sends a pulse from the centre of the
+mirrored equaliser toward both edges. Edge lighting adds moving perimeter
+strands and beat ripples. The artwork effects ease back in quiet sections.
+Bottom, right side and Off remain available. A face-enabled track uses the
+face in place of the equaliser.
+
+**Stats** shows locally recorded frame choices, effects shown, and frequently
+used looks. Save a look as a named preset and apply it to a new render.
+Only completed exports count toward the statistics.
+
+## Mac studio workflow
+
+1. **Files** accepts audio files and folders by drag and drop. Check each
+   song's artwork and lyric sheet, choose where exports will go, and enable
+   Face for the songs that need it.
+2. **Look** sets fonts, seasonal palettes, output format, equaliser, vocal
+   separation and motion. The preview uses the selected song and frame
+   shape. **Audition Effects** renders a short clip. Apply saved render
+   presets from Look or save frequently used looks from **Stats**.
+3. **Process** reuses a saved transcript or runs the selected engine, then
+   matches the lyric sheet and analyses the audio. **Stop Processing** stops
+   preparation. Resume or retry unfinished songs from Review.
+4. **Sync** puts waveform, playhead and words on one timeline. Play at **0.5×**
+   or **1×**. Drag a word to move it, trim either edge, or type the timestamps.
+   Selecting another word saves changes and recentres at your chosen zoom.
+   **Save & Next** and **Leave Untimed** record decisions in `<song>.sync.json`
+   beside the audio. **Render Preview** checks a short video before export.
+5. **Review & Export** shows each destination and track status. Resolve
+   existing-video conflicts with **Keep Both**, **Replace** or **Skip**.
+   Stop and resume export within the queue. Completed videos count toward
+   Stats.
+
+The local web studio follows the same Files, Look, Sync and Review stages.
+Its timing editor uses a waveform and word ruler.
+
+[Queue](docs/img/ui-main.png) · [Look](docs/img/ui-look.png) ·
+[Face editor](docs/img/ui-face.png) · [Review & Export](docs/img/ui-review.png)
 
 ## Correct lyrics
 
@@ -432,8 +451,8 @@ python3 app.py --render --audio song.wav --out song.mp4 \
 `--face-color` is optional; without it the face follows the sung-word colour.
 `--face-expression` takes any of `¬‿¬ ^_^ ^w^ o_o -_- ^o^ owo`,
 `--face-style matrix` draws it as an LED grid, `--face-motion` scales the head
-movement, `--no-face-glow` strips the bloom, and `--no-face-vocals` ignores
-singing that is not in the lyric sheet.
+movement, `--no-face-glow` strips the bloom, and `--no-face-vocals` disables
+audio-driven mouth movement between timed lyrics.
 
 Convert the simple MacWhisper word-list form to SRT with:
 

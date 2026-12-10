@@ -1,10 +1,33 @@
-  <p>The interface is a token-protected page on <code>127.0.0.1</code>. With <code>pywebview</code> installed it opens in the operating system's own webview — a couple of megabytes, rather than the couple of hundred an embedded browser costs — and in your default browser otherwise.</p>
+  <p class="lede">Protoke has a native SwiftUI studio on macOS and a local web studio on Windows and Linux. Add a folder of songs, set a look, check the timing, and export the batch on your own machine.</p>
 
-  <div class="shot"><img src="img/ui-main.png" alt="Protoke's main window: source and output panels on the left, and a live 1920x1080 preview frame on the right showing the visor face above five lines of lyrics with one word highlighted" loading="lazy" width="1800" height="1266"></div>
-  <p class="cap">The preview is a real layout at output resolution, with the title-safe area drawn as a guide. Changing a colour, a typeface or the line count redraws it immediately; nothing here needs a render to check.</p>
+  <figure class="shot">
+    <img src="img/ui-sync.png" alt="The Mac Sync workspace with a two-second waveform, an orange selected word, playback speeds and the Save and Next button" loading="lazy" width="2000" height="1280">
+    <figcaption class="cap">Sync lyrics against the waveform. Drag a word box, trim its edges, or type its times. Play at 0.5× or 1×. Selecting another word saves the edit and keeps your chosen zoom.</figcaption>
+  </figure>
 
-  <div class="shot"><img src="img/ui-face-shape.png" alt="The Face configurator's Shape tab: a live preview of the face above fourteen labelled sliders grouped into eyes, mouth and whole face" loading="lazy" width="1800" height="1266"></div>
-  <p class="cap">All fourteen dials, with the preview above them rendered by the same code that renders the video — so the shape on screen is the shape you will get, not an approximation drawn a second time in JavaScript. Saved faces become presets you can pick per track.</p>
-
-  <div class="shot"><img src="img/ui-settings.png" alt="The Settings sheet showing the transcription engine set to Parakeet ONNX, described as free and running on Windows, Linux and macOS, and vocal separation switched off" loading="lazy" width="1800" height="1266"></div>
-  <p class="cap">Transcription and separation live behind a probe: the app asks each engine whether it can actually run here and reports what it finds, rather than assuming. Vocal separation stays off by default because it pulls PyTorch — about a gigabyte — for an accuracy gain most tracks do not need.</p>
+  <div class="studio-shots">
+    <figure class="shot">
+      <img src="img/ui-main.png" alt="The Files stage with three songs, artwork and lyric attachments, and individual Face toggles" loading="lazy" width="2200" height="1580">
+      <figcaption class="cap"><strong>Files.</strong> Drop in a folder, check matches for artwork and lyrics, and choose which songs get a face.</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="img/ui-look.png" alt="The Look stage with the selected song in a landscape preview and lyric typography and colour controls" loading="lazy" width="2200" height="1580">
+      <figcaption class="cap"><strong>Look.</strong> Choose typography, a palette and the output frame. Audition motion and light on the selected song.</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="img/ui-motion.png" alt="The Motion and Light tab showing effect audition, frame motion, edge lighting, hue and equaliser controls" loading="lazy" width="2200" height="1580">
+      <figcaption class="cap"><strong>Motion &amp; Light.</strong> Tune frame movement, edge lighting and hue shifts independently. The effects follow the beat and ease back in quiet sections.</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="img/ui-review.png" alt="The Review and Export stage showing the destination, song readiness and the numbered export action" loading="lazy" width="2200" height="1580">
+      <figcaption class="cap"><strong>Review &amp; Export.</strong> Check filenames and readiness, resolve existing-file conflicts, and resume unfinished exports after a stop.</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="img/ui-face.png" alt="The Face editor previewing a blue visor over song artwork and lyrics, with expression and placement controls" loading="lazy" width="1120" height="1360">
+      <figcaption class="cap"><strong>Face editor.</strong> Check position and size over the artwork, dial in the shape, and save it as a preset.</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="img/ui-settings.png" alt="Render Settings showing the automatic transcription engine, FFmpeg and vocal separation availability" loading="lazy" width="1040" height="1000">
+      <figcaption class="cap"><strong>Settings.</strong> See which local tools are available. Reuse an existing transcript or process the song with an installed engine.</figcaption>
+    </figure>
+  </div>

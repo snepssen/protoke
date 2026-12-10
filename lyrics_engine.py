@@ -16,7 +16,9 @@ Accepted JSON shapes:
 """
 
 import json
+import random
 import re
+from itertools import groupby
 
 import video_formats
 
@@ -225,6 +227,15 @@ def build_ass(lines, colors, font="Arial Black",
     accent = hex_to_ass(colors.get("accent", "#FFD400"))
     active = hex_to_ass(colors.get("active", "#FFFFFF"))
     inactive = hex_to_ass(colors.get("inactive", "#8A99A8"))
+    choices = colors.get("active_choices")
+    active_choices = []
+    if isinstance(choices, (list, tuple)):
+        active_choices = list(dict.fromkeys(
+            hex_to_ass(colour) for colour in choices[:12]
+            if isinstance(colour, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", colour)
+        ))
+        active_choices = [colour for colour in active_choices
+                          if colour not in (accent, inactive)]
 
     out = [ASS_HEADER.format(
         play_res_x=video_width, play_res_y=video_height,
@@ -245,7 +256,14 @@ def build_ass(lines, colors, font="Arial Black",
     # very short phrase.
     pages = [lines[i:i + lines_per_page]
              for i in range(0, len(lines), lines_per_page)]
+    previous_colour = None
+    rng = random.Random(colors.get("seed"))
     for page_index, page in enumerate(pages):
+        line_colours = []
+        for _ in page:
+            eligible = [colour for colour in active_choices if colour != previous_colour]
+            previous_colour = rng.choice(eligible or active_choices) if active_choices else active
+            line_colours.append(previous_colour)
         previous_end = (pages[page_index - 1][-1]["end"]
                         if page_index else 0.0)
         show_from = max(previous_end, page[0]["start"] - page_lead)
@@ -256,11 +274,6 @@ def build_ass(lines, colors, font="Arial Black",
         else:
             show_until = page[-1]["end"] + hold
 
-        page_words = []
-        for line_index, line in enumerate(page):
-            page_words.extend((word, line_index, word_index)
-                              for word_index, word in enumerate(line["words"]))
-
         def draw_page(start, end, active_line, highlight=None):
             if lyric_position == "center":
                 first_y = round(video_height / 2 - gap * (len(page) - 1) / 2)
@@ -268,7 +281,7 @@ def build_ass(lines, colors, font="Arial Black",
                 first_y = inactive_y - gap * (len(page) - 1)
             for line_index, line in enumerate(page):
                 is_current = line_index == active_line
-                base_color = active if is_current else inactive
+                base_color = line_colours[line_index] if is_current else inactive
                 parts = []
                 for word_index, word in enumerate(line["words"]):
                     text = _esc(word["text"])
@@ -277,33 +290,38 @@ def build_ass(lines, colors, font="Arial Black",
                             f"{{\\c{accent}}}{text}{{\\c{base_color}}}")
                     else:
                         parts.append(text)
+                prefix = f"{{\\c{base_color}}}" if is_current and active_choices else ""
                 ev("Active" if is_current else "Inactive", start, end,
-                   first_y + line_index * gap, " ".join(parts))
+                   first_y + line_index * gap, prefix + " ".join(parts))
 
         cursor = show_from
         current_line = 0
-        for word, line_index, word_index in page_words:
-            if word["start"] > cursor:
-                draw_page(cursor, word["start"], current_line)
-            word_end = max(word["end"], word["start"] + 0.05)
-            draw_page(max(word["start"], cursor), word_end, line_index,
-                      (line_index, word_index))
-            current_line = line_index
-            cursor = word_end
+        for line_index, line in enumerate(page):
+            runs = groupby(enumerate(line["words"]),
+                           key=lambda item: (
+                               item[0] if item[1].get("timing_reliable", True)
+                               else None))
+            for word_index, run in runs:
+                timed = [word for _, word in run]
+                start, end = timed[0]["start"], timed[-1]["end"]
+                highlight = None
+                if word_index is not None:
+                    end = max(end, start + 0.05)
+                    highlight = (line_index, word_index)
+                if start > cursor:
+                    draw_page(cursor, start, current_line)
+                draw_page(max(start, cursor), end, line_index, highlight)
+                current_line = line_index
+                cursor = max(cursor, end)
         if show_until > cursor:
             draw_page(cursor, show_until, current_line)
 
     return "".join(out)
 
 
-def transcript_to_ass(json_path, ass_path, colors, font="Arial Black",
-                      size_mode="default", spacing="tight", smart=False,
-                      gap_break=1.2, line_count=5, lyric_position="lower",
-                      video_format="landscape"):
-    words, preset_lines = load_transcript(json_path)
-    if not words:
-        raise ValueError("No words found in transcript JSON")
-
+def display_layout(words, preset_lines, size_mode="default", spacing="tight",
+                   smart=False, gap_break=1.2, video_format="landscape"):
+    """Build the same reading lines and dimensions for the renderer and player."""
     if smart:
         if preset_lines:
             lens = sorted(len(" ".join(w["text"] for w in ln))
@@ -332,13 +350,50 @@ def transcript_to_ass(json_path, ass_path, colors, font="Arial Black",
     else:
         lines = group_lines(words, max_chars=max_chars, max_words=max_words,
                             gap_break=gap_break)
+    return lines, size_mode, active_size, inactive_size, gap
+
+
+def reading_baseline(profile, active_size, waveform):
+    baseline = profile["inactive_y"]
+    if waveform in ("center", "bottom"):
+        width, height = profile["width"], profile["height"]
+        bar_top = 0.935 * height - 0.105 * min(width, height)
+        baseline = min(baseline, round(bar_top - active_size * 0.55 - height * 0.012))
+    return baseline
+
+
+def transcript_to_ass(json_path, ass_path, colors, font="Arial Black",
+                      size_mode="default", spacing="tight", smart=False,
+                      gap_break=1.2, line_count=5, lyric_position="lower",
+                      video_format="landscape", waveform="off"):
+    words, preset_lines = load_transcript(json_path)
+    profile = video_formats.get_video_format(video_format)
+    lines, size_mode, active_size, inactive_size, gap = display_layout(
+        words, preset_lines, size_mode=size_mode, spacing=spacing, smart=smart,
+        gap_break=gap_break, video_format=video_format)
     doc = build_ass(lines, colors, font=font, active_size=active_size,
                     inactive_size=inactive_size, gap=gap,
                     video_width=profile["width"],
                     video_height=profile["height"],
-                    inactive_y=profile["inactive_y"],
+                    inactive_y=reading_baseline(profile, active_size, waveform),
                     lines_per_page=line_count,
                     lyric_position=lyric_position)
     with open(ass_path, "w", encoding="utf-8") as f:
         f.write(doc)
     return len(words), len(lines), size_mode
+
+
+def ass_excerpt(document, start, length):
+    """Clip dialogue events while retaining the original page layout and colours."""
+    out = []
+    for line in document.splitlines():
+        if line.startswith("Dialogue:"):
+            fields = line.split(",", 3)
+            low = max(0.0, _parse_clock(fields[1]) - start)
+            high = min(length, _parse_clock(fields[2]) - start)
+            if high - low < 0.01:
+                continue
+            fields[1:3] = [_ass_time(low), _ass_time(high)]
+            line = ",".join(fields)
+        out.append(line)
+    return "\n".join(out) + "\n"

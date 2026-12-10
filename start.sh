@@ -19,6 +19,9 @@ fi
 if ! "$PYTHON" bootstrap.py --check; then
   "$PYTHON" bootstrap.py || exit 1
 fi
+if [ "$(uname -s)" = "Darwin" ] && [ "$#" -eq 0 ]; then
+  exec ./macos/build.sh --open
+fi
 if [ -x ".venv/bin/python" ]; then
   exec .venv/bin/python app.py "$@"
 fi

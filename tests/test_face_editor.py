@@ -220,11 +220,9 @@ class InterfaceLayoutTests(unittest.TestCase):
     def test_the_tools_have_their_own_settings(self):
         self.assertIn('id="settingsModal"', self.markup)
         self.assertIn('id="openSettings"', self.markup)
-        # Neither of these is a per-render decision, so neither belongs on the
-        # main page.
-        for control in ('id="engine"', 'id="separationQuality"'):
-            head = self.markup[:self.markup.index('id="settingsModal"')]
-            self.assertNotIn(control, head, control)
+        head = self.markup[:self.markup.index('id="settingsModal"')]
+        self.assertNotIn('id="engine"', head)
+        self.assertIn('id="separationQuality"', head)
 
     def test_every_dial_lives_in_the_configurator(self):
         for host in ('id="eyeDials"', 'id="mouthDials"', 'id="faceDials"'):

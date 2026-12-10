@@ -1,23 +1,22 @@
-  <p class="lede">The rendering, alignment, face and subtitle code imports only the standard library. Every dependency belongs to an optional transcription or separation engine, so with a timed JSON file beside your track the tool runs with nothing installed at all.</p>
+  <p class="lede">Use Python 3.10+ and FFmpeg with libass subtitle support. The native Mac studio requires macOS 14+ and a Swift 6 toolchain.</p>
 
   <div class="install">
     <div class="cmd">
-      <div class="cmdhead"><span class="os">macOS · Linux</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; ./setup.sh">Copy</button></div>
+      <div class="cmdhead"><span class="os">macOS · Linux</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; ./start.sh">Copy</button></div>
       <pre><code>git clone https://github.com/snepssen/protoke.git
 cd protoke
-./setup.sh          # creates .venv, installs Parakeet
 ./start.sh</code></pre>
     </div>
     <div class="cmd">
-      <div class="cmdhead"><span class="os">Windows</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; setup.bat">Copy</button></div>
+      <div class="cmdhead"><span class="os">Windows</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; start.bat">Copy</button></div>
       <pre><code>git clone https://github.com/snepssen/protoke.git
 cd protoke
-setup.bat
 start.bat</code></pre>
     </div>
   </div>
 
-  <p class="cap">ffmpeg must be built with the <code>subtitles</code> (libass) filter — <code>brew install ffmpeg</code>, <code>winget install Gyan.FFmpeg</code>, or <code>apt install ffmpeg</code> all provide one.</p>
+  <p>On Mac, <code>Start Protoke.command</code> also builds and opens the app. Use Homebrew's <code>ffmpeg-full</code> for libass support. Run <code>./start.sh --browser</code> to use the web studio on Mac.</p>
+  <p>The launcher checks for missing tools. Add <code>--with-separation</code> to <code>setup.sh</code> or <code>setup.bat</code> to install vocal separation. Existing timed JSON files can take the place of transcription.</p>
 
   <div class="tablewrap">
   <table>
@@ -31,7 +30,7 @@ start.bat</code></pre>
     </tbody>
   </table>
   </div>
-  <p class="cap">Replacing MacWhisper was the point of the rewrite: it is macOS-only and paid, and the tool used to need it. Parakeet TDT through <code>onnx-asr</code> does the same job free on every desktop platform.</p>
+  <p class="cap">Protoke uses the best available transcription engine in Automatic mode. The ONNX Parakeet model supports all three desktop platforms and downloads on first use.</p>
 
   <div class="grid">
     <div class="card">

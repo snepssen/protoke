@@ -462,7 +462,7 @@ def build_face_ass(words, duration, colour="#4FE3F5", video_format="landscape",
                    vocals=None,
                    expression=face_expression.DEFAULT_EXPRESSION,
                    blink_every=face_expression.BLINK_EVERY, dials=None,
-                   blink_seed=20260906):
+                   blink_seed=20260906, checkpoint=None):
     """Return ``(ass_document, event_count, performance)`` for a whole track.
 
     An event is written when the pose changes, and in any case often enough
@@ -565,6 +565,8 @@ def build_face_ass(words, duration, colour="#4FE3F5", video_format="landscape",
     mouth_hint = 0
     steps = int(math.ceil(max(0.0, duration) / step)) + 1
     for index in range(steps):
+        if checkpoint is not None and index % 12 == 0:
+            checkpoint()
         time = index * step
         rest_blend = idleness(time)
         singing = rest_blend < 1.0

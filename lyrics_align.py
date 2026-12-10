@@ -164,8 +164,8 @@ def align_words(trans, ref_lines):
     ref_lines: list of correct lyric lines (strings)
 
     Returns (lines, stats) where lines = [[{'text','start','end'}, ...], ...]
-    following the reference's line structure, and every word carries a
-    timing derived from the transcription.
+    following the reference's line structure. Words with uncertain timings
+    carry display bounds and are marked for plain lyrics and audio-driven lips.
     """
     ref = []          # (word, line_index)
     for li, line in enumerate(ref_lines):
@@ -204,29 +204,46 @@ def align_words(trans, ref_lines):
             else:
                 row[j], brow[j] = left, 3
 
-    # traceback → for each ref word: matched transcription index or None
+    # traceback → for each ref word: reliable transcription index or None
     ref_map = [None] * n
-    trans_used = [False] * m
     i, j = m, n
     while i > 0 or j > 0:
         b = back[i][j]
         if b == 1:
-            if _sim(T[i - 1], R[j - 1]) >= 0.5:
+            if _sim(T[i - 1], R[j - 1]) >= 0.8:
                 ref_map[j - 1] = i - 1
-                trans_used[i - 1] = True
             i, j = i - 1, j - 1
         elif b == 2:
             i -= 1
         else:
             j -= 1
 
-    # build timed reference words; synthesize timings for unmatched runs
+    # A few matching tokens cannot time a mostly missed line. A jump across
+    # other transcribed lyrics inside a line can also join two different
+    # repetitions of the same words.
+    offset = 0
+    for line in ref_lines:
+        end = offset + len(line.split())
+        anchors = [index for index in ref_map[offset:end] if index is not None]
+        split_phrase = any(right > left + 1 and
+                           trans[right]["start"] - trans[left]["end"] > 2.0
+                           for left, right in zip(anchors, anchors[1:]))
+        if len(anchors) * 2 < end - offset or split_phrase:
+            ref_map[offset:end] = [None] * (end - offset)
+        offset = end
+
+    # Keep trustworthy times in place, even when a run of lyrics is missing.
     words = [None] * n
-    matched = sum(1 for x in ref_map if x is not None)
+    last_end = 0.0
+    matched = 0
     for j, ti in enumerate(ref_map):
         if ti is not None:
-            words[j] = {"text": ref[j][0],
-                        "start": trans[ti]["start"], "end": trans[ti]["end"]}
+            start = max(last_end, trans[ti]["start"])
+            end = trans[ti]["end"]
+            if end - start >= 0.05:
+                words[j] = {"text": ref[j][0], "start": start, "end": end}
+                last_end = end
+                matched += 1
 
     j = 0
     while j < n:
@@ -236,47 +253,30 @@ def align_words(trans, ref_lines):
         k = j
         while k < n and words[k] is None:
             k += 1
-        P = k - j
         prev_end = words[j - 1]["end"] if j > 0 else None
         next_start = words[k]["start"] if k < n else None
-        lo = prev_end if prev_end is not None else 0.0
-        hi = next_start if next_start is not None else float("inf")
-
-        # Misrecognised transcription words inside this window mark where the
-        # vocals actually are — map the correct words onto their timings.
-        cands = [trans[x] for x in range(m)
-                 if not trans_used[x]
-                 and trans[x]["start"] >= lo - 0.05
-                 and trans[x]["end"] <= hi + 0.05]
-        if cands:
-            C = len(cands)
-            for p, x in enumerate(range(j, k)):
-                ci = round(p * (C - 1) / (P - 1)) if P > 1 else 0
-                words[x] = {"text": ref[x][0],
-                            "start": cands[ci]["start"],
-                            "end": cands[ci]["end"]}
+        # These bounds only pace the reading pages. Neither renderer treats
+        # them as the moments individual words are being voiced.
+        count = k - j
+        span = 0.45 * count
+        if prev_end is not None:
+            start = prev_end
+        elif next_start is not None:
+            start = max(0.0, next_start - span)
         else:
-            # nothing detected here at all — keep words compact (0.45s each)
-            # against the nearest anchor instead of smearing across the gap
-            need = 0.45 * P
-            if next_start is not None:
-                start = max(lo, next_start - need)
-            elif prev_end is not None:
-                start = prev_end
-            else:
-                start = 0.0
-            t = start
-            for x in range(j, k):
-                words[x] = {"text": ref[x][0], "start": round(t, 3),
-                            "end": round(t + 0.45, 3)}
-                t += 0.45
+            start = trans[0]["start"] if trans else 0.0
+        end = next_start if next_start is not None else start + span
+        if next_start is None and prev_end is None and trans:
+            end = max(start + span, trans[-1]["end"])
+        step = (end - start) / count
+        for index in range(j, k):
+            words[index] = {
+                "text": ref[index][0],
+                "start": start + (index - j) * step,
+                "end": end if index + 1 == k else start + (index - j + 1) * step,
+                "timing_reliable": False,
+            }
         j = k
-
-    # enforce monotonic order
-    for j in range(1, n):
-        if words[j]["start"] < words[j - 1]["end"]:
-            words[j]["start"] = words[j - 1]["end"]
-            words[j]["end"] = max(words[j]["end"], words[j]["start"] + 0.05)
 
     # group by reference line
     lines = []

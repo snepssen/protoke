@@ -17,11 +17,21 @@ Test: python3 app.py --render --audio a.wav --json t.json --cover c.jpg --out o.
 """
 
 import argparse
+import contextlib
+import errno
 import json
+import math
+import mimetypes
 import os
+import pickle
+import re
 import secrets
+import signal
+import sqlite3
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -30,6 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import audio_visuals
 import face_audio
 import face_expression
 import face_matrix
@@ -38,7 +49,10 @@ import face_preview
 import face_render
 import lyrics_engine
 import lyrics_align
+import lyric_sync
+import party_motion
 import platform_support
+import render_usage
 import separate
 import track_assets
 import transcribe
@@ -60,8 +74,11 @@ DEFAULTS = {
     "lyricPosition": "lower",  # lower | center
     "lineGap": 1.2,
     "visualMode": "ambient",  # still | ambient | party
+    "partyEffect": "shuffle",
+    "lyricPalette": "custom",
+    "motionControls": None,   # older clients and the CLI use the visual mode
     "extremeMode": False,      # explicit photosensitive/strobe opt-in
-    "waveform": "bottom",     # off | bottom | side
+    "waveform": "center",     # off | center | bottom | side
     "bpm": 0,                 # 0 estimates tempo for Party Hard
     "mwCmd": transcribe.macwhisper.DEFAULT_COMMAND,
     "engine": transcribe.AUTOMATIC,
@@ -75,8 +92,8 @@ DEFAULTS = {
     "faceDials": None,          # a face dialled in through the editor
     "faceStyle": face_render.SOLID,   # solid outlines, or an LED cell grid
     "faceColumns": face_matrix.DEFAULT_COLUMNS,
-    "faceVocals": True,         # animate singing the lyric sheet misses
-    "separateVocals": False,    # opt-in: isolating the voice costs ~1 GB
+    "faceVocals": True,         # animate from audio between timed lyrics
+    "separateVocals": True,     # use the cached vocal stem when available
     "separationQuality": separate.FAST,
     "keepVocalStem": False,     # leave the separated vocal beside the track
     "faceExpression": face_expression.DEFAULT_EXPRESSION,
@@ -87,9 +104,10 @@ DEFAULTS = {
 #: Settings the browser sends and the renderer understands. Kept in one place
 #: so a new control cannot be silently dropped between the two.
 SETTING_KEYS = (
-    "accent", "active", "inactive", "font", "sizeMode", "smartSize",
+    "accent", "active", "inactive", "activeColors", "font", "sizeMode", "smartSize",
     "spacing", "lineCount", "lyricPosition", "lineGap", "visualMode",
-    "extremeMode", "waveform", "bpm", "mwCmd", "engine", "face", "faceColor",
+    "lyricPalette", "partyEffect", "motionControls",
+    "extremeMode", "waveform", "effectColors", "bpm", "mwCmd", "engine", "face", "faceColor",
     "facePlacement", "faceScale", "faceGlow", "faceMotion", "faceVocals",
     "faceStyle", "faceColumns", "faceBlink", "faceDials",
     "separateVocals", "separationQuality", "keepVocalStem", "faceExpression",
@@ -105,7 +123,54 @@ def normalise_settings(settings):
     """
     if settings.get("face"):
         settings["waveform"] = "off"
+    effect = settings.get("partyEffect")
+    settings["partyEffect"] = (effect if isinstance(effect, str)
+                                and effect in party_motion.EFFECT_LABELS else "shuffle")
+    controls = settings.get("motionControls")
+    if isinstance(controls, dict):
+        controls = motion_controls(controls)
+        settings["motionControls"] = controls
+        if settings["partyEffect"] == "shuffle" and not controls["enabled"]:
+            controls["frame"] = False
+        settings["visualMode"] = "party" if (
+            controls["frame"] or controls["lights"] or controls["hue"] or settings.get("extremeMode")
+        ) else "still"
+    else:
+        settings["motionControls"] = None
     return settings
+
+
+MOTION_DEFAULTS = {
+    "frame": False, "frameSpeed": 1.0, "frameStrength": 0.8,
+    "lights": True, "lightsSpeed": 0.75, "lightsStrength": 0.55,
+    "hue": False, "hueSpeed": 1.0, "hueStrength": 0.65,
+    "enabled": [*party_motion.MOTIONS, "vhs"],
+}
+
+
+def motion_controls(values):
+    def bounded(key, low, high):
+        try:
+            number = float(values.get(key, MOTION_DEFAULTS[key]))
+        except (TypeError, ValueError):
+            number = MOTION_DEFAULTS[key]
+        return min(high, max(low, number)) if math.isfinite(number) else MOTION_DEFAULTS[key]
+
+    controls = {}
+    for key in ("frame", "lights", "hue"):
+        controls[key] = bool(values.get(key, MOTION_DEFAULTS[key]))
+        controls[key + "Strength"] = bounded(key + "Strength", 0.0, 1.0)
+        controls[key + "Speed"] = bounded(key + "Speed", 0.25, 2.0)
+    controls["frameSpeed"] = min((0.5, 1.0, 2.0), key=lambda speed: abs(speed - controls["frameSpeed"]))
+    enabled = values.get("enabled")
+    controls["enabled"] = [effect for effect in MOTION_DEFAULTS["enabled"]
+                           if not isinstance(enabled, list) or effect in enabled]
+    return controls
+
+
+def usage_store():
+    return render_usage.Store(os.path.join(platform_support.config_dir(), "render-usage.sqlite3"))
+
 
 JOBS = {}        # job_id -> state dict
 JOBS_LOCK = threading.Lock()
@@ -125,11 +190,43 @@ def log(job, msg):
     print(f"[Protoke] {msg}", flush=True)
     with JOBS_LOCK:
         job["log"].append(f"[{time.strftime('%H:%M:%S')}] {msg}")
+    if report := job.get("_report"):
+        report({"message": msg})
 
 
 def set_state(job, **kw):
     with JOBS_LOCK:
         job.update(kw)
+    if report := job.get("_report"):
+        report({"state": kw})
+
+
+class RenderStopped(Exception):
+    pass
+
+
+def check_render_stop(job):
+    cancel = job.get("_cancel")
+    if cancel is not None and cancel.is_set():
+        raise RenderStopped()
+
+
+def stop_studio_render(job):
+    """Called under JOBS_LOCK, shared with encoder start and output publication."""
+    job["_cancel"].set()
+    job["cancelRequested"] = True
+    worker = job.get("_worker")
+    if worker is not None and worker.poll() is None:
+        try:
+            if os.name == "posix":
+                os.killpg(worker.pid, signal.SIGTERM)
+            else:
+                worker.terminate()
+        except ProcessLookupError:
+            pass
+    encoder = job.get("_encoder")
+    if encoder is not None and encoder.poll() is None:
+        encoder.terminate()
 
 
 def audio_duration(path):
@@ -157,6 +254,10 @@ def escape_for_subtitles_filter(path):
 
 # ------------------------------------------------------------------ pipeline
 
+class NoTimedWords(RuntimeError):
+    pass
+
+
 def run_transcription(job, item, settings):
     """Transcribe one track with the chosen engine, saving <audio>.words.json."""
     audio = item["audio"]
@@ -182,19 +283,18 @@ def run_transcription(job, item, settings):
     words = transcribe.normalise_words(
         engine.transcribe(audio, progress=report))
     if not words:
-        raise RuntimeError(
+        raise NoTimedWords(
             f"{engine.label} produced no word timings for "
             f"{os.path.basename(audio)}.")
-    with open(out_json, "w", encoding="utf-8") as handle:
-        json.dump(words, handle, ensure_ascii=False)
+    lyric_sync.write_json(out_json, words)
     log(job, f"Transcript saved: {os.path.basename(out_json)} "
              f"({len(words)} words)")
     return out_json
 
 
-def prepare_cover(cover, out_dir, format_name):
+def prepare_cover(cover, out_dir, format_name, profile=None):
     """Centre-crop cover art once, at the selected output dimensions."""
-    profile = video_formats.get_video_format(format_name)
+    profile = profile or video_formats.get_video_format(format_name)
     width, height = profile["width"], profile["height"]
     scaled = os.path.join(
         out_dir, f"._cover_{width}x{height}_{uuid.uuid4().hex[:8]}.png")
@@ -210,74 +310,227 @@ def prepare_cover(cover, out_dir, format_name):
 
 
 def render_video(job, audio, cover, ass_path, out_path, preset="medium",
-                 format_name="landscape", settings=None, face_path=None):
+                 format_name="landscape", settings=None, face_path=None, analysis=None,
+                 profile=None, lyric_words=(), vocal_stem=None, motion_seed=None):
     if not FFMPEG:
         raise RuntimeError(
             "No ffmpeg with subtitle (libass) support was found. Install it "
             "with: " + platform_support.ffmpeg_install_hint())
+    check_render_stop(job)
     dur = audio_duration(audio)
-    prepared_cover = prepare_cover(cover, os.path.dirname(out_path), format_name)
-    sub = escape_for_subtitles_filter(ass_path)
     settings = settings or DEFAULTS
-    bpm = None
-    if settings.get("visualMode") == "party":
-        if settings.get("extremeMode"):
-            log(job, "WARNING: Extreme strobe enabled — output requires a "
-                     "photosensitivity warning")
-        try:
-            manual_bpm = float(settings.get("bpm") or 0)
-        except (TypeError, ValueError):
-            manual_bpm = 0
-        if manual_bpm > 0:
-            bpm = max(40.0, min(manual_bpm, 240.0))
-            log(job, f"Party Hard tempo: {bpm:g} BPM (manual)")
-        else:
-            estimated = video_effects.estimate_bpm(audio, FFMPEG)
-            bpm = estimated or 120.0
-            log(job, f"Party Hard tempo: {bpm:g} BPM "
-                     f"({'estimated' if estimated else 'fallback'})")
-    profile = video_formats.get_video_format(format_name)
+    profile = profile or video_formats.get_video_format(format_name)
+    with tempfile.TemporaryDirectory(prefix="protoke-render-") as directory:
+        prepared_cover = prepare_cover(cover, directory, format_name, profile)
+        equaliser_path = None
+        party_commands = None
+        motion_map = None
+        effects = []
+        if settings.get("waveform", "off") != "off":
+            if analysis is None:
+                pcm = os.path.join(directory, "mix.wav")
+                audio_visuals.decode_wav(audio, pcm, FFMPEG)
+                vocal_pcm = preview_vocal(job, vocal_stem, directory)
+                analysis = analyse_track(pcm, settings, vocal_pcm)
+            path = os.path.join(directory, "equaliser.ass")
+            audio_visuals.write_equaliser(path, analysis, profile, settings, lyric_words,
+                                          checkpoint=lambda: check_render_stop(job))
+            equaliser_path = escape_for_subtitles_filter(path)
+        if settings.get("visualMode") == "party":
+            party_commands, motion_map, effects = prepare_party(
+                job, audio, settings, directory, profile, dur, analysis,
+                motion_seed=motion_seed)
+        encode_video(job, audio, prepared_cover, ass_path, out_path, duration=dur,
+                     preset=preset, profile=profile, settings=settings,
+                     face_path=face_path, party_commands=party_commands,
+                     equaliser_path=equaliser_path, motion_map=motion_map)
+    return effects
+
+
+def party_bpm(settings):
+    try:
+        bpm = float(settings.get("bpm") or 0)
+    except (TypeError, ValueError):
+        return None
+    return max(40.0, min(bpm, 240.0)) if bpm > 0 else None
+
+
+def analyse_track(pcm, settings, vocal_pcm=None):
+    return audio_visuals.analyse(
+        pcm, spectrum=settings.get("waveform", "off") != "off",
+        party=settings.get("visualMode") == "party", bpm=party_bpm(settings),
+        vocal_pcm=vocal_pcm)
+
+
+def preview_vocal(job, stem, directory):
+    if not stem:
+        return None
+    path = os.path.join(directory, "vocals.wav")
+    try:
+        audio_visuals.decode_wav(stem, path, FFMPEG)
+        return path
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as exc:
+        log(job, f"Vocal preview unavailable: {exc}")
+        return None
+
+
+def prepare_party(job, audio, settings, directory, profile, duration, analysis=None,
+                  motion_seed=None):
+    extreme = bool(settings.get("extremeMode"))
+    controls = settings.get("motionControls")
+    if extreme:
+        log(job, "WARNING: Extreme strobe enabled — output requires a "
+                 "photosensitivity warning")
+    if analysis is None:
+        bpm = party_bpm(settings)
+        log(job, "Party Hard: analysing volume and beat onsets"
+                 + (f" at {bpm:g} BPM" if bpm else " across the track"))
+        rate = video_effects.PARTY_SAMPLE_RATE
+        samples = video_effects.decode_for_tempo(audio, FFMPEG, None, rate)
+        strength, beats = video_effects.party_timeline(samples, rate, bpm)
+    else:
+        strength, beats = analysis.strength, analysis.beats
+    if not any(value > 0 for _, value in strength):
+        log(job, "Party Hard: no audible sections detected")
+        return None, None, []
+    log(job, f"Motion & light: {len(beats)} detected beats")
+    path = os.path.join(directory, "party.cmd")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(video_effects.party_command_script(
+            strength, beats, extreme, analysis.beat_offset if analysis else 0, controls))
+    motion_map = None
+    effects = []
+    if controls is None or controls["frame"]:
+        plan = (analysis.motion if analysis and analysis.motion
+                else party_motion.Plan.from_audio(strength, beats))
+        plan = plan.select(settings.get("partyEffect", "shuffle"), motion_seed,
+                           controls["enabled"] if controls else None,
+                           controls["frameSpeed"] if controls else 1)
+        start = analysis.origin if analysis else 0.0
+        length = duration or strength[-1][0]
+        magnitude = controls["frameStrength"] if controls else 1
+        if magnitude and plan.beats and (plan.order or plan.vhs is not None):
+            set_state(job, stage="motion")
+            motion_map = party_motion.write_map(
+                os.path.join(directory, "motion.raw"), profile, plan, length,
+                origin=start, extreme=extreme, strength=magnitude,
+                checkpoint=lambda: check_render_stop(job))
+            effects = plan.used(start, length)
+    return escape_for_subtitles_filter(path), motion_map, effects
+
+
+def encode_video(job, audio, prepared_cover, ass_path, out_path, duration,
+                 preset, profile, settings, face_path, party_commands,
+                 equaliser_path=None, motion_map=None):
+    sub = escape_for_subtitles_filter(ass_path)
     face = escape_for_subtitles_filter(face_path) if face_path else None
     filters, audio_map = video_effects.build_filter_graph(
-        profile, sub, settings, bpm=bpm, face_path=face)
+        profile, sub, settings, face_path=face, party_commands=party_commands,
+        equaliser_path=equaliser_path, motion_map=motion_map)
     cmd = [FFMPEG, "-y", "-loop", "1", "-framerate", "60", "-i", prepared_cover,
-           "-i", audio,
-           "-filter_complex", filters,
+           "-i", audio]
+    if motion_map:
+        cmd += ["-f", "rawvideo", "-pixel_format", "gray16le", "-video_size", motion_map.video_size,
+                "-framerate", str(party_motion.FRAME_RATE), "-i", motion_map.path]
+    cmd += ["-filter_complex", filters,
            "-map", "[video]", "-map", audio_map,
            "-c:v", "libx264", "-preset", preset, "-crf", "18",
            "-pix_fmt", "yuv420p", "-r", "60",
            "-c:a", "aac", "-b:a", "320k",
            "-shortest", "-movflags", "+faststart",
-           "-progress", "pipe:1", "-nostats", "-loglevel", "error",
-           out_path]
+           "-progress", "pipe:1", "-nostats", "-loglevel", "error"]
+    if duration and duration > 0:
+        cmd += ["-t", f"{duration:.6f}"]
     log(job, "Rendering video with ffmpeg…")
     set_state(job, stage="rendering")
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True)
+    if "_cancel" not in job:
+        run_encoder(job, cmd + [out_path], duration)
+        return
+    # Stage beside the destination so publish is atomic, even on another volume.
+    with tempfile.TemporaryDirectory(prefix=".protoke-render-", dir=os.path.dirname(out_path)) as directory:
+        staged = os.path.join(directory, "render.mp4")
+        run_encoder(job, cmd + [staged], duration)
+        with JOBS_LOCK:
+            check_render_stop(job)
+            published = publish_video(staged, out_path, job.get("_output_policy", "replace"))
+            job["_published"] = published
+
+
+def publish_video(staged, destination, policy):
+    if policy == "replace":
+        os.replace(staged, destination)
+        return destination
+    stem, suffix = os.path.splitext(destination)
+    attempt = destination
+    number = 2
+    while True:
+        try:
+            try:
+                os.link(staged, attempt)
+            except OSError as exc:
+                if exc.errno not in (errno.EPERM, errno.ENOTSUP):
+                    raise
+                # Removable volumes may not support hard links. Reserve the name exclusively.
+                with open(attempt, "xb"):
+                    pass
+                try:
+                    os.replace(staged, attempt)
+                except OSError:
+                    os.unlink(attempt)
+                    raise
+            return attempt
+        except FileExistsError:
+            if policy != "keep":
+                raise ValueError(f"{os.path.basename(destination)} already exists. Choose how to handle it.")
+            attempt = f"{stem} ({number}){suffix}"
+            number += 1
+
+
+def run_encoder(job, cmd, duration):
+    with JOBS_LOCK:
+        check_render_stop(job)
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        if "_cancel" in job:
+            job["_encoder"] = proc
+
     err_lines = []
 
     def watch_err():
-        for line in proc.stderr:
-            err_lines.append(line)
-    threading.Thread(target=watch_err, daemon=True).start()
+        err_lines.extend(proc.stderr)
 
-    for line in proc.stdout:
-        if line.startswith("out_time_ms=") and dur:
-            try:
-                done = int(line.split("=")[1]) / 1_000_000 / dur
-                set_state(job, progress=0.40 + min(done, 1.0) * 0.60)
-            except ValueError:
-                pass
-    proc.wait()
+    reader = threading.Thread(target=watch_err, daemon=True)
+    reader.start()
     try:
-        os.remove(prepared_cover)
-    except OSError:
-        pass
+        for line in proc.stdout:
+            if line.startswith("out_time_ms=") and duration:
+                try:
+                    done = int(line.split("=")[1]) / 1_000_000 / duration
+                    set_state(job, progress=0.40 + min(done, 1.0) * 0.60)
+                except ValueError:
+                    pass
+        proc.wait()
+        reader.join()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+            reader.join()
+        proc.stderr.close()
+        proc.stdout.close()
+        with JOBS_LOCK:
+            job.pop("_encoder", None)
+    check_render_stop(job)
     if proc.returncode != 0:
         raise RuntimeError("ffmpeg failed: " + "".join(err_lines)[-800:])
 
 
 def process_item(job, item, settings):
+    return render_item(job, prepare_item(job, item, settings))
+
+
+def prepare_item(job, item, settings):
+    settings = normalise_settings({**DEFAULTS, **settings, **item.get("settings", {})})
     audio = item["audio"]
     companions = track_assets.resolve_track_assets(audio)
     cover = settings.get("cover") or companions["cover"]
@@ -290,6 +543,12 @@ def process_item(job, item, settings):
     format_name = settings.get("format", DEFAULTS["format"])
     profile = video_formats.get_video_format(format_name)
     out_path = os.path.join(out_dir, video_formats.output_name(audio, format_name))
+
+    tracks = settings.get("_lyricTracks")
+    track = lyrics_align.match_track(tracks, audio) if tracks else None
+    lyric_path = item.get("lyrics") or (companions["lyrics"] if not track else None)
+    if lyric_path:
+        track = track_assets.parse_track_lyrics(lyric_path)
 
     set_state(job, current=os.path.basename(audio), progress=0.0)
 
@@ -308,36 +567,32 @@ def process_item(job, item, settings):
                 words = []
             if words:
                 tjson = os.path.splitext(audio)[0] + ".words.json"
-                with open(tjson, "w", encoding="utf-8") as f:
-                    json.dump(words, f, ensure_ascii=False)
+                lyric_sync.write_json(tjson, words)
                 log(job, f"Reusing earlier MacWhisper transcription "
                          f"({len(words)} words from history)")
     if not tjson:
-        tjson = run_transcription(job, item, settings)
+        try:
+            tjson = run_transcription(job, item, settings)
+        except NoTimedWords:
+            if track:
+                log(job, "No timed words from ASR. The lyric sheet is available for manual sync.")
+            else:
+                tjson = os.path.splitext(audio)[0] + ".words.json"
+                lyric_sync.write_json(tjson, [])
+                log(job, "No timed words from ASR. Preparing a lyric-free video.")
     set_state(job, progress=0.35)
 
     # 1b. correct the words against the reference lyric sheet, if provided
-    track = None
-    auto_lyrics = False
-    tracks = settings.get("_lyricTracks")
-    if tracks:
-        track = lyrics_align.match_track(tracks, audio)
-    if not track and companions["lyrics"]:
-        track = track_assets.parse_track_lyrics(companions["lyrics"])
-        auto_lyrics = True
-
     if track:
         clean_lines = track_assets.clean_reference_lines(track["lines"])
-        trans_words = lyrics_engine.load_words(tjson)
+        trans_words = lyrics_engine.load_words(tjson) if tjson else []
         data, st = lyrics_align.corrected_json(trans_words, clean_lines)
         tjson = os.path.splitext(audio)[0] + ".corrected.json"
-        with open(tjson, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
-        source = (os.path.basename(companions["lyrics"])
-                  if auto_lyrics else track["title"])
+        reference = [line["words"] for line in data["lines"]]
+        source = os.path.basename(lyric_path) if lyric_path else track["title"]
         log(job, f"Cleaned and aligned lyrics from '{source}': "
-                 f"{st['matched']}/{st['ref_words']} words matched, "
-                 f"{st['synthesized']} re-timed")
+                 f"{st['matched']}/{st['ref_words']} words timed, "
+                 f"{st['synthesized']} shown without highlighting")
     elif tracks:
         log(job, "WARNING: no matching track title in the lyric sheet — "
                  "using raw transcription")
@@ -348,21 +603,33 @@ def process_item(job, item, settings):
     if not settings.get("cover"):
         log(job, f"Using companion artwork: {os.path.basename(cover)}")
 
+    duration = audio_duration(audio)
+    if track:
+        duration = duration or max((word["end"] for word in trans_words), default=0.0)
+        draft = lyric_sync.Draft(os.path.splitext(audio)[0] + ".sync.json", reference, duration)
+    else:
+        draft = None
+    return {"audio": audio, "cover": cover, "name": name, "out_dir": out_dir,
+            "out_path": out_path, "companions": companions, "settings": settings,
+            "transcript": tjson, "draft": draft, "duration": duration,
+            "reference": source if track else None, "colour_seed": secrets.randbits(32)}
+
+
+def render_item(job, prepared):
+    audio, cover, settings = (prepared[key] for key in ("audio", "cover", "settings"))
+    name, out_dir, out_path = (prepared[key] for key in ("name", "out_dir", "out_path"))
+    companions, tjson, draft = (prepared[key] for key in ("companions", "transcript", "draft"))
+    check_render_stop(job)
+    format_name = settings["format"]
+    profile = video_formats.get_video_format(format_name)
+    if draft is not None:
+        _, lines = draft.resolved()
+        lyric_sync.write_json(tjson, {"lines": [{"words": line} for line in lines]})
+
     # 2. subtitles
     set_state(job, stage="styling")
     ass_path = os.path.join(out_dir, name + profile["suffix"] + ".ass")
-    nwords, nlines, used_mode = lyrics_engine.transcript_to_ass(
-        tjson, ass_path,
-        colors={"accent": settings["accent"], "active": settings["active"],
-                "inactive": settings["inactive"]},
-        font=settings.get("font", DEFAULTS["font"]),
-        size_mode=settings.get("sizeMode", DEFAULTS["sizeMode"]),
-        spacing=settings.get("spacing", DEFAULTS["spacing"]),
-        smart=bool(settings.get("smartSize", False)),
-        gap_break=float(settings.get("lineGap", DEFAULTS["lineGap"])),
-        line_count=int(settings.get("lineCount", DEFAULTS["lineCount"])),
-        lyric_position=settings.get("lyricPosition", DEFAULTS["lyricPosition"]),
-        video_format=format_name)
+    nwords, nlines, used_mode = style_lyrics(tjson, ass_path, settings, prepared["colour_seed"])
     smart_note = " (Smart)" if settings.get("smartSize") else ""
     log(job, f"Styled {nwords} words into {nlines} lyric lines "
              f"— {used_mode} size{smart_note} · "
@@ -378,8 +645,11 @@ def process_item(job, item, settings):
             out_dir, name + profile["suffix"] + ".face.ass")
         # The head bobs to the beat, so the face wants a tempo whether or not
         # Party Hard asked for one.
+        check_render_stop(job)
         tempo, beat_phase, beat_confidence = face_tempo(job, audio, settings)
+        check_render_stop(job)
         vocals = face_vocals(job, audio, companions, settings)
+        check_render_stop(job)
         events, performance = build_face_track(
             job, audio, tjson, face_path, settings, format_name,
             tempo=tempo, beat_phase=beat_phase, vocals=vocals,
@@ -392,12 +662,32 @@ def process_item(job, item, settings):
                  f" · {performance.summary()}")
 
     # 3. video
-    render_video(job, audio, cover, ass_path, out_path,
+    effects = render_video(job, audio, cover, ass_path, out_path,
                  preset=settings.get("preset", "medium"),
                  format_name=format_name, settings=settings,
-                 face_path=face_path)
+                 face_path=face_path, analysis=prepared.get("analysis"),
+                 lyric_words=lyrics_engine.load_transcript(tjson)[0],
+                 vocal_stem=companions.get("vocals"), motion_seed=prepared["colour_seed"])
+    try:
+        usage_store().record(settings, effects)
+    except (OSError, sqlite3.Error) as exc:
+        log(job, f"Could not record render statistics: {exc}")
+    out_path = job.pop("_published", out_path)
     log(job, f"Done: {out_path}")
     return out_path
+
+
+def style_lyrics(tjson, ass_path, settings, seed):
+    return lyrics_engine.transcript_to_ass(
+        tjson, ass_path,
+        colors={"accent": settings["accent"], "active": settings["active"],
+                "inactive": settings["inactive"],
+                "active_choices": settings.get("activeColors"), "seed": seed},
+        font=settings["font"], size_mode=settings["sizeMode"],
+        spacing=settings["spacing"], smart=settings["smartSize"],
+        gap_break=settings["lineGap"], line_count=settings["lineCount"],
+        lyric_position=settings["lyricPosition"], video_format=settings["format"],
+        waveform=settings["waveform"])
 
 
 def face_tempo(job, audio, settings):
@@ -428,7 +718,7 @@ def face_tempo(job, audio, settings):
 
 
 def face_vocals(job, audio, companions, settings):
-    """Listen for singing the lyric sheet does not describe.
+    """Listen for vocals between reliably timed lyrics.
 
     A separated vocal is exact and is used whenever one sits beside the track.
     Without one the voice has to be picked out of the full mix by how fast the
@@ -445,16 +735,16 @@ def face_vocals(job, audio, companions, settings):
         threshold=face_audio.STEM_THRESHOLD if stem
         else face_audio.MIX_THRESHOLD)
     if not track:
-        log(job, "Face: no audio could be read for wordless singing")
+        log(job, "Face: no audio could be read for vocal movement")
         return None
     heard = sum(end - start for start, end in track.segments(0.0, 1e9))
     if stem:
-        log(job, f"Wordless singing: from the isolated vocal "
+        log(job, f"Vocal movement: from the isolated vocal "
                  f"({heard:.0f}s of voice)")
     else:
         hint = separate.mix_fallback_hint(
             bool(settings.get("separateVocals", False)))
-        log(job, f"Wordless singing: estimated from the full mix "
+        log(job, f"Vocal movement: estimated from the full mix "
                  f"({heard:.0f}s of voice) — {hint}")
     return track
 
@@ -531,7 +821,7 @@ def build_face_track(job, audio, transcript_json, face_path, settings,
                     settings.get("faceExpression",
                                  DEFAULTS["faceExpression"]))),
         tempo=tempo, beat_phase=beat_phase, vocals=vocals,
-        beat_confidence=beat_confidence,
+        beat_confidence=beat_confidence, checkpoint=lambda: check_render_stop(job),
         expression=settings.get("faceExpression",
                                 DEFAULTS["faceExpression"]))
 
@@ -561,6 +851,360 @@ def worker(job, settings):
               results=results, errors=errors,
               status="done" if not errors else
                      ("failed" if not results else "partial"))
+
+
+def load_job_lyrics(job, settings):
+    if settings.get("lyricsFile"):
+        try:
+            settings["_lyricTracks"] = lyrics_align.parse_lyric_sheet(settings["lyricsFile"])
+        except (OSError, ValueError) as exc:
+            log(job, f"Could not read the shared lyric sheet: {exc}")
+
+
+def studio_settings(payload):
+    settings = {key: payload.get(key, DEFAULTS.get(key)) for key in SETTING_KEYS}
+    video_formats.get_video_format(settings["format"])
+    settings["cover"] = payload.get("cover")
+    return settings
+
+
+def studio_inputs(payload):
+    requested = payload.get("tracks")
+    if not isinstance(requested, list) or not requested:
+        raise ValueError("Choose at least one audio file.")
+    items, seen = [], set()
+    for entry in requested:
+        if not isinstance(entry, dict):
+            raise ValueError("Each song requires its own file selection.")
+        audio = entry.get("audio")
+        if not isinstance(audio, str) or not os.path.isfile(audio):
+            raise ValueError("An audio file from the queue is no longer available.")
+        audio = os.path.realpath(audio)
+        if not audio.lower().endswith(track_assets.AUDIO_EXTS) or audio in seen:
+            raise ValueError("Select each supported audio file once.")
+        seen.add(audio)
+        item = {"audio": audio, "settings": {"face": bool(entry.get("face"))}}
+        for field, extensions in (("lyrics", track_assets.LYRIC_EXTS),
+                                  ("cover", track_assets.IMAGE_EXTS)):
+            file = entry.get(field)
+            if file:
+                if (not isinstance(file, str) or not file.lower().endswith(extensions)
+                        or not os.path.isfile(file)):
+                    raise ValueError(f"{field.title()} is unavailable for {os.path.basename(audio)}.")
+                if field == "cover":
+                    item["settings"]["cover"] = file
+                else:
+                    item["lyrics"] = file
+        items.append(item)
+    return items
+
+
+def studio_summary(prepared):
+    settings = prepared["settings"]
+    draft = prepared["draft"]
+    timed = sum(value is not None for value in draft.edits.values()) if draft else 0
+    plain = sum(value is None for value in draft.edits.values()) if draft else 0
+    remaining = sum(str(index) not in draft.edits for index in draft.editable) if draft else 0
+    return {"name": prepared["name"], "output": prepared["out_path"],
+            "cover": os.path.basename(prepared["cover"]),
+            "lyrics": prepared["reference"], "duration": prepared["duration"],
+            "format": settings["format"], "font": settings["font"],
+            "size": settings["sizeMode"], "smartSize": settings["smartSize"],
+            "theme": settings.get("effectColors") or [settings["accent"], settings["active"], settings["inactive"]],
+            "motionControls": settings["motionControls"], "partyEffect": settings["partyEffect"],
+            "lyricPalette": settings["lyricPalette"], "visualMode": settings["visualMode"],
+            "extremeMode": settings["extremeMode"],
+            "mode": "extreme" if settings["visualMode"] == "party" and settings["extremeMode"]
+            else settings["visualMode"], "waveform": settings["waveform"],
+            "face": bool(settings.get("face")), "vocals": bool(prepared["companions"].get("vocals")),
+            "remaining": remaining, "timed": timed, "plain": plain}
+
+
+def prepare_studio_track(job, item, settings, folder):
+    prepared = prepare_item(job, item, settings)
+    mix_path = os.path.join(folder, "mix.wav")
+    set_state(job, stage="analysing", progress=0.45)
+    audio_visuals.decode_wav(prepared["audio"], mix_path, FFMPEG)
+    prepared["mix"] = mix_path
+    prepared["folder"] = folder
+    prepared["artwork"] = prepare_cover(prepared["cover"], folder, settings["format"])
+    draft = prepared["draft"]
+    if prepared["settings"]["separateVocals"] and not prepared["companions"].get("vocals"):
+        stem = vocal_stem_for(job, prepared["audio"], prepared["settings"])
+        if stem:
+            prepared["companions"]["vocals"] = stem
+    vocal_path = None
+    if draft or prepared["settings"]["waveform"] != "off":
+        vocal_path = preview_vocal(job, prepared["companions"].get("vocals"), folder)
+    if vocal_path:
+        prepared["vocalPreview"] = vocal_path
+        prepared["vocalWave"] = audio_visuals.analyse(vocal_path, spectrum=False).waveform
+    set_state(job, stage="analysing", progress=0.65)
+    prepared["analysis"] = analyse_track(mix_path, prepared["settings"], vocal_path)
+    prepared["duration"] = prepared["analysis"].duration
+    if draft:
+        draft.duration = min(draft.duration, prepared["duration"])
+    return prepared
+
+
+def run_prepare_worker(request_file):
+    directory = os.path.dirname(request_file)
+    with open(request_file, encoding="utf-8") as handle:
+        item, settings = json.load(handle)
+    output = sys.stdout
+
+    def report(event):
+        print(json.dumps(event), file=output, flush=True)
+
+    try:
+        with contextlib.redirect_stdout(sys.stderr):
+            track = prepare_studio_track({"log": [], "_report": report}, item, settings, directory)
+        # Only the parent reads this file from its own private temporary directory.
+        with open(os.path.join(directory, "prepared.bin"), "wb") as handle:
+            pickle.dump(track, handle)
+    except Exception as exc:
+        report({"error": str(exc)})
+        return 1
+    return 0
+
+
+def prepare_interruptibly(job, item, settings, folder):
+    request = os.path.join(folder, "prepare.json")
+    result = os.path.join(folder, "prepared.bin")
+    lyric_sync.write_json(request, [item, settings])
+    with open(os.path.join(folder, "worker.log"), "w+", encoding="utf-8") as diagnostics:
+        with JOBS_LOCK:
+            check_render_stop(job)
+            worker = subprocess.Popen(
+                [sys.executable, "-B", __file__, "--prepare-worker", request],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=diagnostics,
+                text=True, start_new_session=os.name == "posix")
+            job["_worker"] = worker
+        error = None
+        try:
+            with worker.stdout:
+                for line in worker.stdout:
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        log(job, line.rstrip())
+                        continue
+                    if not isinstance(event, dict):
+                        continue
+                    if "state" in event:
+                        set_state(job, **event["state"])
+                    if event.get("message"):
+                        log(job, event["message"])
+                    if "error" in event:
+                        error = event["error"]
+            worker.wait()
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+                worker.wait()
+            with JOBS_LOCK:
+                job.pop("_worker", None)
+        check_render_stop(job)
+        if worker.returncode:
+            diagnostics.seek(0)
+            raise RuntimeError(error or diagnostics.read()[-500:] or "Preparation worker exited.")
+    with open(result, "rb") as handle:
+        return pickle.load(handle)
+
+
+def track_state(job, index, state, **values):
+    with JOBS_LOCK:
+        previous = job["review"][index] or {}
+        name = os.path.splitext(os.path.basename(job["items"][index]["audio"]))[0]
+        job["review"][index] = {"name": name, **previous, "state": state, **values}
+
+
+def studio_prepare(job, settings, indices=None):
+    load_job_lyrics(job, settings)
+    outputs = {os.path.normcase(os.path.realpath(item["out_path"])) for item in job["_prepared"].values()}
+    directory = job["_folder"].name
+    indices = range(len(job["items"])) if indices is None else indices
+    stopped = False
+    for index in indices:
+        item = job["items"][index]
+        try:
+            check_render_stop(job)
+            set_state(job, itemIndex=index, current=os.path.basename(item["audio"]), stage="queued", progress=0.0)
+            track_state(job, index, "preparing", error=None)
+            folder = os.path.join(directory, str(index))
+            if os.path.isdir(folder):
+                shutil.rmtree(folder)
+            os.mkdir(folder)
+            if job.get("_interruptible"):
+                prepared = prepare_interruptibly(job, item, settings, folder)
+            else:
+                prepared = prepare_studio_track(job, item, settings, folder)
+            destination = os.path.normcase(os.path.realpath(prepared["out_path"]))
+            if destination in outputs:
+                raise ValueError("Another song has the same output filename. Choose separate output folders.")
+            outputs.add(destination)
+            with JOBS_LOCK:
+                job["_prepared"][index] = prepared
+            track_state(job, index, "ready", **studio_summary(prepared), error=None)
+        except RenderStopped:
+            track_state(job, index, "queued")
+            stopped = True
+            break
+        except Exception as exc:
+            log(job, f"ERROR ({os.path.basename(item['audio'])}): {exc}")
+            track_state(job, index, "failedPrepare", error=str(exc))
+    errors = [item["error"] for item in job["review"] if item and item.get("error")]
+    status = "prepareCancelled" if stopped else ("review" if job["_prepared"] else "failed")
+    set_state(job, stage="ready" if status == "review" else "finished", status=status,
+              progress=1.0, preparing=False, errors=errors)
+
+
+def studio_track(prepared, selected=None):
+    draft, settings = prepared["draft"], prepared["settings"]
+    if draft:
+        words, lines = draft.resolved()
+    else:
+        words, lines = lyrics_engine.load_transcript(prepared["transcript"])
+    numbers = {id(word): index for index, word in enumerate(words)}
+    layout, _, active_size, inactive_size, gap = lyrics_engine.display_layout(
+        words, lines, size_mode=settings["sizeMode"], spacing=settings["spacing"],
+        smart=settings["smartSize"], gap_break=settings["lineGap"], video_format=settings["format"])
+    baseline = lyrics_engine.reading_baseline(
+        video_formats.get_video_format(settings["format"]), active_size, settings["waveform"])
+    return {"words": words, "lines": [[numbers[id(word)] for word in line["words"]]
+                                      for line in layout],
+            "lyricWindows": audio_visuals.lyric_windows(words),
+            "equaliserColours": audio_visuals.equaliser_palette(settings),
+            "focus": draft.focus(selected) if draft else None,
+            "pendingWord": draft.pending() if draft else None, "canEditWords": draft is not None,
+            "summary": studio_summary(prepared), "vocalPreview": bool(prepared.get("vocalPreview")),
+            "activeSize": active_size, "inactiveSize": inactive_size, "gap": gap, "baseline": baseline,
+            "settings": {key: settings.get(key) for key in SETTING_KEYS}}
+
+
+def cut_media(source, target, start, duration):
+    result = subprocess.run(
+        [FFMPEG, "-y", "-v", "error", "-ss", str(start), "-i", str(source),
+         "-t", str(duration), "-vn", "-c:a", "pcm_s16le", str(target)],
+        capture_output=True, timeout=30)
+    if result.returncode:
+        raise RuntimeError("Could not read the selected audio excerpt.")
+
+
+def studio_clip(prepared, words, lines, position):
+    """Render a short, low-resolution proof without changing saved timings."""
+    settings = prepared["settings"]
+    duration = prepared["duration"]
+    start = min(max(0.0, position - 1.0), max(0.0, duration - 4.0))
+    length = min(4.0, duration - start)
+    if length <= 0:
+        raise ValueError("The track has no playable audio.")
+    preview_job = {"log": []}
+    target = os.path.join(prepared["folder"], "preview.mp4")
+    with tempfile.TemporaryDirectory(prefix="clip-", dir=prepared["folder"]) as directory:
+        mix = os.path.join(directory, "mix.wav")
+        cut_media(prepared["mix"], mix, start, length)
+        transcript = os.path.join(directory, "proof.json")
+        lyric_sync.write_json(transcript, {"lines": [{"words": line} for line in lines]}
+                              if lines is not None else words)
+        styled = os.path.join(directory, "lyrics.ass")
+        style_lyrics(transcript, styled, settings, prepared["colour_seed"])
+        with open(styled, encoding="utf-8") as handle:
+            document = lyrics_engine.ass_excerpt(handle.read(), start, length)
+        with open(styled, "w", encoding="utf-8") as handle:
+            handle.write(document)
+
+        visible_words = [dict(word, start=max(0.0, word["start"] - start),
+                              end=min(length, word["end"] - start))
+                         for word in words if word["end"] > start and word["start"] < start + length]
+        face = None
+        if settings["face"]:
+            lyric_sync.write_json(transcript, {"lines": [{"words": visible_words}]})
+            voice = None
+            if settings["faceVocals"]:
+                stem = prepared["companions"].get("vocals")
+                source = mix
+                if stem:
+                    source = os.path.join(directory, "voice.wav")
+                    cut_media(stem, source, start, length)
+                voice = face_audio.VocalTrack.measure(
+                    source, FFMPEG, isolated=bool(stem),
+                    threshold=face_audio.STEM_THRESHOLD if stem else face_audio.MIX_THRESHOLD)
+            face = os.path.join(directory, "face.ass")
+            build_face_track(preview_job, mix, transcript, face, settings, settings["format"],
+                             vocals=voice)
+        profile = ({"width": 360, "height": 640} if settings["format"] == "portrait"
+                   else {"width": 640, "height": 360})
+        output = os.path.join(directory, "preview.mp4")
+        analysis = audio_visuals.excerpt(prepared["analysis"], start, length)
+        render_video(preview_job, mix, prepared["artwork"], styled, output,
+                     preset="ultrafast", settings=settings, format_name=settings["format"],
+                     face_path=face, analysis=analysis, profile=profile,
+                     lyric_words=visible_words, motion_seed=prepared["colour_seed"])
+        os.replace(output, target)
+    return target
+
+
+def studio_render(job, plan):
+    results = list(job["results"])
+    stopped = False
+    for index, policy in plan:
+        prepared = job["_prepared"][index]
+        try:
+            check_render_stop(job)
+            if policy == "skip":
+                track_state(job, index, "skipped", error=None)
+                continue
+            set_state(job, current=prepared["name"], itemIndex=index, progress=0)
+            track_state(job, index, "exporting", error=None)
+            job["_output_policy"] = policy
+            output = render_item(job, prepared)
+            results.append(output)
+            track_state(job, index, "exported", output=output, error=None)
+            set_state(job, results=list(results))
+        except RenderStopped:
+            track_state(job, index, "ready")
+            stopped = True
+            break
+        except Exception as exc:
+            if job["_cancel"].is_set():
+                track_state(job, index, "ready")
+                stopped = True
+                break
+            log(job, f"ERROR ({prepared['name']}): {exc}")
+            track_state(job, index, "failedRender", error=str(exc))
+    if stopped:
+        log(job, "Render stopped. Completed videos were kept.")
+    errors = [item["error"] for item in job["review"] if item and item.get("error")]
+    set_state(job, stage="finished", progress=1.0, results=results, errors=errors,
+              rendering=False, status="cancelled" if stopped else
+              ("done" if not errors else ("partial" if results else "failed")))
+
+
+def studio_render_plan(job, payload):
+    protected = payload.get("protectOutputs") is True
+    choices = payload.get("outputs", {})
+    if not isinstance(choices, dict):
+        raise ValueError("Choose how to handle existing outputs.")
+    failed_only = payload.get("retryFailed") is True
+    plan = []
+    for index, item in job["_prepared"].items():
+        state = job["review"][index].get("state")
+        if state in ("exported", "skipped") or (failed_only and state != "failedRender"):
+            continue
+        if state == "failedRender" and not failed_only:
+            continue
+        if item["draft"] and item["draft"].pending() is not None:
+            raise ValueError("Review each queued word before rendering.")
+        choice = choices.get(str(index), "protect" if protected else "replace")
+        if choice not in ("protect", "replace", "keep", "skip"):
+            raise ValueError("Unknown export conflict choice.")
+        if choice == "protect" and os.path.lexists(item["out_path"]):
+            raise ValueError(f"{os.path.basename(item['out_path'])} already exists. Choose how to handle it.")
+        plan.append((index, choice))
+    if not plan:
+        raise ValueError("There are no songs ready to export.")
+    return plan
 
 
 # ------------------------------------------------------------------ file pickers
@@ -619,14 +1263,25 @@ class Handler(BaseHTTPRequestHandler):
                 jid = parsed.path.rsplit("/", 1)[1]
                 with JOBS_LOCK:
                     job = JOBS.get(jid)
-                    self._send(200, dict(job) if job else {"error": "unknown job"})
+                    state = {key: value for key, value in job.items() if not key.startswith("_")} if job else None
+                self._send(200 if state else 404, state or {"error": "unknown job"})
+            elif parsed.path.startswith("/api/studio/"):
+                self.studio_get(parsed.path)
+            elif parsed.path == "/api/stats":
+                try:
+                    self._send(200, usage_store().snapshot())
+                except (OSError, sqlite3.Error) as exc:
+                    self._send(500, {"error": f"Could not read render statistics: {exc}"})
             elif parsed.path == "/api/defaults":
                 self._send(200, {
                     **DEFAULTS,
                     "formats": video_formats.VIDEO_FORMATS,
+                    "motionDefaults": MOTION_DEFAULTS,
+                    "motionOptions": party_motion.EFFECT_LABELS,
                     "engines": transcribe.probe(),
                     "separators": separate.probe(),
                     "facePlacements": list(face_render.PLACEMENTS),
+                    "facePlacementRatios": face_render.PLACEMENTS,
                     "faceStyles": list(face_render.STYLES),
                     "faceExpressions": face_presets.catalogue(),
                     "faceDials": {"eye": face_presets.EYE_DIALS,
@@ -640,6 +1295,247 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(404, {"error": "not found"})
         else:
             self._send(404, {"error": "not found"})
+
+    def do_HEAD(self):
+        parsed = urlparse(self.path)
+        if not parsed.path.startswith("/api/studio/"):
+            self.send_error(404)
+        elif self._require_auth():
+            self.studio_get(parsed.path, head=True)
+
+    def studio_get(self, path, head=False):
+        parts = path.split("/")
+        try:
+            if len(parts) != 6:
+                raise KeyError
+            job = JOBS[parts[3]]
+            with JOBS_LOCK:
+                prepared = job["_prepared"][int(parts[4])]
+                kind = parts[5]
+                if kind == "track" and not head:
+                    info = studio_track(prepared)
+                    info["visuals"] = prepared["analysis"].preview()
+                    info["visuals"]["vocalWave"] = prepared.get("vocalWave")
+                else:
+                    info = None
+        except (KeyError, ValueError):
+            self._send(404, {"error": "Prepared track is unavailable."})
+            return
+        if info is not None:
+            self._send(200, info)
+            return
+        media = {"audio": prepared["mix"], "art": prepared["artwork"],
+                 "vocals": prepared.get("vocalPreview"), "preview": prepared.get("clip")}
+        if not media.get(kind):
+            self._send(404, {"error": "Preview media is unavailable."})
+            return
+        self.send_media(media[kind], head=head)
+
+    def send_media(self, path, head=False):
+        size = os.path.getsize(path)
+        start, end = 0, size - 1
+        range_header = self.headers.get("Range")
+        if range_header:
+            match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header)
+            if match:
+                low, high = match.groups()
+                if low:
+                    start = int(low)
+                    end = min(end, int(high)) if high else end
+                elif high:
+                    start = max(0, size - int(high))
+            if not match or not (low or high) or start > end:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+        self.send_response(206 if range_header else 200)
+        ctype = mimetypes.guess_type(path)[0] or "application/octet-stream"
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(end - start + 1))
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Cache-Control", "private, max-age=3600")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if range_header:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        if head:
+            return
+        try:
+            with open(path, "rb") as media:
+                media.seek(start)
+                remaining = end - start + 1
+                while remaining:
+                    data = media.read(min(remaining, 65536))
+                    if not data:
+                        break
+                    self.wfile.write(data)
+                    remaining -= len(data)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def studio_post(self, payload):
+        try:
+            action = self.path.rsplit("/", 1)[-1]
+            if action in ("prepare", "look-clip") and not FFMPEG:
+                raise ValueError("Install FFmpeg with subtitle support first.")
+            if action == "look-clip":
+                self._send(200, {"jobId": self.create_look_clip(payload)})
+                return
+            if action == "prepare":
+                settings = studio_settings(payload)
+                items = studio_inputs(payload)
+                jid = uuid.uuid4().hex
+                job = {"id": jid, "status": "running", "stage": "queued",
+                       "progress": 0.0, "current": "", "itemIndex": 0, "preparing": True,
+                       "items": items, "log": [], "results": [], "errors": [],
+                       "review": [None] * len(items), "_prepared": {}, "_settings": settings,
+                       "_interruptible": payload.get("interruptible") is True,
+                       "_cancel": threading.Event(),
+                       "_folder": tempfile.TemporaryDirectory(prefix="protoke-studio-")}
+                for index in range(len(items)):
+                    track_state(job, index, "queued")
+                with JOBS_LOCK:
+                    JOBS[jid] = job
+                threading.Thread(target=studio_prepare, args=(job, settings), daemon=True).start()
+                self._send(200, {"jobId": jid})
+                return
+
+            info = None
+            clip = None
+            discard = None
+            worker = None
+            with JOBS_LOCK:
+                job = JOBS.get(payload.get("jobId"))
+                if not job or "_prepared" not in job:
+                    raise ValueError("This queue is unavailable.")
+                running = job["status"] == "running"
+                if action == "cancel":
+                    if running and not job.get("cancelRequested"):
+                        stop_studio_render(job)
+                    info = {"jobId": job["id"]}
+                elif running:
+                    raise ValueError("This queue is still running.")
+                elif action == "retry-prepare":
+                    requested = payload.get("track")
+                    indices = [index for index, row in enumerate(job["review"])
+                               if row and row.get("state") in ("queued", "failedPrepare")
+                               and (requested is None or index == requested)]
+                    if not indices:
+                        raise ValueError("There are no songs to prepare again.")
+                    if payload.get("cover"):
+                        cover = payload["cover"]
+                        if len(indices) != 1 or not isinstance(cover, str) or not os.path.isfile(cover):
+                            raise ValueError("Choose replacement artwork for one song.")
+                        job["items"][indices[0]]["settings"]["cover"] = cover
+                    active_settings = dict(job["_settings"])
+                    for key in ("engine", "mwCmd", "reuseJson"):
+                        if key in payload:
+                            active_settings[key] = payload[key]
+                    job.update(status="running", stage="queued", progress=0.0, preparing=True,
+                               cancelRequested=False, _cancel=threading.Event())
+                    worker = (studio_prepare, (job, active_settings, indices))
+                elif action == "discard":
+                    job.update(status="discarded", stage="finished")
+                    job["_prepared"].clear()
+                    JOBS.pop(job["id"], None)
+                    discard = job["_folder"]
+                elif action == "render":
+                    plan = studio_render_plan(job, payload)
+                    job.update(status="running", stage="queued", progress=0.0, rendering=True,
+                               cancelRequested=False, _cancel=threading.Event())
+                    worker = (studio_render, (job, plan))
+                elif action in ("word", "word-focus"):
+                    index = payload.get("track")
+                    prepared = job["_prepared"].get(index)
+                    if not prepared or not prepared["draft"]:
+                        raise ValueError("This track has no manual timing queue.")
+                    draft = prepared["draft"]
+                    word = payload.get("word")
+                    if action == "word-focus":
+                        draft.check_index(word, revisit=True)
+                        info = studio_track(prepared, word)
+                    else:
+                        times = None if payload.get("leaveUntimed") is True else (
+                            payload.get("start"), payload.get("end"))
+                        draft.save(word, times, revisit=payload.get("revisit") is True)
+                        info = studio_track(prepared, word if payload.get("keepSelection") is True else None)
+                        job["review"][index] = {**info["summary"],
+                                                "state": job["review"][index]["state"]}
+                elif action == "clip":
+                    prepared = job["_prepared"].get(payload.get("track"))
+                    position = payload.get("position")
+                    if (not prepared or not isinstance(position, (int, float))
+                            or not 0 <= position <= prepared["duration"]):
+                        raise ValueError("Choose a valid preview position.")
+                    draft = prepared["draft"]
+                    if draft:
+                        tentative = ((payload["word"], payload.get("start"), payload.get("end"))
+                                     if payload.get("word") is not None else None)
+                        words, lines = draft.resolved(tentative, revisit=payload.get("revisit") is True)
+                    else:
+                        words, lines = lyrics_engine.load_transcript(prepared["transcript"])
+                    clip = (prepared, words, lines, position)
+                else:
+                    raise ValueError("Unknown studio action.")
+            if clip is not None:
+                prepared["clip"] = studio_clip(*clip)
+                info = {"preview": True}
+            elif discard is not None:
+                discard.cleanup()
+                info = {"discarded": True}
+            elif worker is not None:
+                threading.Thread(target=worker[0], args=worker[1], daemon=True).start()
+            self._send(200, info if info is not None else {"jobId": job["id"]})
+        except (ValueError, TypeError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            self._send(400, {"error": str(exc)})
+
+    def create_look_clip(self, payload):
+        settings = studio_settings(payload)
+        item, = studio_inputs(payload)
+        settings = normalise_settings({**settings, **item["settings"]})
+        audio = item["audio"]
+        companions = track_assets.resolve_track_assets(audio)
+        cover = settings.get("cover") or companions["cover"]
+        if not cover:
+            raise ValueError("Choose artwork for the preview song.")
+        if settings.get("extremeMode") and payload.get("previewStrobe") is not True:
+            settings["extremeMode"] = False
+        length = audio_duration(audio) or 0
+        if length <= 0:
+            raise ValueError("The track has no playable audio.")
+        position = min(max(0, float(payload.get("position", 0))), max(0, length - 4))
+        folder = tempfile.TemporaryDirectory(prefix="protoke-look-")
+        try:
+            mix = os.path.join(folder.name, "mix.wav")
+            cut_media(audio, mix, position, min(length - position, 4))
+            analysis = analyse_track(mix, settings)
+            prepared = {"folder": folder.name, "mix": mix, "artwork": cover, "settings": settings,
+                        "duration": analysis.duration, "analysis": analysis, "colour_seed": 1,
+                        "companions": {}}
+            transcript = transcribe.existing_transcript(audio)
+            if transcript:
+                words, lines = lyrics_engine.load_transcript(transcript)
+                visible = {id(word): dict(word, start=max(0.0, word["start"] - position),
+                                          end=min(analysis.duration, word["end"] - position))
+                           for word in words if word["start"] < position + analysis.duration
+                           and word["end"] > position}
+                words = list(visible.values())
+                if lines is not None:
+                    lines = [[visible[id(word)] for word in line if id(word) in visible] for line in lines]
+                    lines = [line for line in lines if line]
+            else:
+                words, lines = [], None
+            prepared["clip"] = studio_clip(prepared, words, lines, 0)
+        except Exception:
+            folder.cleanup()
+            raise
+        jid = "look-" + uuid.uuid4().hex
+        with JOBS_LOCK:
+            JOBS[jid] = {"id": jid, "status": "preview", "_prepared": {0: prepared}, "_folder": folder}
+        return jid
 
     def do_POST(self):
         if not self._require_auth():
@@ -658,6 +1554,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, {"error": "request body must be valid JSON"})
             return
 
+        if not isinstance(payload, dict):
+            self._send(400, {"error": "request body must be an object"})
+            return
+
         if self.path == "/api/pick":
             try:
                 self._send(200, {"paths": pick(payload.get("kind", "audio"))})
@@ -673,6 +1573,19 @@ class Handler(BaseHTTPRequestHandler):
                 "items": [track_assets.resolve_track_assets(path)
                           for path in files]
             })
+
+        elif self.path.startswith("/api/studio/"):
+            self.studio_post(payload)
+
+        elif self.path == "/api/stats/preset":
+            try:
+                store = usage_store()
+                store.save_preset(payload.get("name"), payload.get("look"))
+                self._send(200, store.snapshot())
+            except ValueError as exc:
+                self._send(400, {"error": str(exc)})
+            except (OSError, sqlite3.Error) as exc:
+                self._send(500, {"error": f"Could not save preset: {exc}"})
 
         elif self.path == "/api/start":
             files = payload.get("files") or []
@@ -818,6 +1731,26 @@ def serve(window=True):
         print("\nBye")
 
 
+def serve_native(ready_path):
+    """Run the same studio API for the native application's lifetime."""
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        lyric_sync.write_json(ready_path, {
+            "url": f"http://127.0.0.1:{server.server_port}",
+            "token": SERVER_TOKEN,
+        })
+
+        def watch_parent():
+            sys.stdin.buffer.read(1)
+            with JOBS_LOCK:
+                for job in JOBS.values():
+                    if job.get("status") == "running" and job.get("_cancel") is not None:
+                        stop_studio_render(job)
+            server.shutdown()
+
+        threading.Thread(target=watch_parent, daemon=True).start()
+        server.serve_forever()
+
+
 # ------------------------------------------------------------------ CLI render (testing / headless)
 
 def resolve_output_path(rendered, requested):
@@ -847,6 +1780,7 @@ def cli_render(args):
                      "lyricPosition": args.lyric_position,
                      "visualMode": args.visual, "waveform": args.waveform,
                      "extremeMode": args.extreme, "bpm": args.bpm,
+                     "partyEffect": args.party_effect,
                      "engine": args.engine, "face": args.face,
                      "faceColor": args.face_color or "",
                      "facePlacement": args.face_placement,
@@ -884,6 +1818,8 @@ def cli_render(args):
 def main(argv=None):
     """Entry point for both the console script and ``python3 app.py``."""
     ap = argparse.ArgumentParser(prog="protoke")
+    ap.add_argument("--native-service", metavar="READY_FILE", help=argparse.SUPPRESS)
+    ap.add_argument("--prepare-worker", metavar="REQUEST_FILE", help=argparse.SUPPRESS)
     ap.add_argument("--render", action="store_true", help="headless render")
     ap.add_argument("--browser", action="store_true",
                     help="open the interface in a browser rather than in a "
@@ -908,6 +1844,8 @@ def main(argv=None):
                     help="enable rapid flashing and audio-reactive shaders")
     ap.add_argument("--bpm", type=float, default=DEFAULTS["bpm"],
                     help="Party Hard tempo; 0 estimates it from the audio")
+    ap.add_argument("--party-effect", choices=tuple(party_motion.EFFECT_LABELS),
+                    default=DEFAULTS["partyEffect"], help="use one frame motion or shuffle")
     ap.add_argument("--engine",
                     choices=(transcribe.AUTOMATIC,
                              *(engine.name for engine in transcribe.ENGINES)),
@@ -929,10 +1867,10 @@ def main(argv=None):
     ap.add_argument("--no-face-glow", action="store_true",
                     help="draw the face without its neon bloom")
     ap.add_argument("--no-face-vocals", action="store_true",
-                    help="ignore singing that has no words in the lyric sheet")
-    ap.add_argument("--separate-vocals", action="store_true",
-                    help="isolate the voice instead of estimating it from the "
-                         "mix; needs a separator installed (~1 GB)")
+                    help="disable audio-driven mouth movement between timed lyrics")
+    ap.add_argument("--separate-vocals", action=argparse.BooleanOptionalAction,
+                    default=DEFAULTS["separateVocals"],
+                    help="isolate the voice when a separator is available")
     ap.add_argument("--separation-quality", choices=separate.QUALITIES,
                     default=separate.FAST,
                     help="'fast' is Demucs and is enough to find the voice; "
@@ -960,6 +1898,8 @@ def main(argv=None):
                     default=DEFAULTS["faceExpression"],
                     help="the resting face; singing and blinks override it")
     a = ap.parse_args(argv)
+    if a.prepare_worker:
+        raise SystemExit(run_prepare_worker(a.prepare_worker))
     if a.separators:
         for engine in separate.probe():
             mark = "yes" if engine["available"] else "no "
@@ -976,7 +1916,9 @@ def main(argv=None):
             if not engine["available"] and engine["installHint"]:
                 print(f"          install: {engine['installHint']}")
         raise SystemExit(0)
-    if a.render:
+    if a.native_service:
+        serve_native(a.native_service)
+    elif a.render:
         missing = [name for name in ("audio", "out")
                    if not getattr(a, name)]
         if missing:
