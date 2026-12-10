@@ -71,3 +71,7 @@ macos/dist/
 # Native Linux studio builds
 linux/.build/
 linux/.swiftpm/
+
+# Native Windows studio builds
+windows/**/bin/
+windows/**/obj/

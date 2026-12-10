@@ -1,0 +1,440 @@
+<Window x:Class="Protoke.Windows.StudioWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Protoke.Windows"
+        Title="Protoke" Width="1020" Height="740" MinWidth="780" MinHeight="540"
+        WindowStartupLocation="CenterScreen" Closing="WindowClosing" Loaded="WindowLoaded">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="VisibleIfTrue" />
+    </Window.Resources>
+    <DockPanel Margin="24">
+        <StackPanel DockPanel.Dock="Top">
+            <DockPanel Margin="0,0,0,12">
+                <Button x:Name="StatsButton" Content="Stats" Click="OpenStats" DockPanel.Dock="Right" Margin="0"/>
+                <TextBlock Text="Protoke" FontSize="26" FontWeight="SemiBold"/>
+            </DockPanel>
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                <Button x:Name="FilesTab" Content="Files" Tag="Files" Click="Navigate"/>
+                <Button x:Name="LookTab" Content="Look" Tag="Look" Click="Navigate"/>
+                <Button x:Name="SyncTab" Content="Sync" Tag="Sync" Click="Navigate"/>
+                <Button x:Name="ReviewTab" Content="Review &amp; Export" Tag="Review" Click="Navigate"/>
+            </StackPanel>
+            <Separator Margin="0,0,0,12"/>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom">
+            <TextBlock x:Name="Notice" TextWrapping="Wrap" Margin="0,7,0,0" AutomationProperties.LiveSetting="Polite"/>
+            <StackPanel x:Name="JobPanel" Visibility="Collapsed" Margin="0,8,0,0">
+                <DockPanel Margin="0,0,0,6">
+                    <Button x:Name="StopButton" DockPanel.Dock="Right" Content="Stop" Click="StopJob"/>
+                    <Button x:Name="RefreshButton" DockPanel.Dock="Right" Content="Refresh status" Click="RefreshJob"
+                            Visibility="Collapsed"/>
+                    <TextBlock x:Name="JobMessage" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                </DockPanel>
+                <ProgressBar x:Name="JobProgress" Height="7" Maximum="1" AutomationProperties.Name="Batch progress"/>
+                <TextBlock x:Name="JobLog" Margin="0,6,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+        </StackPanel>
+        <Grid x:Name="Pages">
+            <DockPanel x:Name="FilesPage">
+                <StackPanel DockPanel.Dock="Top">
+                    <TextBlock Text="Build your queue" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,9"/>
+                    <WrapPanel Margin="0,0,0,10">
+                        <Button x:Name="AddAudioButton" Content="Add Audio…" Click="AddAudio"/>
+                        <Button x:Name="AddFolderButton" Content="Add Folder…" Click="AddFolder"/>
+                    </WrapPanel>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                    <WrapPanel>
+                        <Button x:Name="FallbackButton" Content="Choose fallback artwork…" Tag="cover" Click="SharedAsset"/>
+                        <Button x:Name="OutputButton" Content="Choose export folder…" Tag="output" Click="SharedAsset"/>
+                        <Button x:Name="EditQueueButton" Content="Edit prepared queue" Click="EditQueue" Visibility="Collapsed"/>
+                        <Button x:Name="ContinueButton" Content="Continue to Look" Tag="Look" Click="Navigate" IsEnabled="False"/>
+                    </WrapPanel>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <ItemsControl x:Name="Queue">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                                        BorderThickness="0,0,0,1" Padding="0,9,0,12">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,8">
+                                            <Button DockPanel.Dock="Right" Content="Remove" Tag="{Binding}" Click="RemoveSong"/>
+                                            <CheckBox DockPanel.Dock="Right" Content="Face" IsChecked="{Binding Face}"
+                                                      Margin="8,0,14,0" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{Binding Name}" FontSize="16" FontWeight="SemiBold"
+                                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                        </DockPanel>
+                                        <WrapPanel>
+                                            <TextBlock Text="Artwork" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                            <Button Content="{Binding ArtworkName}" Tag="{Binding}" Click="SongArtwork"/>
+                                            <Button Content="Clear artwork" Tag="{Binding}" Click="ClearArtwork"/>
+                                            <TextBlock Text="Lyrics" Margin="8,0,8,0" VerticalAlignment="Center"/>
+                                            <Button Content="{Binding LyricsName}" Tag="{Binding}" Click="SongLyrics"/>
+                                            <Button Content="Clear lyrics" Tag="{Binding}" Click="ClearLyrics"/>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+            <DockPanel x:Name="LookPage" Visibility="Collapsed">
+                <DockPanel.Resources>
+                    <Style x:Key="LookSlider" TargetType="Slider">
+                        <Setter Property="VerticalAlignment" Value="Center"/>
+                        <Setter Property="Maximum" Value="1"/>
+                        <Setter Property="SmallChange" Value="0.01"/>
+                        <Setter Property="LargeChange" Value="0.1"/>
+                        <Setter Property="TickFrequency" Value="0.01"/>
+                        <Setter Property="IsSnapToTickEnabled" Value="True"/>
+                    </Style>
+                    <Style x:Key="LookValue" TargetType="TextBlock">
+                        <Setter Property="Width" Value="53"/>
+                        <Setter Property="VerticalAlignment" Value="Center"/>
+                        <Setter Property="TextAlignment" Value="Right"/>
+                    </Style>
+                    <Style x:Key="ColourChip" TargetType="Border">
+                        <Setter Property="Width" Value="23"/>
+                        <Setter Property="Height" Value="23"/>
+                        <Setter Property="CornerRadius" Value="3"/>
+                        <Setter Property="BorderThickness" Value="1"/>
+                        <Setter Property="BorderBrush" Value="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
+                        <Setter Property="Margin" Value="0,0,6,0"/>
+                    </Style>
+                    <Style x:Key="EqualiserChip" TargetType="Ellipse">
+                        <Setter Property="Width" Value="8"/>
+                        <Setter Property="Height" Value="8"/>
+                        <Setter Property="Stroke" Value="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"/>
+                        <Setter Property="Margin" Value="0,0,4,0"/>
+                    </Style>
+                </DockPanel.Resources>
+                <TextBlock DockPanel.Dock="Top" Text="Shape the video" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,12"/>
+                <WrapPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                    <Button x:Name="ProcessButton" Content="Process Queue" Click="PrepareQueue"/>
+                </WrapPanel>
+                <TabControl x:Name="LookSettings">
+                    <TabItem Header="Lyrics">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel Margin="12" MaxWidth="690" HorizontalAlignment="Left">
+                                <WrapPanel Margin="0,0,0,12">
+                                    <StackPanel Width="195" Margin="0,0,12,0">
+                                        <Label Content="Format" Target="{Binding ElementName=FormatPicker}" Padding="0,0,0,4"/>
+                                        <ComboBox x:Name="FormatPicker" SelectedValuePath="Tag">
+                                            <ComboBoxItem Content="Landscape" Tag="landscape"/>
+                                            <ComboBoxItem Content="Portrait" Tag="portrait"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel Width="195">
+                                        <Label Content="Lyric size" Target="{Binding ElementName=SizePicker}" Padding="0,0,0,4"/>
+                                        <ComboBox x:Name="SizePicker" SelectedValuePath="Tag">
+                                            <ComboBoxItem Content="Standard" Tag="default"/>
+                                            <ComboBoxItem Content="Large" Tag="big"/>
+                                            <ComboBoxItem Content="Compact" Tag="dense"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                </WrapPanel>
+                                <Label Content="Typeface" Target="{Binding ElementName=Typeface}" Padding="0,0,0,4"/>
+                                <TextBox x:Name="Typeface" MaxWidth="400" HorizontalAlignment="Left" MinWidth="280" Margin="0,0,0,14"/>
+                                <TextBlock Text="Lyric colours" FontSize="17" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <Label Content="Theme" Target="{Binding ElementName=ThemePicker}" Padding="0,0,0,4"/>
+                                <ComboBox x:Name="ThemePicker" DisplayMemberPath="Name" SelectedValuePath="Key"
+                                          Width="240" HorizontalAlignment="Left" SelectionChanged="ChangeTheme" Margin="0,0,0,8"/>
+                                <WrapPanel Margin="0,0,0,8">
+                                    <StackPanel Margin="0,0,18,0">
+                                        <Label Content="Sung word" Target="{Binding ElementName=AccentHex}" Padding="0,0,0,4"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Border x:Name="AccentChip" Style="{StaticResource ColourChip}"/>
+                                            <TextBox x:Name="AccentHex" Width="92" MaxLength="7" TextChanged="ChangeCustomColour"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <StackPanel Margin="0,0,18,0">
+                                        <Label Content="Active line" Target="{Binding ElementName=ActiveHex}" Padding="0,0,0,4"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Border x:Name="ActiveChip" Style="{StaticResource ColourChip}"/>
+                                            <TextBox x:Name="ActiveHex" Width="92" MaxLength="7" TextChanged="ChangeCustomColour"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <StackPanel>
+                                        <Label Content="Inactive lines" Target="{Binding ElementName=InactiveHex}" Padding="0,0,0,4"/>
+                                        <StackPanel Orientation="Horizontal">
+                                            <Border x:Name="InactiveChip" Style="{StaticResource ColourChip}"/>
+                                            <TextBox x:Name="InactiveHex" Width="92" MaxLength="7" TextChanged="ChangeCustomColour"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                </WrapPanel>
+                                <TextBlock x:Name="HexHint" Text="Enter six-digit colours such as #FFD400." Visibility="Collapsed"
+                                           TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                <CheckBox x:Name="RandomActive" Content="Randomise active line colour"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+                    <TabItem Header="Motion &amp; Light">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel Margin="12">
+                                <WrapPanel Margin="0,0,0,12">
+                                    <StackPanel Width="260" Margin="0,0,12,0">
+                                        <Label Content="Preview song" Target="{Binding ElementName=PreviewSongPicker}" Padding="0,0,0,4"/>
+                                        <ComboBox x:Name="PreviewSongPicker" DisplayMemberPath="Name"
+                                                  SelectionChanged="ChangePreviewSong"/>
+                                    </StackPanel>
+                                    <StackPanel Width="113" Margin="0,0,12,0">
+                                        <Label Content="Preview from (s)" Target="{Binding ElementName=PreviewPosition}" Padding="0,0,0,4"/>
+                                        <TextBox x:Name="PreviewPosition" Text="0"/>
+                                    </StackPanel>
+                                    <Button x:Name="AuditionEffectsButton" Content="Audition Effects" Click="AuditionEffects"
+                                            VerticalAlignment="Bottom"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="LegacyMotionHint" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,8"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="12"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <GroupBox Header="Frame motion" Padding="9" Margin="0,0,0,10">
+                                            <StackPanel>
+                                                <CheckBox x:Name="FrameMotion" Content="Enable frame motion" Click="ChangeMotionToggle" Margin="0,0,0,8"/>
+                                                <StackPanel IsEnabled="{Binding IsChecked, ElementName=FrameMotion}">
+                                                    <Label Content="Effect" Target="{Binding ElementName=EffectPicker}" Padding="0,0,0,4"/>
+                                                    <ComboBox x:Name="EffectPicker" DisplayMemberPath="Value" SelectedValuePath="Key"
+                                                              SelectionChanged="ChangeEffect" Margin="0,0,0,8"/>
+                                                    <StackPanel x:Name="ShufflePanel" Margin="0,0,0,8">
+                                                        <TextBlock Text="Shuffle effects" FontWeight="SemiBold" Margin="0,0,0,5"/>
+                                                        <ItemsControl x:Name="ShuffleEffects">
+                                                            <ItemsControl.ItemsPanel>
+                                                                <ItemsPanelTemplate><UniformGrid Columns="2"/></ItemsPanelTemplate>
+                                                            </ItemsControl.ItemsPanel>
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <CheckBox Content="{Binding Label}" IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                                                              Click="ChangeShuffleList" Margin="0,0,5,5"/>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                        <TextBlock x:Name="EmptyShuffle" Text="Choose at least one effect to use Shuffle."
+                                                                   Visibility="Collapsed" TextWrapping="Wrap"/>
+                                                    </StackPanel>
+                                                    <DockPanel Margin="0,0,0,6">
+                                                        <Label Content="Speed" Target="{Binding ElementName=FrameSpeed}" Width="73" Padding="0,3,4,0"/>
+                                                        <ComboBox x:Name="FrameSpeed" SelectedValuePath="Tag" Width="78"
+                                                                  HorizontalAlignment="Left" SelectionChanged="ChangeMotionSpeed">
+                                                            <ComboBoxItem Content="0.5×" Tag="0.5"/>
+                                                            <ComboBoxItem Content="1×" Tag="1"/>
+                                                            <ComboBoxItem Content="2×" Tag="2"/>
+                                                        </ComboBox>
+                                                    </DockPanel>
+                                                    <DockPanel>
+                                                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource LookValue}"
+                                                                   Text="{Binding Value, ElementName=FrameStrength, StringFormat={}{0:P0}}"/>
+                                                        <Label Content="Strength" Target="{Binding ElementName=FrameStrength}" Width="73" Padding="0,3,4,0"/>
+                                                        <Slider x:Name="FrameStrength" Style="{StaticResource LookSlider}" ValueChanged="ChangeMotionAmount"/>
+                                                    </DockPanel>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </GroupBox>
+                                        <GroupBox Header="Equaliser &amp; beat" Padding="9" Margin="0,0,0,10">
+                                            <StackPanel>
+                                                <Label Content="Equaliser" Target="{Binding ElementName=EqualiserPicker}" Padding="0,0,0,4"/>
+                                                <ComboBox x:Name="EqualiserPicker" SelectedValuePath="Tag" Margin="0,0,0,8">
+                                                    <ComboBoxItem Content="Centred &amp; mirrored" Tag="center"/>
+                                                    <ComboBoxItem Content="Bottom" Tag="bottom"/>
+                                                    <ComboBoxItem Content="Right side" Tag="side"/>
+                                                    <ComboBoxItem Content="Off" Tag="off"/>
+                                                </ComboBox>
+                                                <WrapPanel Margin="0,0,0,5">
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,8,4">
+                                                        <Ellipse x:Name="PeakSwatch" Style="{StaticResource EqualiserChip}"/><TextBlock Text="Peak"/>
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,8,4">
+                                                        <Ellipse x:Name="BassSwatch" Style="{StaticResource EqualiserChip}"/><TextBlock Text="Bass"/>
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,8,4">
+                                                        <Ellipse x:Name="VoiceSwatch" Style="{StaticResource EqualiserChip}"/><TextBlock Text="Voice"/>
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,8,4">
+                                                        <Ellipse x:Name="MelodySwatch" Style="{StaticResource EqualiserChip}"/><TextBlock Text="Melody"/>
+                                                    </StackPanel>
+                                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                                        <Ellipse x:Name="QuietSwatch" Style="{StaticResource EqualiserChip}"/><TextBlock Text="Quiet"/>
+                                                    </StackPanel>
+                                                </WrapPanel>
+                                                <CheckBox x:Name="ManualTempo" Content="Set BPM manually" Margin="0,0,0,5"/>
+                                                <DockPanel IsEnabled="{Binding IsChecked, ElementName=ManualTempo}">
+                                                    <Label Content="Tempo (BPM)" Target="{Binding ElementName=BpmInput}" Width="100" Padding="0,3,5,0"/>
+                                                    <TextBox x:Name="BpmInput" Text="120" Width="68" HorizontalAlignment="Left" MaxLength="3"/>
+                                                </DockPanel>
+                                            </StackPanel>
+                                        </GroupBox>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <GroupBox Header="Edge lighting" Padding="9" Margin="0,0,0,10">
+                                            <StackPanel>
+                                                <CheckBox x:Name="EdgeLighting" Content="Enable edge lighting" Click="ChangeMotionToggle" Margin="0,0,0,8"/>
+                                                <StackPanel IsEnabled="{Binding IsChecked, ElementName=EdgeLighting}">
+                                                    <DockPanel Margin="0,0,0,6">
+                                                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource LookValue}"
+                                                                   Text="{Binding Value, ElementName=LightsSpeed, StringFormat={}{0:0.00}×}"/>
+                                                        <Label Content="Speed" Target="{Binding ElementName=LightsSpeed}" Width="73" Padding="0,3,4,0"/>
+                                                        <Slider x:Name="LightsSpeed" Minimum="0.25" Maximum="2"
+                                                                Style="{StaticResource LookSlider}" ValueChanged="ChangeMotionAmount"/>
+                                                    </DockPanel>
+                                                    <DockPanel>
+                                                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource LookValue}"
+                                                                   Text="{Binding Value, ElementName=LightsStrength, StringFormat={}{0:P0}}"/>
+                                                        <Label Content="Strength" Target="{Binding ElementName=LightsStrength}" Width="73" Padding="0,3,4,0"/>
+                                                        <Slider x:Name="LightsStrength" Style="{StaticResource LookSlider}" ValueChanged="ChangeMotionAmount"/>
+                                                    </DockPanel>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </GroupBox>
+                                        <GroupBox Header="Hue shifts" Padding="9" Margin="0,0,0,10">
+                                            <StackPanel>
+                                                <CheckBox x:Name="HueShifts" Content="Enable hue shifts" Click="ChangeMotionToggle" Margin="0,0,0,8"/>
+                                                <StackPanel IsEnabled="{Binding IsChecked, ElementName=HueShifts}">
+                                                    <DockPanel Margin="0,0,0,6">
+                                                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource LookValue}"
+                                                                   Text="{Binding Value, ElementName=HueSpeed, StringFormat={}{0:0.00}×}"/>
+                                                        <Label Content="Speed" Target="{Binding ElementName=HueSpeed}" Width="73" Padding="0,3,4,0"/>
+                                                        <Slider x:Name="HueSpeed" Minimum="0.25" Maximum="2"
+                                                                Style="{StaticResource LookSlider}" ValueChanged="ChangeMotionAmount"/>
+                                                    </DockPanel>
+                                                    <DockPanel>
+                                                        <TextBlock DockPanel.Dock="Right" Style="{StaticResource LookValue}"
+                                                                   Text="{Binding Value, ElementName=HueStrength, StringFormat={}{0:P0}}"/>
+                                                        <Label Content="Strength" Target="{Binding ElementName=HueStrength}" Width="73" Padding="0,3,4,0"/>
+                                                        <Slider x:Name="HueStrength" Style="{StaticResource LookSlider}" ValueChanged="ChangeMotionAmount"/>
+                                                    </DockPanel>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </GroupBox>
+                                        <GroupBox Header="Extreme Strobe" Padding="9" Margin="0,0,0,10">
+                                            <StackPanel>
+                                                <CheckBox x:Name="ExtremeStrobe" Content="Enable Extreme Strobe" Click="ConfirmStrobe"/>
+                                                <TextBlock Text="Rapid full-frame flashes can trigger seizures." TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                            </StackPanel>
+                                        </GroupBox>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+                    <TabItem Header="Face &amp; Audio">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel Margin="12">
+                                <TextBlock Text="Face overlay" FontSize="17" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
+                                           Text="The face replaces the equaliser on songs with Face enabled in Files."/>
+                                <CheckBox x:Name="VoiceReactiveFace" Content="Use voice-reactive mouth during untimed lyrics" Margin="0,0,0,8"/>
+                                <Button Content="Edit Face…" Click="EditFace" HorizontalAlignment="Left" Margin="0,0,0,16"/>
+                                <Label Content="Transcription engine" Target="{Binding ElementName=EnginePicker}" Padding="0,0,0,4"/>
+                                <ComboBox x:Name="EnginePicker" DisplayMemberPath="Label" SelectedValuePath="Name" Width="280"
+                                          HorizontalAlignment="Left" Margin="0,0,0,8"/>
+                                <TextBlock x:Name="EngineHint" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                <CheckBox x:Name="ReuseTranscripts" Content="Reuse existing timed transcripts" IsChecked="True" Margin="0,0,0,8"/>
+                                <CheckBox x:Name="SeparateVocals" Content="Separate vocals when available" Margin="0,0,0,8"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
+                </TabControl>
+            </DockPanel>
+            <DockPanel x:Name="SyncPage" Visibility="Collapsed">
+                <WrapPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                    <Button x:Name="PreviousWord" Content="Previous Word" Click="SelectPreviousWord"/>
+                    <Button x:Name="NextUnreviewed" Content="Next Unreviewed" Click="SelectPendingWord"/>
+                    <Button x:Name="LeaveUntimed" Content="Leave Untimed" Click="SkipWord"/>
+                    <Button x:Name="SaveWord" Content="Save &amp; Next" Click="SaveTiming"/>
+                    <Button x:Name="NextSong" Content="Next Song" Click="OpenNextSong"/>
+                    <Button Content="Review Queue" Tag="Review" Click="Navigate"/>
+                </WrapPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel>
+                        <TextBlock x:Name="SyncTitle" FontSize="22" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="SyncHint" Margin="0,3,0,10" TextWrapping="Wrap"/>
+                        <WrapPanel Margin="0,0,0,9">
+                            <Button x:Name="PlayButton" Content="Play" Click="TogglePlayback"/>
+                            <Button x:Name="AuditionButton" Content="Play From Word Start" Click="AuditionWord"/>
+                            <ComboBox x:Name="SpeedPicker" SelectedIndex="1" Width="75" Margin="0,0,8,0"
+                                      AutomationProperties.Name="Playback speed" SelectionChanged="ChangeSpeed">
+                                <ComboBoxItem Content="0.5×"/>
+                                <ComboBoxItem Content="1×"/>
+                            </ComboBox>
+                            <Button x:Name="ProofButton" Content="Render Preview…" Click="RenderProof"/>
+                            <TextBlock x:Name="AudioSource" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                        </WrapPanel>
+                        <local:TimingCanvas x:Name="Timeline" Height="150" AutomationProperties.Name="Audio and word timeline"/>
+                        <DockPanel Margin="0,8,0,5">
+                            <TextBlock x:Name="CursorReadout" Text="0.000 s" Width="80" DockPanel.Dock="Right" TextAlignment="Right"/>
+                            <Label Content="Song position" Target="{Binding ElementName=Playhead}" Width="110" Padding="0"/>
+                            <Slider x:Name="Playhead" Minimum="0" Maximum="1" ValueChanged="SeekSlider"/>
+                        </DockPanel>
+                        <WrapPanel Margin="0,0,0,8">
+                            <Label Content="Visible span" Target="{Binding ElementName=ZoomPicker}" Padding="0,2,8,0"/>
+                            <ComboBox x:Name="ZoomPicker" Width="70" SelectedIndex="2" SelectionChanged="ChangeZoom">
+                                <ComboBoxItem Content="2 s" Tag="2"/>
+                                <ComboBoxItem Content="4 s" Tag="4"/>
+                                <ComboBoxItem Content="6 s" Tag="6"/>
+                                <ComboBoxItem Content="12 s" Tag="12"/>
+                                <ComboBoxItem Content="30 s" Tag="30"/>
+                                <ComboBoxItem Content="Full" Tag="Full"/>
+                            </ComboBox>
+                        </WrapPanel>
+                        <WrapPanel x:Name="WordFields">
+                            <Label Content="Word start" Target="{Binding ElementName=StartTime}" Padding="0,2,8,0"/>
+                            <TextBox x:Name="StartTime" Width="96" Margin="0,0,16,0" TextChanged="TimingEntryChanged"/>
+                            <Label Content="Word end" Target="{Binding ElementName=EndTime}" Padding="0,2,8,0"/>
+                            <TextBox x:Name="EndTime" Width="96" Margin="0,0,16,0" TextChanged="TimingEntryChanged"/>
+                            <TextBlock x:Name="WordLimits" VerticalAlignment="Center"/>
+                        </WrapPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </DockPanel>
+            <DockPanel x:Name="ReviewPage" Visibility="Collapsed">
+                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,9">
+                    <TextBlock Text="Review &amp; Export" FontSize="22" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="ReviewHint" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                </StackPanel>
+                <WrapPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                    <Button x:Name="ExportReady" Content="Export Ready Videos" Click="Export"/>
+                    <Button x:Name="RetryExports" Content="Retry Failed Exports" Click="RetryExport"/>
+                    <Button x:Name="RetryPrep" Content="Resume or Retry Processing" Click="RetryPrepare"/>
+                    <Button Content="Edit Queue" Click="EditQueue"/>
+                </WrapPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <ItemsControl x:Name="ReviewRows">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Border BorderBrush="{DynamicResource {x:Static SystemColors.ActiveBorderBrushKey}}"
+                                        BorderThickness="0,0,0,1" Padding="0,9,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Summary.Name}" FontSize="16" FontWeight="SemiBold"/>
+                                        <TextBlock Text="{Binding Detail}" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding Summary.Output}" Margin="0,3,0,0" TextWrapping="Wrap"/>
+                                        <WrapPanel Margin="0,7,0,0">
+                                            <Button Content="{Binding TimingLabel}" Tag="{Binding}" Click="OpenTiming"
+                                                    Visibility="{Binding CanReview, Converter={StaticResource VisibleIfTrue}}"/>
+                                            <Button Content="Open Video" Tag="{Binding}" Click="OpenVideo"
+                                                    Visibility="{Binding Exported, Converter={StaticResource VisibleIfTrue}}"/>
+                                            <StackPanel Orientation="Horizontal"
+                                                        Visibility="{Binding Collision, Converter={StaticResource VisibleIfTrue}}">
+                                                <TextBlock Text="Existing video" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                                <ComboBox Width="130" SelectedValuePath="Tag" SelectedValue="{Binding Policy}">
+                                                    <ComboBoxItem Content="Choose…" Tag=""/>
+                                                    <ComboBoxItem Content="Keep Both" Tag="keep"/>
+                                                    <ComboBoxItem Content="Replace" Tag="replace"/>
+                                                    <ComboBoxItem Content="Skip" Tag="skip"/>
+                                                </ComboBox>
+                                            </StackPanel>
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </DockPanel>
+        </Grid>
+    </DockPanel>
+</Window>

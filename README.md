@@ -4,19 +4,20 @@ Turn audio and artwork into karaoke or narration videos with word-by-word
 lyrics, a beat-reactive equaliser, or an animated protogen visor.
 Render in 1920 × 1080 landscape or 1080 × 1920 portrait.
 
-Protoke runs locally. Use the native SwiftUI studio on macOS, the native
-GTK studio on Linux, or the local web studio. The command-line renderer
-runs on macOS, Linux, and Windows.
+Protoke runs locally. The native studios use SwiftUI on macOS, GTK on Linux,
+and WPF on Windows. The local web studio and command-line renderer also run
+on all three platforms.
 
 ![Protoke’s Linux lyric editor showing a selected word on a two-second waveform timeline with 0.5× and 1× playback controls](docs/img/linux-sync.png)
 
-[See the demo and the Linux and macOS screenshots](https://snepssen.github.io/protoke/#app).
+[Explore the studio workflow and screenshots](https://snepssen.github.io/protoke/#app).
 
 ## Requirements
 
 - Python 3.10 or newer
 - macOS 14 or later and Swift 6 to build the native Mac app
 - Swift 6, GTK 4.4 or newer, and GStreamer to build the native Linux app
+- .NET 10 SDK to build the native Windows app from source
 - ffmpeg built with the `subtitles`/libass filter. On macOS that is
   Homebrew's `ffmpeg-full`: plain `ffmpeg` no longer has libass.
 - A transcription engine, or an existing timed JSON file beside each track
@@ -77,6 +78,24 @@ export. It uses a portable Swift package for the studio API and timing model,
 and starts the existing Python and FFmpeg engine on a private loopback port.
 The app bundle includes the engine source and uses the Python interpreter and
 FFmpeg installation on your Mac.
+
+### Windows
+
+With the .NET 10 SDK, Python, and FFmpeg installed, run this from the checkout.
+
+```bat
+.\windows\start.bat
+```
+
+In **Sync**, drag or trim word boxes on the waveform and play at 0.5× or 1×.
+Switching words saves timing edits and keeps the selected zoom. **Look**
+includes seasonal and custom palettes, individual effects, Shuffle, and
+independent speed and strength for motion, lights, and hue shifts.
+
+Open **Face & Audio → Edit Face…** to preview and save an expression.
+**Stats** shows your most-used effects from completed exports. Save a
+popular look as a preset to reuse its palette, effects, and face styling.
+[Windows setup and workflow](windows/README.md).
 
 ### Web studio and command line
 

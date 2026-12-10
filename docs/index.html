@@ -6,7 +6,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Protoke</title>
-<meta name="description" content="Create karaoke and narration videos with timed lyrics, beat-reactive visuals and a protogen visor face. Native macOS and Linux studios with local rendering.">
+<meta name="description" content="Create karaoke and narration videos with timed lyrics, beat-reactive visuals and a protogen visor face. Native studios for Linux, macOS and Windows.">
 <meta property="og:title" content="Protoke">
 <meta property="og:description" content="A local karaoke studio with editable lyric timing, beat-reactive effects and a vector-drawn protogen face.">
 <meta property="og:type" content="website">
@@ -94,7 +94,7 @@
 <header id="top" class="mast">
   <span class="badge"><span class="dot"></span>macOS · tested on Linux, Windows · MIT</span>
   <h1>Protoke</h1>
-  <p class="subhead">Turn audio and artwork into karaoke or narration videos. Time the lyrics, set the look, and add a protogen visor that mouths the words. Work locally in the native macOS or Linux studio, the web studio, or the command line.</p>
+  <p class="subhead">Turn audio and artwork into karaoke or narration videos. Time the lyrics, set the look, and add a protogen visor that mouths the words. Work locally in the native studio for Linux, macOS or Windows, in the web studio, or from the command line.</p>
   <div class="headmeta">
     <span><b>14</b> dials shape the face</span>
     <span><b>11</b> expressions</span>
@@ -130,7 +130,28 @@
 <section id="app">
   <p class="eyebrow">The studio</p>
   <h2>From a folder of songs to finished videos</h2>
-  <p class="lede">Protoke has a native GTK studio on Linux and a native SwiftUI studio on macOS. Add a folder of songs, set a look, check the timing, and export the batch on your machine. The local web studio is also available on Linux, macOS, and Windows.</p>
+  <p class="lede">Add a folder of songs, set a look, check the timing, and export the batch on your machine. The native studios use GTK on Linux, SwiftUI on macOS, and WPF on Windows. They share the same local render engine.</p>
+
+  <h3 id="windows-studio" class="studio-platform-title">Windows studio</h3>
+  <div class="studio-shots">
+    <div class="card">
+      <h4>Batch workflow and lyric timing</h4>
+      <p>Match artwork and lyrics to each song, then drag or trim word boxes on the waveform. Changing words saves the edit and keeps the zoom. Play at 0.5× or 1× and review destinations before export.</p>
+    </div>
+    <div class="card">
+      <h4>Seasonal palettes and Motion &amp; Light</h4>
+      <p>Pick a palette or randomise active lyric colours. Choose an individual effect or curate the Shuffle list. Set speed and strength separately for frame motion, edge lighting, and hue shifts.</p>
+    </div>
+    <div class="card">
+      <h4>Face Editor</h4>
+      <p>Preview a solid or LED visor over your artwork, tune the eyes, mouth, and motion, and save custom expressions. Enable the face per song.</p>
+    </div>
+    <div class="card">
+      <h4>Stats and render presets</h4>
+      <p>See which effects you selected and which appeared in completed exports. Save a popular look as a preset and apply it to a new queue.</p>
+    </div>
+  </div>
+  <p>The Windows studio builds from source for x64 and ARM64. Hands-on Windows testing is pending. <a href="#install">Windows installation</a>.</p>
 
   <h3 id="linux-studio" class="studio-platform-title">Linux studio</h3>
   <figure class="shot">
@@ -200,7 +221,7 @@
 <section id="install">
   <p class="eyebrow">Get it</p>
   <h2>Run Protoke on your desktop</h2>
-  <p class="lede">Use Python 3.10+ and FFmpeg with libass subtitle support. The native studios require Swift 6. The Mac app runs on macOS 14 or later, and the Linux app uses GTK 4.4 or later and GStreamer.</p>
+  <p class="lede">Use Python 3.10+ and FFmpeg with libass subtitle support. Install Swift 6 for macOS or Linux, or the .NET 10 SDK for Windows. The Mac app runs on macOS 14 or later, and the Linux app uses GTK 4.4 or later and GStreamer.</p>
 
   <div class="install">
     <div class="cmd">
@@ -216,15 +237,16 @@ cd protoke
 ./start.sh</code></pre>
     </div>
     <div class="cmd">
-      <div class="cmdhead"><span class="os">Windows · local web studio</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; start.bat">Copy</button></div>
+      <div class="cmdhead"><span class="os">Windows · native WPF studio</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; .\windows\start.bat">Copy</button></div>
       <pre><code>git clone https://github.com/snepssen/protoke.git
 cd protoke
-start.bat</code></pre>
+.\windows\start.bat</code></pre>
     </div>
   </div>
 
   <p>On Linux, <code>./start.sh</code> opens the local web studio. The native launcher builds the GTK app from the checkout. <a href="https://github.com/snepssen/protoke/blob/main/linux/README.md">Linux setup and package names</a>.</p>
   <p>On Mac, <code>Start Protoke.command</code> also builds and opens the app. Use Homebrew's <code>ffmpeg-full</code> for libass support. Run <code>./start.sh --browser</code> to use the web studio on Mac.</p>
+  <p>On Windows, run <code>.\setup.bat</code> first if you need to install the render dependencies and transcription engine. Run <code>.\start.bat</code> for the local web studio. <a href="https://github.com/snepssen/protoke/blob/main/windows/README.md">Windows setup and workflow</a>.</p>
   <p>The launcher checks for missing tools. Add <code>--with-separation</code> to <code>setup.sh</code> or <code>setup.bat</code> to install vocal separation. Existing timed JSON files can take the place of transcription.</p>
 
   <div class="tablewrap">
