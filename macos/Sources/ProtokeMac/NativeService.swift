@@ -3,9 +3,7 @@ import ProtokeCore
 
 @MainActor
 final class NativeService {
-    private var process: Process?
-    private var lifetime: Pipe?
-    private var directory: URL?
+    private var service: StudioService?
 
     func start() async throws -> StudioAPI {
         stop()
@@ -31,50 +29,14 @@ final class NativeService {
             throw StudioAPI.Failure.request("Python 3.10 or later is required. Run setup.sh from the Protoke folder.")
         }
 
-        let folder = files.temporaryDirectory.appendingPathComponent("Protoke-\(UUID().uuidString)")
-        try files.createDirectory(at: folder, withIntermediateDirectories: false,
-                                  attributes: [.posixPermissions: 0o700])
-        directory = folder
-        let ready = folder.appendingPathComponent("ready.json")
-        let log = folder.appendingPathComponent("service.log")
-        files.createFile(atPath: log.path, contents: nil)
-        let output = try FileHandle(forWritingTo: log)
-        defer { try? output.close() }
-
-        let process = Process()
-        let lifetime = Pipe()
-        process.executableURL = URL(fileURLWithPath: python)
-        process.arguments = ["-B", "-u", backend + "/app.py", "--native-service", ready.path]
-        process.currentDirectoryURL = URL(fileURLWithPath: backend, isDirectory: true)
-        process.environment = env.merging(["PATH": search.joined(separator: ":")]) { _, new in new }
-        process.standardInput = lifetime
-        process.standardOutput = output
-        process.standardError = output
-        self.process = process
-        self.lifetime = lifetime
-
-        do {
-            try process.run()
-            for _ in 0..<200 {
-                if let data = try? Data(contentsOf: ready) {
-                    return try JSONDecoder().decode(StudioAPI.self, from: data)
-                }
-                if !process.isRunning { break }
-                try await Task.sleep(for: .milliseconds(100))
-            }
-            let tail = String(((try? String(contentsOf: log, encoding: .utf8)) ?? "").suffix(600))
-            throw StudioAPI.Failure.request(tail.isEmpty ? "The render service did not start in time." : tail)
-        } catch {
-            stop()
-            throw error
-        }
+        let service = try await StudioService.launch(
+            backend: URL(fileURLWithPath: backend, isDirectory: true),
+            python: URL(fileURLWithPath: python),
+            environment: env.merging(["PATH": search.joined(separator: ":")]) { _, new in new }
+        )
+        self.service = service
+        return service.api
     }
 
-    func stop() {
-        try? lifetime?.fileHandleForWriting.close()
-        lifetime = nil
-        process = nil
-        if let directory { try? FileManager.default.removeItem(at: directory) }
-        directory = nil
-    }
+    func stop() { service = nil }
 }

@@ -1,0 +1,5 @@
+module CGStreamer [system] {
+    header "shim.h"
+    link "gstreamer-1.0"
+    export *
+}

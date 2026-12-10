@@ -1,20 +1,27 @@
-  <p class="lede">Use Python 3.10+ and FFmpeg with libass subtitle support. The native Mac studio requires macOS 14+ and a Swift 6 toolchain.</p>
+  <p class="lede">Use Python 3.10+ and FFmpeg with libass subtitle support. The native studios require Swift 6. The Mac app runs on macOS 14 or later, and the Linux app uses GTK 4.4 or later and GStreamer.</p>
 
   <div class="install">
     <div class="cmd">
-      <div class="cmdhead"><span class="os">macOS · Linux</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; ./start.sh">Copy</button></div>
+      <div class="cmdhead"><span class="os">Linux · native GTK studio</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; ./linux/start.sh">Copy</button></div>
+      <pre><code>git clone https://github.com/snepssen/protoke.git
+cd protoke
+./linux/start.sh</code></pre>
+    </div>
+    <div class="cmd">
+      <div class="cmdhead"><span class="os">macOS · native SwiftUI studio</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; ./start.sh">Copy</button></div>
       <pre><code>git clone https://github.com/snepssen/protoke.git
 cd protoke
 ./start.sh</code></pre>
     </div>
     <div class="cmd">
-      <div class="cmdhead"><span class="os">Windows</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; start.bat">Copy</button></div>
+      <div class="cmdhead"><span class="os">Windows · local web studio</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; start.bat">Copy</button></div>
       <pre><code>git clone https://github.com/snepssen/protoke.git
 cd protoke
 start.bat</code></pre>
     </div>
   </div>
 
+  <p>On Linux, <code>./start.sh</code> opens the local web studio. The native launcher builds the GTK app from the checkout. <a href="https://github.com/snepssen/protoke/blob/main/linux/README.md">Linux setup and package names</a>.</p>
   <p>On Mac, <code>Start Protoke.command</code> also builds and opens the app. Use Homebrew's <code>ffmpeg-full</code> for libass support. Run <code>./start.sh --browser</code> to use the web studio on Mac.</p>
   <p>The launcher checks for missing tools. Add <code>--with-separation</code> to <code>setup.sh</code> or <code>setup.bat</code> to install vocal separation. Existing timed JSON files can take the place of transcription.</p>
 

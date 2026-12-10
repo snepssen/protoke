@@ -1,26 +1,6 @@
 import SwiftUI
 import ProtokeCore
 
-private struct FacePreset: Decodable, Identifiable {
-    let name: String
-    let label: String
-    let builtin: Bool
-    let dials: StudioSettings
-    var id: String { name }
-}
-
-private struct FaceFrames: Decodable {
-    struct Frame: Decodable {
-        let shapes: [[[Double]]]
-        let offset: [Double]
-        let tilt: Double
-    }
-
-    let frames: [Frame]
-    let fps: Double
-    let unit: Double
-}
-
 struct FaceSettings: View {
     @Bindable var studio: StudioModel
     @State private var presets: [FacePreset] = []
@@ -178,12 +158,10 @@ struct FaceSettings: View {
         })
     }
 
-    private struct Catalogue: Decodable { let presets: [FacePreset] }
-
     private func loadPresets() async {
         guard let api = studio.api else { return }
         do {
-            let list: Catalogue = try await api.request("api/face/presets", [:])
+            let list: FaceCatalogue = try await api.request("api/face/presets", [:])
             presets = list.presets
             dials = studio.settings["faceDials"]?.fields ?? presets.first { $0.name == expression }?.dials ?? [:]
         } catch { issue = error.localizedDescription }
@@ -202,7 +180,7 @@ struct FaceSettings: View {
         do {
             var values = dials
             values["motion"] = .number(headMotion)
-            let list: Catalogue = try await api.request("api/face/\(action)", ["name": .string(name), "dials": .object(values)])
+            let list: FaceCatalogue = try await api.request("api/face/\(action)", ["name": .string(name), "dials": .object(values)])
             presets = list.presets
             if action == "save" { selectPreset(String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(48))) }
             else if expression == name, let first = presets.first { selectPreset(first.name) }

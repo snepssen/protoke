@@ -16,10 +16,10 @@ PAGE = {
         "title": "Protoke",
         "license": "MIT",
         "fonts": "fonts.css",
-        "description": "Create karaoke and narration videos with timed lyrics, beat-reactive visuals and a protogen visor face. A native Mac studio with local rendering.",
+        "description": "Create karaoke and narration videos with timed lyrics, beat-reactive visuals and a protogen visor face. Native macOS and Linux studios with local rendering.",
         "og_description": "A local karaoke studio with editable lyric timing, beat-reactive effects and a vector-drawn protogen face.",
         "contact_note": 'Bug reports and shape critiques are equally welcome — the face got most of its improvements from someone describing exactly what looked off about it.',
-        "subhead": "Turn audio and artwork into karaoke or narration videos. Time the lyrics, set the look, and add a protogen visor that mouths the words. A native Mac studio with local web and command-line workflows.",
+        "subhead": "Turn audio and artwork into karaoke or narration videos. Time the lyrics, set the look, and add a protogen visor that mouths the words. Work locally in the native macOS or Linux studio, the web studio, or the command line.",
         "stats": [
             "<b>14</b> dials shape the face",
             "<b>11</b> expressions",

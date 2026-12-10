@@ -67,3 +67,7 @@ media/
 macos/.build/
 macos/.swiftpm/
 macos/dist/
+
+# Native Linux studio builds
+linux/.build/
+linux/.swiftpm/

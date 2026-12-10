@@ -6,7 +6,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Protoke</title>
-<meta name="description" content="Create karaoke and narration videos with timed lyrics, beat-reactive visuals and a protogen visor face. A native Mac studio with local rendering.">
+<meta name="description" content="Create karaoke and narration videos with timed lyrics, beat-reactive visuals and a protogen visor face. Native macOS and Linux studios with local rendering.">
 <meta property="og:title" content="Protoke">
 <meta property="og:description" content="A local karaoke studio with editable lyric timing, beat-reactive effects and a vector-drawn protogen face.">
 <meta property="og:type" content="website">
@@ -94,7 +94,7 @@
 <header id="top" class="mast">
   <span class="badge"><span class="dot"></span>macOS · tested on Linux, Windows · MIT</span>
   <h1>Protoke</h1>
-  <p class="subhead">Turn audio and artwork into karaoke or narration videos. Time the lyrics, set the look, and add a protogen visor that mouths the words. A native Mac studio with local web and command-line workflows.</p>
+  <p class="subhead">Turn audio and artwork into karaoke or narration videos. Time the lyrics, set the look, and add a protogen visor that mouths the words. Work locally in the native macOS or Linux studio, the web studio, or the command line.</p>
   <div class="headmeta">
     <span><b>14</b> dials shape the face</span>
     <span><b>11</b> expressions</span>
@@ -130,8 +130,39 @@
 <section id="app">
   <p class="eyebrow">The studio</p>
   <h2>From a folder of songs to finished videos</h2>
-  <p class="lede">Protoke has a native SwiftUI studio on macOS and a local web studio on Windows and Linux. Add a folder of songs, set a look, check the timing, and export the batch on your own machine.</p>
+  <p class="lede">Protoke has a native GTK studio on Linux and a native SwiftUI studio on macOS. Add a folder of songs, set a look, check the timing, and export the batch on your machine. The local web studio is also available on Linux, macOS, and Windows.</p>
 
+  <h3 id="linux-studio" class="studio-platform-title">Linux studio</h3>
+  <figure class="shot">
+    <img src="img/linux-sync.png" alt="Linux Sync workspace with a two-second waveform, an orange word box, and buttons for 0.5× and 1× playback" loading="lazy" width="1980" height="1400">
+    <figcaption class="cap">Drag a word box to move it, trim either edge, or enter its times. Selecting another word saves the edit and keeps the visible span. Audition at 0.5× or 1×.</figcaption>
+  </figure>
+
+  <div class="studio-shots">
+    <figure class="shot">
+      <img src="img/linux-files.png" alt="Linux Files stage with three demo songs, matching artwork and lyric sheets, and per-song Face toggles" loading="lazy" width="1980" height="1400">
+      <figcaption class="cap"><strong>Files.</strong> Match artwork and lyrics to each song and choose which songs get a face.</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="img/linux-palette.png" alt="Linux Look page with the Christmas lyric palette selected and randomised active line colour enabled" loading="lazy" width="1980" height="1400">
+      <figcaption class="cap"><strong>Lyric colours.</strong> Pick a seasonal theme, customise the swatches, or randomise active lines.</figcaption>
+    </figure>
+    <figure class="shot studio-shot-wide">
+      <img src="img/linux-motion.png" alt="Linux Motion and Light panel with Shuffle effect choices and separate speed and strength controls" loading="lazy" width="1980" height="1400">
+      <figcaption class="cap"><strong>Motion &amp; Light.</strong> Choose one frame effect or curate the Shuffle list. Tune motion, edge lighting, and hue shifts independently.</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="img/linux-face.png" alt="Linux Face Editor previewing an LED visor over demo artwork, with appearance and advanced shape tabs" loading="lazy" width="1580" height="1280">
+      <figcaption class="cap"><strong>Face editor.</strong> Preview placement and style, adjust the shapes, and save an expression.</figcaption>
+    </figure>
+    <figure class="shot">
+      <img src="img/linux-stats.png" alt="Linux Stats panel showing selected effects, effects in exports, and a saved render preset" loading="lazy" width="1440" height="1280">
+      <figcaption class="cap"><strong>Stats.</strong> See which effects appeared in completed exports and save favourite render looks as presets.</figcaption>
+    </figure>
+  </div>
+
+  <details class="studio-platform">
+  <summary>macOS studio screenshots</summary>
   <figure class="shot">
     <img src="img/ui-sync.png" alt="The Mac Sync workspace with a two-second waveform, an orange selected word, playback speeds and the Save and Next button" loading="lazy" width="2000" height="1280">
     <figcaption class="cap">Sync lyrics against the waveform. Drag a word box, trim its edges, or type its times. Play at 0.5× or 1×. Selecting another word saves the edit and keeps your chosen zoom.</figcaption>
@@ -163,28 +194,36 @@
       <figcaption class="cap"><strong>Settings.</strong> See which local tools are available. Reuse an existing transcript or process the song with an installed engine.</figcaption>
     </figure>
   </div>
+  </details>
 </section>
 
 <section id="install">
   <p class="eyebrow">Get it</p>
   <h2>Run Protoke on your desktop</h2>
-  <p class="lede">Use Python 3.10+ and FFmpeg with libass subtitle support. The native Mac studio requires macOS 14+ and a Swift 6 toolchain.</p>
+  <p class="lede">Use Python 3.10+ and FFmpeg with libass subtitle support. The native studios require Swift 6. The Mac app runs on macOS 14 or later, and the Linux app uses GTK 4.4 or later and GStreamer.</p>
 
   <div class="install">
     <div class="cmd">
-      <div class="cmdhead"><span class="os">macOS · Linux</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; ./start.sh">Copy</button></div>
+      <div class="cmdhead"><span class="os">Linux · native GTK studio</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; ./linux/start.sh">Copy</button></div>
+      <pre><code>git clone https://github.com/snepssen/protoke.git
+cd protoke
+./linux/start.sh</code></pre>
+    </div>
+    <div class="cmd">
+      <div class="cmdhead"><span class="os">macOS · native SwiftUI studio</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; ./start.sh">Copy</button></div>
       <pre><code>git clone https://github.com/snepssen/protoke.git
 cd protoke
 ./start.sh</code></pre>
     </div>
     <div class="cmd">
-      <div class="cmdhead"><span class="os">Windows</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; start.bat">Copy</button></div>
+      <div class="cmdhead"><span class="os">Windows · local web studio</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; start.bat">Copy</button></div>
       <pre><code>git clone https://github.com/snepssen/protoke.git
 cd protoke
 start.bat</code></pre>
     </div>
   </div>
 
+  <p>On Linux, <code>./start.sh</code> opens the local web studio. The native launcher builds the GTK app from the checkout. <a href="https://github.com/snepssen/protoke/blob/main/linux/README.md">Linux setup and package names</a>.</p>
   <p>On Mac, <code>Start Protoke.command</code> also builds and opens the app. Use Homebrew's <code>ffmpeg-full</code> for libass support. Run <code>./start.sh --browser</code> to use the web studio on Mac.</p>
   <p>The launcher checks for missing tools. Add <code>--with-separation</code> to <code>setup.sh</code> or <code>setup.bat</code> to install vocal separation. Existing timed JSON files can take the place of transcription.</p>
 

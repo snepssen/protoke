@@ -4,17 +4,19 @@ Turn audio and artwork into karaoke or narration videos with word-by-word
 lyrics, a beat-reactive equaliser, or an animated protogen visor.
 Render in 1920 × 1080 landscape or 1080 × 1920 portrait.
 
-Protoke runs locally. macOS has a native SwiftUI studio. Windows and Linux
-use the local web studio. The command-line renderer runs on all three.
+Protoke runs locally. Use the native SwiftUI studio on macOS, the native
+GTK studio on Linux, or the local web studio. The command-line renderer
+runs on macOS, Linux, and Windows.
 
-![Protoke’s macOS lyric editor showing a selected word on a shared waveform and timing timeline](docs/img/ui-sync.png)
+![Protoke’s Linux lyric editor showing a selected word on a two-second waveform timeline with 0.5× and 1× playback controls](docs/img/linux-sync.png)
 
-[See the demo and the rest of the studio](https://snepssen.github.io/protoke/#app).
+[See the demo and the Linux and macOS screenshots](https://snepssen.github.io/protoke/#app).
 
 ## Requirements
 
 - Python 3.10 or newer
 - macOS 14 or later and Swift 6 to build the native Mac app
+- Swift 6, GTK 4.4 or newer, and GStreamer to build the native Linux app
 - ffmpeg built with the `subtitles`/libass filter. On macOS that is
   Homebrew's `ffmpeg-full`: plain `ffmpeg` no longer has libass.
 - A transcription engine, or an existing timed JSON file beside each track
@@ -44,6 +46,23 @@ because it pulls PyTorch, around a gigabyte.
 
 ## Start
 
+### Linux
+
+Install the native build dependencies, then run this command from the checkout.
+
+```sh
+./linux/start.sh
+```
+
+In **Sync**, drag or trim word boxes on the waveform with 0.5× or 1× playback.
+Changing words saves the edit and keeps the selected zoom. **Look** includes
+seasonal themes, individual effects, Shuffle, and separate motion, light, and
+hue controls. Open **Face & Audio** to edit the visor, or **Stats** to see
+which effects appeared in completed exports and save render looks as presets.
+[Linux setup and package names](linux/README.md).
+
+### macOS
+
 On macOS 14 or later, double-click `Start Protoke.command` or run
 `./start.sh`. The launcher checks the render dependencies, builds the
 SwiftUI app and opens `macos/dist/Protoke.app`. Building requires a Swift 6
@@ -59,9 +78,11 @@ and starts the existing Python and FFmpeg engine on a private loopback port.
 The app bundle includes the engine source and uses the Python interpreter and
 FFmpeg installation on your Mac.
 
-Windows (`start.bat`) and Linux (`./start.sh`) use the web interface. To
-open that interface on Mac, run `./start.sh --browser`. The command-line
-render workflow is available through `python3 app.py` on all three platforms.
+### Web studio and command line
+
+Use `start.bat` on Windows or `./start.sh` on Linux for the local web
+studio. On macOS, run `./start.sh --browser`.
+The command-line renderer runs through `python3 app.py` on all three platforms.
 
 Add individual songs or a folder. The studio finds matching artwork and
 lyrics beside each audio file. Punctuation and case can differ, so
