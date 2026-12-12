@@ -64,7 +64,7 @@ Extract the resulting tar.gz and run `./Protoke/Run-Protoke.sh`. The archive nee
 - To diagnose FFmpeg, run `ffmpeg -filters` and look for `subtitles`. Run `ffmpeg -encoders` and look for `libx264`. Confirm that `ffprobe -version` also works. The macOS build resolver checks the Homebrew full build and can use it even if the minimal FFmpeg appears first on PATH.
 - On Linux use `pkg-config --modversion gtk4 gstreamer-1.0` to check the native dependencies. Install the base and good GStreamer plugins for playback. In CI the GTK startup smoke runs under Xvfb.
 - On Windows use `dotnet --list-runtimes` to check for `Microsoft.WindowsDesktop.App 10.0.x`. The portable ZIP needs x64 Python and desktop runtime when run on the x64 target.
-- Keep the private full-song benchmark local. For a checkout with the phonetic implementation, use `python3 scripts/capture_protoke_corpus.py --help` and `python3 scripts/benchmark_protoke_projects.py --help` to configure the input and results on that machine.
+- Keep the private full-song benchmark local. In a checkout with the phonetic implementation, activate its Python environment with NumPy installed, then use `python3 scripts/capture_protoke_corpus.py --help` and `python3 scripts/benchmark_protoke_projects.py --help` to configure the input and results on that machine.
 
 ## Test categories and runners
 
