@@ -151,6 +151,8 @@ def native(audio, profile, cover, ass, face, output, duration, mode, args, metri
         measured(metrics, "muxSeconds", subprocess.run, [
             app.FFMPEG, "-y", "-v", "error", "-i", video, "-i", audio, "-map", "0:v", "-map", "1:a",
             "-c:v", "copy", "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", output], check=True)
+        metrics["videoStagingBytes"] = video.stat().st_size
+        metrics["compressedOverlapBytes"] = metrics["videoStagingBytes"] + output.stat().st_size
         video.unlink()
 
 
