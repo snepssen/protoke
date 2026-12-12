@@ -21,7 +21,7 @@ on all three platforms.
 - Python 3.10 or newer
 - macOS 14 or later and Swift 6 to build the native Mac app
 - Swift 6, GTK 4.4 or newer, and GStreamer to build the native Linux app
-- .NET 10 SDK to build the native Windows app from source
+- .NET 10 SDK pinned in [global.json](global.json) to build the native Windows app from source
 - ffmpeg built with the `subtitles`/libass filter. On macOS that is
   Homebrew's `ffmpeg-full`: plain `ffmpeg` no longer has libass.
 - A transcription engine, or an existing timed JSON file beside each track

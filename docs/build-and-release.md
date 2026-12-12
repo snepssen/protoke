@@ -34,7 +34,7 @@ On an Intel Mac substitute `macos-x64` in the last command. Choose a native shel
 
 ### Windows
 
-Install Python, the .NET 10 SDK and an FFmpeg build with libass and libx264. CI uses Chocolatey package `ffmpeg` 7.1.1. Open a new PowerShell so changes to PATH take effect.
+Install Python, the .NET SDK pinned in [global.json](../global.json), and an FFmpeg build with libass and libx264. CI uses Chocolatey package `ffmpeg` 7.1.1. Open a new PowerShell so changes to PATH take effect.
 
 ```powershell
 dotnet build windows/Protoke.Windows/Protoke.Windows.csproj -c Release
