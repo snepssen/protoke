@@ -37,6 +37,26 @@ struct RenderCLI {
     }
 
     static func render(_ args: [String]) throws {
+        if args == ["--probe-json"] {
+            let device = SystemProbe.metalDevice
+            let coverage = MetalCompositor.libassPath() != nil
+            let hardware = device != nil && SystemProbe.hardwareH264
+            let problem = device == nil ? "Metal is unavailable on this Mac." :
+                coverage ? nil : "The local libass runtime is unavailable."
+            let info: [String: Any] = [
+                "contract": 1, "backend": "metal", "ready": device != nil && coverage,
+                "problem": problem as Any? ?? NSNull(), "offscreen": device != nil,
+                "interactiveSurface": device != nil, "livePatch": device != nil,
+                "directEncoding": hardware, "transport": hardware ? "iosurface" : "bgra-pipe",
+                "renderer": device.map { ["name": $0, "backend": "Metal", "software": false] } as Any? ?? NSNull(),
+                "recipeVersions": [1], "layers": ["image", "text", "visor", "waveform", "solid", "particles"],
+                "unavailable": ["video", "mask", "frame-warp", "vhs", "extreme-strobe"],
+                "maxSize": 4096
+            ]
+            let bytes = try JSONSerialization.data(withJSONObject: info, options: [.sortedKeys])
+            FileHandle.standardOutput.write(bytes + Data([10]))
+            return
+        }
         if args == ["--probe-metal"] || args == ["--probe-h264"] || args == ["--probe"] {
             guard SystemProbe.metalAvailable else { throw RenderFailure.unavailable("Metal is unavailable on this Mac.") }
             if args == ["--probe"] && MetalCompositor.libassPath() == nil {

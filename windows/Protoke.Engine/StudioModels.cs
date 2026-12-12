@@ -18,6 +18,8 @@ public sealed class Song
 public sealed record Assets(Song[] Items);
 public sealed record ExpandedPaths(string[] Paths, string? Error);
 public sealed record StudioJobId(string JobId);
+public sealed record RenderDevice(string Name, string Backend, bool Software);
+public sealed record RenderCapabilities(bool Ready, string Backend, string? Problem, RenderDevice? Renderer);
 public sealed record EngineOption(string Name, string Label, bool Available);
 
 public sealed record StudioDefaults(

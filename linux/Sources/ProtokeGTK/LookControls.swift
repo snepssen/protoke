@@ -78,6 +78,39 @@ extension LinuxStudio {
         return options
     }
 
+    func musicOptions() -> Widget {
+        let options = vertical(10)
+        let device = gpuCapabilities["ready"]?.flag == true ? gpuCapabilities["renderer"]?.fields : nil
+        let status = device.map { ($0["backend"]?.text ?? "") + " · " + ($0["name"]?.text ?? "")
+            + ($0["software"]?.flag == true ? " · software Vulkan" : "") }
+        let preset = menu([("off", "Off"), ("minimal", "Minimal"), ("cinematic", "Cinematic"),
+            ("electronic", "Electronic"), ("industrial", "Industrial"), ("winter", "Winter"),
+            ("vocalist", "Expressive vocalist"), ("instrumental", "Instrumental"), ("reduced-motion", "Reduced motion")],
+            selected: settings["automationPreset"]?.text ?? "off") { [weak self] value in
+                self?.settings["automationPreset"] = .string(value)
+                self?.settings.removeValue(forKey: "automationRoutes")
+            }
+        let intensity = gtk_spin_button_new_with_range(0, 1.5, 0.05)!
+        gtk_spin_button_set_digits(gtkOpaque(intensity), 2)
+        gtk_spin_button_set_value(gtkOpaque(intensity), settings["automationIntensity"]?.number ?? 1)
+        onSignal(intensity, "value-changed") { [weak self] in
+            self?.settings["automationIntensity"] = .number(gtk_spin_button_get_value(gtkOpaque(intensity)))
+        }
+        append(options, field("Renderer", choice("renderer", [("automatic", "Automatic"), ("native", "Native GPU"),
+                           ("compatibility", "Compatibility")])),
+               textLabel(status ?? gpuCapabilities["problem"]?.text ?? "Compatibility", wrap: true),
+               field("Musical preset", preset), field("Stem sources", choice("stemMode", [
+                 ("automatic", "Automatic discovery"), ("master", "Master only"), ("supplied", "Use supplied stems"),
+                 ("two-stem", "Separate vocals and accompaniment"), ("multi-stem", "Separate vocals, drums, bass and other")])),
+               field("Acoustic evidence", choice("acousticQuality", [("standard", "Standard (20 ms)"), ("detailed", "Detailed (10 ms)")])),
+               field("Intensity", intensity),
+               toggle("Restore saved song automation when available", restoreSongAutomation) { [weak self] in
+                   self?.restoreSongAutomation = $0
+               }, toggle("Prepare without lyrics", skipRecognition) { [weak self] in self?.skipRecognition = $0 },
+               textLabel("Open Render Preview in Sync to see the finished look.", wrap: true))
+        return options
+    }
+
     func motionOptions() -> Widget {
         let options = vertical(14)
         let left = vertical(12), right = vertical(12)

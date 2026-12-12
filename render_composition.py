@@ -1,9 +1,13 @@
 """Portable render recipes extracted from prepared Protoke projects."""
 from __future__ import annotations
 
+from functools import lru_cache
+import json
 import math
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 
 import video_effects
@@ -11,13 +15,98 @@ import visual_automation
 
 
 def executable():
+    """The native Metal executable. Preserve the existing macOS launch contract."""
     path = os.environ.get("PROTOKE_RENDER_CLI")
     return path if sys.platform == "darwin" and path and os.access(path, os.X_OK) else None
 
 
+def portable_executable():
+    configured = os.environ.get("PROTOKE_PORTABLE_RENDER")
+    if configured:
+        return configured if os.access(configured, os.X_OK) else None
+    if sys.platform == "darwin":
+        return None
+    root = Path(__file__).resolve().parent
+    name = "protoke-render.exe" if os.name == "nt" else "protoke-render"
+    local = [root.parent / "App" / name, root / "portable" / "target" / "release" / name]
+    return next((str(path) for path in local if os.access(path, os.X_OK)), None) or shutil.which(name)
+
+
+@lru_cache(maxsize=8)
+def renderer_probe(path, backend, selector, software):
+    try:
+        process = subprocess.run([path, "--probe-json"], capture_output=True, check=True, timeout=12)
+        response = json.loads(process.stdout)
+        if response.get("contract") != 1 or response.get("backend") != backend:
+            raise ValueError("renderer contract mismatch")
+        return response
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return {"ready": False, "backend": backend, "problem": f"Native renderer capability probe failed. {exc}"}
+
+
+def capabilities():
+    if path := executable():
+        return renderer_probe(path, "metal", None, None)
+    if path := portable_executable():
+        return renderer_probe(path, "webgpu", os.environ.get("PROTOKE_GPU_ADAPTER"),
+                              os.environ.get("PROTOKE_GPU_SOFTWARE"))
+    return {"ready": False, "backend": "compatibility", "problem": "A native compositor is unavailable on this system."}
+
+
+def selected_renderer():
+    if path := executable():
+        return "metal", path
+    if path := portable_executable():
+        if capabilities()["ready"]:
+            return "webgpu", path
+    return None, None
+
+
+def frame_pipe_command(ffmpeg, profile, audio, output, encoder, *, start=None, length=None):
+    width, height = profile["width"], profile["height"]
+    rate = profile["frameRate"]
+    command = [ffmpeg, "-y", "-f", "rawvideo", "-pix_fmt", "bgra", "-video_size", f"{width}x{height}",
+               "-framerate", f'{rate["numerator"]}/{rate["denominator"]}', "-i", "pipe:0"]
+    if start is not None:
+        command += ["-ss", f"{start:.6f}", "-t", f"{length:.6f}"]
+    command += ["-i", audio, "-map", "0:v:0", "-map", "1:a:0", *encoder,
+                "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart",
+                "-progress", "pipe:1", "-nostats", "-loglevel", "error", output]
+    return command
+
+
+SOFTWARE_ENCODER = ("-vf", "scale=out_color_matrix=bt709,format=yuv420p", "-c:v", "libx264",
+                    "-preset", "veryfast", "-b:v", "12000000")
+
+
+@lru_cache(maxsize=8)
+def probe_encoder(ffmpeg, codec="h264"):
+    """Request real hardware on two frames before advertising a FFmpeg encoder."""
+    choices = []
+    if sys.platform == "win32":
+        choices.append(([], ["-c:v", f"{codec}_mf", "-hw_encoding", "1", "-pix_fmt", "nv12"]))
+    if sys.platform.startswith("linux"):
+        for device in sorted(Path("/dev/dri").glob("renderD*")):
+            choices.append((["-vaapi_device", str(device)],
+                            ["-vf", "format=nv12,hwupload", "-c:v", f"{codec}_vaapi"]))
+    if sys.platform.startswith("linux") or sys.platform == "win32":
+        choices.append(([], ["-c:v", f"{codec}_nvenc", "-pix_fmt", "yuv420p"]))
+    for device, options in choices:
+        try:
+            run = subprocess.run([ffmpeg, "-v", "error", *device, "-f", "lavfi", "-i", "color=s=128x128:r=30",
+                                  "-frames:v", "2", *options, "-f", "null", "-"],
+                                 capture_output=True, timeout=5)
+            if run.returncode == 0:
+                return options[options.index("-c:v") + 1], device, options
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return None
+
+
 def incompatible(settings, duration):
-    if not executable():
-        return "Native GPU rendering is unavailable on this system."
+    if not (report := capabilities()).get("ready"):
+        return report.get("problem") or "Native GPU rendering is unavailable on this system."
     if settings.get("visualMode", "ambient") == "party":
         controls = settings.get("motionControls")
         if settings.get("extremeMode") or not controls or controls.get("frame"):

@@ -24,6 +24,12 @@ if [ -z "${PROTOKE_PYTHON:-}" ] && [ -x "$root/.venv/bin/python" ]; then
     export PROTOKE_PYTHON
 fi
 
+if [ -z "${PROTOKE_PORTABLE_RENDER:-}" ] && command -v cargo >/dev/null 2>&1; then
+    if CARGO_TARGET_DIR="$root/portable/target" cargo build --manifest-path "$root/portable/Cargo.toml" --locked --release; then
+        export PROTOKE_PORTABLE_RENDER="$root/portable/target/release/protoke-render"
+    fi
+fi
+
 swift build --package-path "$native" -c release --product ProtokeGTK
 bin="$(swift build --package-path "$native" -c release --show-bin-path)"
 exec "$bin/ProtokeGTK" "$@"

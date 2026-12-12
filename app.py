@@ -257,9 +257,13 @@ def stop_studio_render(job):
                 worker.terminate()
         except ProcessLookupError:
             pass
-    encoder = job.get("_encoder")
-    if encoder is not None and encoder.poll() is None:
-        encoder.terminate()
+    for key in ("_encoder", "_frame_source"):
+        process = job.get(key)
+        if process is not None and process.poll() is None:
+            try:
+                process.terminate()
+            except ProcessLookupError:
+                pass
 
 
 def audio_duration(path):
@@ -393,7 +397,7 @@ def render_video(job, audio, cover, ass_path, out_path, preset="medium",
                     fallback = str(exc)
             if selection == "native" and not automated:
                 raise RuntimeError(f"{fallback} Choose the Compatibility renderer to export this composition.")
-            if render_composition.executable() and not automated:
+            if (render_composition.executable() or render_composition.portable_executable()) and not automated:
                 log(job, f"Using the compatibility renderer. {fallback}")
         if automated:
             raise RuntimeError((fallback or "The Compatibility renderer is selected.")
@@ -411,27 +415,67 @@ def render_video(job, audio, cover, ass_path, out_path, preset="medium",
 
 def render_native_video(job, audio, cover, lyrics, destination, duration, profile,
                         face=None, equaliser=None, *, words=(), settings=None, evidence=None, analysis=None):
-    cli = render_composition.executable()
+    backend, cli = render_composition.selected_renderer()
     if not cli:
         raise RuntimeError("The native rendering executable is unavailable.")
     with tempfile.TemporaryDirectory(prefix=".protoke-gpu-", dir=os.path.dirname(os.path.abspath(destination))) as folder:
         scene = os.path.join(folder, "composition.json")
-        lyric_sync.write_json(scene, render_composition.recipe(profile, duration, cover, lyrics, face, equaliser, words=words,
-                                                               settings=settings, evidence=evidence, analysis=analysis))
-        video = os.path.join(folder, "video.mp4")
+        document = render_composition.recipe(profile, duration, cover, lyrics, face, equaliser, words=words,
+                                             settings=settings, evidence=evidence, analysis=analysis)
+        lyric_sync.write_json(scene, document)
         muxed = os.path.join(folder, "export.mp4")
-        log(job, "Rendering with Metal and the H.264 hardware encoder…")
         set_state(job, stage="rendering")
-        run_encoder(job, [cli, scene, "--output", video, "--bitrate", "12000000"], duration,
-                    failed_tool="Native rendering")
-        # Retain exactly the compatibility renderer’s AAC quality and source mix.
-        run_encoder(job, [FFMPEG, "-y", "-i", video, "-i", audio, "-map", "0:v:0", "-map", "1:a:0",
-                          "-c:v", "copy", "-c:a", "aac", "-b:a", "320k",
-                          "-movflags", "+faststart", "-progress", "pipe:1", "-nostats",
-                          "-loglevel", "error", muxed], None)
+        if backend == "webgpu" or not render_composition.capabilities().get("directEncoding"):
+            render_portable_video(job, cli, scene, document, audio, muxed, duration, backend=backend)
+        else:
+            video = os.path.join(folder, "video.mp4")
+            log(job, "Rendering with Metal and the H.264 hardware encoder…")
+            try:
+                run_encoder(job, [cli, scene, "--output", video, "--bitrate", "12000000"], duration,
+                            failed_tool="Native rendering")
+            except RuntimeError as error:
+                check_render_stop(job)
+                log(job, f"Retrying Metal composition with software video encoding. {error}")
+                render_portable_video(job, cli, scene, document, audio, muxed, duration, backend="metal")
+            else:
+                run_encoder(job, [FFMPEG, "-y", "-i", video, "-i", audio, "-map", "0:v:0", "-map", "1:a:0",
+                                  "-c:v", "copy", "-c:a", "aac", "-b:a", "320k",
+                                  "-movflags", "+faststart", "-progress", "pipe:1", "-nostats",
+                                  "-loglevel", "error", muxed], None)
         with JOBS_LOCK:
             check_render_stop(job)
             job["_published"] = publish_video(muxed, destination, job.get("_output_policy", "replace"))
+
+
+def render_portable_video(job, cli, scene, document, audio, destination, duration, *, preview=None, backend="webgpu"):
+    compositor = "Metal" if backend == "metal" else "WebGPU"
+    source = [cli, scene, "--output", "-"]
+    audio_slice = {}
+    if preview is not None:
+        frame, frames = preview
+        rate = document["frameRate"]["denominator"] / document["frameRate"]["numerator"]
+        source += ["--start-frame", str(frame), "--frames", str(frames)]
+        audio_slice = {"start": frame * rate, "length": frames * rate}
+    device = render_composition.probe_encoder(FFMPEG) if preview is None else None
+    if device:
+        name, setup, options = device
+        log(job, f"Rendering with {compositor} and FFmpeg {name} via a bounded BGRA readback pipe…")
+        command = render_composition.frame_pipe_command(FFMPEG, document, audio, destination,
+                                                       [*options, "-b:v", "12000000"])
+        command[1:1] = setup
+        try:
+            run_encoder(job, command, duration, failed_tool=name, frame_source=source)
+            return
+        except RuntimeError as error:
+            check_render_stop(job)
+            log(job, f"Retrying with software video encoding. {error}")
+    log(job, f"Rendering with {compositor} and FFmpeg software H.264 via a bounded BGRA readback pipe…")
+    software = render_composition.SOFTWARE_ENCODER
+    if preview is not None:
+        software = ("-vf", "scale=out_color_matrix=bt709,format=yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18")
+    command = render_composition.frame_pipe_command(FFMPEG, document, audio, destination, software, **audio_slice)
+    run_encoder(job, command, duration, failed_tool="Portable GPU render", frame_source=source)
+
 
 
 def party_bpm(settings):
@@ -573,15 +617,36 @@ def publish_video(staged, destination, policy):
             number += 1
 
 
-def run_encoder(job, cmd, duration, failed_tool="ffmpeg"):
-    with JOBS_LOCK:
-        check_render_stop(job)
-        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True)
-        if "_cancel" in job:
-            job["_encoder"] = proc
+def run_encoder(job, cmd, duration, failed_tool="ffmpeg", frame_source=None):
+    raw = None
+    with tempfile.TemporaryFile() as diagnostics:
+        with JOBS_LOCK:
+            check_render_stop(job)
+            if frame_source:
+                raw = subprocess.Popen(frame_source, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                       stderr=diagnostics)
+                if "_cancel" in job:
+                    job["_frame_source"] = raw
+            try:
+                proc = subprocess.Popen(cmd, stdin=raw.stdout if raw else subprocess.DEVNULL,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            except BaseException:
+                if raw:
+                    raw.kill()
+                    raw.wait()
+                    job.pop("_frame_source", None)
+                raise
+            finally:
+                if raw:
+                    raw.stdout.close()
+            if "_cancel" in job:
+                job["_encoder"] = proc
+        monitor_encoder(job, proc, duration, failed_tool, raw, diagnostics)
 
-    err_lines = []
+
+def monitor_encoder(job, proc, duration, failed_tool, raw, diagnostics):
+    from collections import deque
+    err_lines = deque(maxlen=32)
 
     def watch_err():
         err_lines.extend(proc.stderr)
@@ -605,11 +670,26 @@ def run_encoder(job, cmd, duration, failed_tool="ffmpeg"):
             reader.join()
         proc.stderr.close()
         proc.stdout.close()
-        with JOBS_LOCK:
-            job.pop("_encoder", None)
+        try:
+            if raw:
+                if proc.returncode != 0 and raw.poll() is None:
+                    raw.terminate()
+                try:
+                    raw.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    raw.kill()
+                    raw.wait()
+        finally:
+            with JOBS_LOCK:
+                job.pop("_encoder", None)
+                job.pop("_frame_source", None)
     check_render_stop(job)
-    if proc.returncode != 0:
-        raise RuntimeError(f"{failed_tool} failed. " + "".join(err_lines)[-800:])
+    if proc.returncode != 0 or (raw and raw.returncode != 0):
+        size = diagnostics.seek(0, os.SEEK_END)
+        diagnostics.seek(max(0, size - 1600))
+        source_error = diagnostics.read().decode("utf-8", errors="replace").strip()
+        reason = source_error or "".join(err_lines)[-800:]
+        raise RuntimeError(f"{failed_tool} failed. {reason}")
 
 
 def process_item(job, item, settings):
@@ -1465,6 +1545,12 @@ def studio_clip(prepared, words, lines, position):
     """Render a short, low-resolution proof without changing saved timings."""
     settings = prepared["settings"]
     audio = prepared.get("audio")
+    if audio and settings.get("renderer") != "compatibility" and render_composition.selected_renderer()[0] == "webgpu":
+        proof = studio_gpu_preview(prepared, words, lines, position, renderer=settings.get("renderer"))
+        if "composition" in proof:
+            return studio_portable_clip(prepared, proof)
+        if automation_active(settings) or settings.get("renderer") == "native":
+            raise RuntimeError(proof["fallback"])
     if audio:
         words, lines = project_presentation(prepared, words, lines)
     duration = prepared["duration"]
@@ -1522,6 +1608,26 @@ def studio_clip(prepared, words, lines, position):
                      lyric_words=visible_words, motion_seed=prepared["colour_seed"], allow_native=False)
         os.replace(output, target)
     return target
+
+
+def studio_portable_clip(prepared, proof):
+    document = proof["composition"]
+    rate = document["frameRate"]
+    numerator = rate["numerator"]
+    denominator = rate["denominator"] * 1_000_000
+    total = (document["duration"] * numerator + denominator - 1) // denominator
+    count = min(total, max(1, round(4 * numerator / rate["denominator"])))
+    first = max(0, min(int((proof["position"] - 1) * numerator / rate["denominator"]), total - count))
+    target = os.path.join(prepared["folder"], "preview.mp4")
+    with tempfile.TemporaryDirectory(prefix="portable-clip-", dir=prepared["folder"]) as directory:
+        staged = os.path.join(directory, "clip.mp4")
+        scene = os.path.join(directory, "composition.json")
+        lyric_sync.write_json(scene, document)
+        render_portable_video({"log": []}, render_composition.portable_executable(), scene, document,
+                              proof["audio"], staged, None, preview=(first, count))
+        os.replace(staged, target)
+    return target
+
 
 
 def studio_render(job, plan):
@@ -1649,6 +1755,8 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, usage_store().snapshot())
                 except (OSError, sqlite3.Error) as exc:
                     self._send(500, {"error": f"Could not read render statistics: {exc}"})
+            elif parsed.path == "/api/render-capabilities":
+                self._send(200, render_composition.capabilities())
             elif parsed.path == "/api/defaults":
                 self._send(200, {
                     **DEFAULTS,

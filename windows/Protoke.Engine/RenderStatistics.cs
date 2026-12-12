@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Protoke.Engine;
 
 public sealed record RenderStatistics(int Total, PopularLook[] Popular, EffectCount[] Choices,
@@ -29,4 +31,9 @@ public sealed record RecordedLook : FaceOptions
     public string? LyricPosition { get; init; }
     public bool? SeparateVocals { get; init; }
     public string? SeparationQuality { get; init; }
+    public string? AutomationPreset { get; init; }
+    public string? StemMode { get; init; }
+    public string? AcousticQuality { get; init; }
+    public double? AutomationIntensity { get; init; }
+    public JsonElement[]? AutomationRoutes { get; init; }
 }

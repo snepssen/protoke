@@ -40,7 +40,26 @@ private final class ASSLayer {
     private var previousCoverage: [Slot] = []
 
     init(path: String, library: String, width: Int, height: Int, device: any MTLDevice) throws {
-        guard let source = pt_ass_open(library, path, Int32(width), Int32(height)) else {
+        let handle: OpaquePointer?
+        if let fontPath = ProcessInfo.processInfo.environment["PROTOKE_RENDER_FONT"] {
+            let fontURL = URL(fileURLWithPath: fontPath)
+            let scriptURL = URL(fileURLWithPath: path)
+            guard (try fontURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= 16 * 1024 * 1024,
+                  (try scriptURL.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0) <= 64 * 1024 * 1024 else {
+                throw RenderFailure.resource("The provided font or ASS asset exceeds the renderer’s input budget.")
+            }
+            let font = try Data(contentsOf: fontURL, options: [.mappedIfSafe])
+            let script = try Data(contentsOf: scriptURL, options: [.mappedIfSafe])
+            handle = script.withUnsafeBytes { text in
+                font.withUnsafeBytes { face in
+                    pt_ass_open_memory(library, text.bindMemory(to: UInt8.self).baseAddress, text.count,
+                                       Int32(width), Int32(height), face.bindMemory(to: UInt8.self).baseAddress, face.count)
+                }
+            }
+        } else {
+            handle = pt_ass_open(library, path, Int32(width), Int32(height))
+        }
+        guard let source = handle else {
             throw RenderFailure.unavailable("The libass runtime could not open a prepared composition layer.")
         }
         self.source = source
@@ -143,6 +162,8 @@ public struct CompositorMetrics: Codable {
     public var gpuSeconds = 0.0
     public var coverageSeconds = 0.0
     public var layerUploadsBytes = 0
+    public var peakFrameUploadBytes = 0
+    public var visorUploadsBytes = 0
     public var assetAndAtlasBytes = 0
 }
 
@@ -294,9 +315,18 @@ public final class MetalCompositor {
         if let error = command.error { throw error }
         metrics.frameCount += 1
         metrics.gpuSeconds += max(0, command.gpuEndTime - command.gpuStartTime)
-        metrics.layerUploadsBytes = layers.reduce(0) { bytes, source in
-            if case .ass(let track) = source { bytes + track.uploaded } else { bytes }
+        let previous = metrics.layerUploadsBytes
+        var upload = 0
+        var visorUpload = 0
+        for (layer, source) in zip(composition.layers, layers) {
+            if case .ass(let track) = source {
+                upload += track.uploaded
+                if layer.kind == .visor { visorUpload += track.uploaded }
+            }
         }
+        metrics.layerUploadsBytes = upload
+        metrics.visorUploadsBytes = visorUpload
+        metrics.peakFrameUploadBytes = max(metrics.peakFrameUploadBytes, upload - previous)
         metrics.assetAndAtlasBytes = layers.reduce(artworkBytes) { bytes, source in
             if case .ass(let track) = source { bytes + (track.atlas?.allocatedSize ?? 0) } else { bytes }
         }

@@ -256,7 +256,15 @@ public partial class StudioWindow
             Spacing = appliedLook?.Spacing,
             LineCount = appliedLook?.LineCount,
             LyricPosition = appliedLook?.LyricPosition,
-            SeparationQuality = appliedLook?.SeparationQuality
+            SeparationQuality = appliedLook?.SeparationQuality,
+            Renderer = RendererPicker.SelectedValue as string ?? "automatic",
+            AutomationPreset = MusicPreset.SelectedValue as string ?? "off",
+            StemMode = StemPicker.SelectedValue as string ?? "automatic",
+            AcousticQuality = EvidenceQuality.SelectedValue as string ?? "standard",
+            AutomationIntensity = MusicIntensity.Value,
+            AutomationRoutes = (MusicPreset.SelectedValue as string) == appliedLook?.AutomationPreset
+                ? appliedLook?.AutomationRoutes : null,
+            VisualOverride = RestoreSongLook.IsChecked != true
         };
         return look.WithFace(face with { FaceVocals = VoiceReactiveFace.IsChecked == true });
     }
@@ -304,6 +312,11 @@ public partial class StudioWindow
     {
         var values = defaults!;
         appliedLook = look;
+        MusicPreset.SelectedValue = look.AutomationPreset ?? "off";
+        StemPicker.SelectedValue = look.StemMode ?? "automatic";
+        EvidenceQuality.SelectedValue = look.AcousticQuality ?? "standard";
+        MusicIntensity.Value = look.AutomationIntensity ?? 1;
+        RestoreSongLook.IsChecked = false;
         FormatPicker.SelectedValue = look.Format ?? values.Format;
         SizePicker.SelectedValue = look.SizeMode ?? values.SizeMode;
         EqualiserPicker.SelectedValue = look.Waveform ?? values.Waveform;

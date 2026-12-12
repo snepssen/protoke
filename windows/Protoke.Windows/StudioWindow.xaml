@@ -321,6 +321,49 @@
                             </StackPanel>
                         </ScrollViewer>
                     </TabItem>
+                    <TabItem Header="Music">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto">
+                            <StackPanel Margin="12" MaxWidth="530" HorizontalAlignment="Left">
+                                <Label Content="Renderer" Target="{Binding ElementName=RendererPicker}"/>
+                                <ComboBox x:Name="RendererPicker" SelectedValuePath="Tag" SelectedIndex="0">
+                                    <ComboBoxItem Content="Automatic" Tag="automatic"/>
+                                    <ComboBoxItem Content="Native GPU" Tag="native"/>
+                                    <ComboBoxItem Content="Compatibility" Tag="compatibility"/>
+                                </ComboBox>
+                                <TextBlock x:Name="RendererHint" TextWrapping="Wrap" Margin="0,6,0,9"/>
+                                <Label Content="Musical preset" Target="{Binding ElementName=MusicPreset}"/>
+                                <ComboBox x:Name="MusicPreset" SelectedValuePath="Tag" SelectedIndex="0">
+                                    <ComboBoxItem Content="Off" Tag="off"/>
+                                    <ComboBoxItem Content="Minimal" Tag="minimal"/>
+                                    <ComboBoxItem Content="Cinematic" Tag="cinematic"/>
+                                    <ComboBoxItem Content="Electronic" Tag="electronic"/>
+                                    <ComboBoxItem Content="Industrial" Tag="industrial"/>
+                                    <ComboBoxItem Content="Winter" Tag="winter"/>
+                                    <ComboBoxItem Content="Expressive vocalist" Tag="vocalist"/>
+                                    <ComboBoxItem Content="Instrumental" Tag="instrumental"/>
+                                    <ComboBoxItem Content="Reduced motion" Tag="reduced-motion"/>
+                                </ComboBox>
+                                <Label Content="Stem sources" Target="{Binding ElementName=StemPicker}"/>
+                                <ComboBox x:Name="StemPicker" SelectedValuePath="Tag" SelectedIndex="0">
+                                    <ComboBoxItem Content="Automatic discovery" Tag="automatic"/>
+                                    <ComboBoxItem Content="Master only" Tag="master"/>
+                                    <ComboBoxItem Content="Use supplied stems" Tag="supplied"/>
+                                    <ComboBoxItem Content="Separate vocals and accompaniment" Tag="two-stem"/>
+                                    <ComboBoxItem Content="Separate vocals, drums, bass and other" Tag="multi-stem"/>
+                                </ComboBox>
+                                <Label Content="Acoustic evidence" Target="{Binding ElementName=EvidenceQuality}"/>
+                                <ComboBox x:Name="EvidenceQuality" SelectedValuePath="Tag" SelectedIndex="0">
+                                    <ComboBoxItem Content="Standard (20 ms)" Tag="standard"/>
+                                    <ComboBoxItem Content="Detailed (10 ms)" Tag="detailed"/>
+                                </ComboBox>
+                                <Label Content="Intensity" Target="{Binding ElementName=MusicIntensity}"/>
+                                <Slider x:Name="MusicIntensity" Minimum="0" Maximum="1.5" Value="1"/>
+                                <CheckBox x:Name="RestoreSongLook" Content="Restore saved song automation when available" IsChecked="True" Margin="0,9,0,4"/>
+                                <CheckBox x:Name="SkipWrittenLyrics" Content="Prepare without lyrics" Margin="0,4,0,6"/>
+                                <TextBlock Text="Open Render Preview in Sync to see the finished look." TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </TabItem>
                     <TabItem Header="Face &amp; Audio">
                         <ScrollViewer VerticalScrollBarVisibility="Auto">
                             <StackPanel Margin="12">
@@ -362,6 +405,7 @@
                                 <ComboBoxItem Content="1×"/>
                             </ComboBox>
                             <Button x:Name="ProofButton" Content="Render Preview…" Click="RenderProof"/>
+                            <Button Content="Edit Modulation…" Click="EditModulation"/>
                             <TextBlock x:Name="AudioSource" VerticalAlignment="Center" TextWrapping="Wrap"/>
                         </WrapPanel>
                         <local:TimingCanvas x:Name="Timeline" Height="150" AutomationProperties.Name="Audio and word timeline"/>

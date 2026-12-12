@@ -21,5 +21,12 @@ if not defined PROTOKE_PYTHON (
   exit /b 1
 )
 
+where cargo >nul 2>&1
+if not errorlevel 1 if not defined PROTOKE_PORTABLE_RENDER (
+  set "CARGO_TARGET_DIR=%CD%\portable\target"
+  cargo build --manifest-path portable\Cargo.toml --release --locked
+  if exist "portable\target\release\protoke-render.exe" set "PROTOKE_PORTABLE_RENDER=%CD%\portable\target\release\protoke-render.exe"
+)
+
 dotnet run --project windows\Protoke.Windows\Protoke.Windows.csproj --configuration Release -- %*
 exit /b %errorlevel%

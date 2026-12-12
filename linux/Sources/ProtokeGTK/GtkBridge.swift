@@ -286,7 +286,7 @@ func askPresetName(_ parent: Widget, title: String, save: @escaping (String) -> 
     }
 }
 
-private func showDialog(_ parent: Widget, title: String, content: Widget, actions: [String],
+func showDialog(_ parent: Widget, title: String, content: Widget, actions: [String],
                         defaultResponse: Int32, choose: @escaping (Int) -> Void) {
     let dialog = gtk_dialog_new()!
     gtk_window_set_title(gtkTyped(dialog), title)

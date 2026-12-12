@@ -1,0 +1,31 @@
+name: Physical GPU conformance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  hardware:
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [linux, windows]
+    runs-on: [self-hosted, '${{ matrix.platform }}', protoke-gpu]
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Build and verify on the provisioned graphics device
+        shell: bash
+        env:
+          PROTOKE_GPU_SOFTWARE: "0"
+          CARGO_TARGET_DIR: ${{ runner.temp }}/protoke-cargo
+        run: |
+          cargo +1.91.1 build --release --locked --manifest-path portable/Cargo.toml
+          cli="$CARGO_TARGET_DIR/release/protoke-render"
+          if [[ "$RUNNER_OS" == Windows ]]; then cli="$cli.exe"; fi
+          "$cli" --probe-json
+          python scripts/check_portable_rendering.py --cli "$cli" --out "$RUNNER_TEMP/protoke-physical"

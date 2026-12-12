@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Protoke.Engine;
@@ -18,6 +19,14 @@ public sealed record LookSettings(
     public bool Interruptible => true;
     public double? Position { get; init; }
     public bool PreviewStrobe { get; init; }
+    public string Renderer { get; init; } = "automatic";
+    public string AutomationPreset { get; init; } = "off";
+    public string StemMode { get; init; } = "automatic";
+    public string AcousticQuality { get; init; } = "standard";
+    public double AutomationIntensity { get; init; } = 1;
+    public JsonElement[]? AutomationRoutes { get; init; }
+    public bool VisualOverride { get; init; }
+    public bool? Recognise { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? VisualMode { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public bool? SmartSize { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string? Spacing { get; init; }

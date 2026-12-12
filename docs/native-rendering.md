@@ -31,7 +31,7 @@ Export allocates up to eight reusable IOSurface-backed Core Video buffers and su
 
 Automatic selects native rendering for eligible still, ambient and lighting/hue compositions on macOS. Frame warps, VHS and Extreme Strobe continue through the existing compatibility graph. Musical automation requires native rendering and reports an error for incompatible combinations. The settings offer explicit Native GPU and Compatibility. The stress case exercises synthetic layers and is separate from the production effects. Use Homebrew libass on the Mac or `PROTOKE_LIBASS` to point to a compatible local library. A hardened distribution would need a packaging and library-validation review before loading externally installed dylibs. The working developer build uses ad hoc signing.
 
-Keep the Windows WPF and Linux GTK workflows on their existing renderer. A later backend needs to consume the same clock, assets, layer order, modulation rules and coverage/typography contract. It needs a tested video surface and encoder adapter such as Media Foundation or VA-API, plus device and driver validation. FFmpeg remains useful for decoding, audio handling, fallback encoding, muxing and its established effect graph. Python continues to own recognition, timing integration, queue and preparation services, effect generation and compatibility rendering.
+The Windows WPF and Linux GTK workflows can use the wgpu compositor and a bounded BGRA transport to an FFmpeg encoder. The macOS Metal → VideoToolbox pipeline remains the direct surface path. The ninth-pass specification covers the supported effects, capability negotiation and hardware validation. [Portable rendering](portable-rendering.md)
 
 ## Reproduction
 

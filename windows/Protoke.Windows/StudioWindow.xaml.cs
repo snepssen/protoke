@@ -70,6 +70,10 @@ public partial class StudioWindow : Window
                 : "No transcription engine is available. You can reuse existing timed transcripts.";
             SeparateVocals.IsChecked = defaults.SeparateVocals;
             InitializeLook(defaults);
+            var gpu = await Api.RequestAsync<RenderCapabilities>("api/render-capabilities");
+            RendererHint.Text = gpu.Ready && gpu.Renderer is { } device
+                ? $"{device.Backend} · {device.Name}" + (device.Software ? " · software Vulkan" : "")
+                : gpu.Problem ?? gpu.Backend;
             if (initialAudio.Length != 0)
                 await AddPathsAsync(initialAudio.Select(Path.GetFullPath));
             Notice.Text = defaults.Ffmpeg ? "" : defaults.FfmpegHint;
@@ -271,7 +275,8 @@ public partial class StudioWindow : Window
             if (missing != null)
                 throw new StudioException($"Choose artwork for {missing.Name} in Files.");
 
-            var response = await Api.RequestAsync<StudioJobId>("api/studio/prepare", ReadLook(songs.ToArray()));
+            var look = ReadLook(songs.ToArray()) with { Recognise = SkipWrittenLyrics.IsChecked != true };
+            var response = await Api.RequestAsync<StudioJobId>("api/studio/prepare", look);
             jobId = response.JobId;
             stage = Stage.Sync;
             await MonitorJobAsync();
