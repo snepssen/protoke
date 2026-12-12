@@ -97,7 +97,7 @@ struct StudioWindow: View {
                                 .keyboardShortcut(.cancelAction)
                         }
                         .padding()
-                        VideoPlayer(player: proof)
+                        RenderedPreviewPlayer(player: proof)
                             .frame(idealWidth: 720, idealHeight: 440)
                     }
                     .frame(minWidth: 560, minHeight: 390)
@@ -220,10 +220,13 @@ struct StudioWindow: View {
             switch studio.step {
             case .files:
                 Button("Continue to Look") { studio.changeStep(.look) }
+                    .disabled(studio.songs.isEmpty)
+                Button("Recognise Lyrics") { Task { await studio.prepare() } }
                     .buttonStyle(.borderedProminent).disabled(studio.songs.isEmpty)
+                    .disabled(!studio.canEditFiles || !studio.ffmpeg || studio.fileIssueCount > 0)
             case .look:
                 if studio.canEditFiles {
-                    Button("Process \(studio.songs.count) \(studio.songs.count == 1 ? "Song" : "Songs")") { Task { await studio.prepare() } }
+                    Button("Recognise Lyrics") { Task { await studio.prepare() } }
                         .buttonStyle(.borderedProminent)
                         .disabled(!studio.ffmpeg || studio.songs.isEmpty || studio.fileIssueCount > 0)
                 } else {
@@ -242,7 +245,7 @@ struct StudioWindow: View {
                         : "Export \(studio.exportCount) \(studio.exportCount == 1 ? "Video" : "Videos")"
                     Button(title) { Task { await studio.render() } }
                         .buttonStyle(.borderedProminent)
-                        .disabled(studio.pending > 0 || studio.unresolvedConflicts)
+                        .disabled(studio.unresolvedConflicts)
                 } else {
                     Button("New Queue") { Task { await studio.reset(keepSongs: false) } }
                         .buttonStyle(.borderedProminent)
@@ -277,6 +280,21 @@ struct StudioWindow: View {
         }
     }
 
+}
+
+private struct RenderedPreviewPlayer: NSViewRepresentable {
+    let player: AVPlayer
+
+    func makeNSView(context: Context) -> AVPlayerView {
+        let view = AVPlayerView()
+        view.controlsStyle = .inline
+        view.player = player
+        return view
+    }
+
+    func updateNSView(_ view: AVPlayerView, context: Context) {
+        if view.player !== player { view.player = player }
+    }
 }
 
 enum StudioStyle {

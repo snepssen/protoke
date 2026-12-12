@@ -4,7 +4,8 @@ import ProtokeCore
 struct SyncView: View {
     @Bindable var studio: StudioModel
 
-    @State private var showLivePreview = false
+    @State private var showLivePreview = true
+    @State private var showPhoneticReview = false
 
     var body: some View {
         if let track = studio.track, studio.canReviewTiming {
@@ -15,8 +16,8 @@ struct SyncView: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
-                    PageHeading(title: "Prepare songs", subtitle: "Transcribe, match lyrics and analyse the audio.")
-                    StudioCard(title: "Processing songs") { JobProgress(studio: studio) }
+                    PageHeading(title: "Recognise lyrics", subtitle: "Prepare the performance and timing for karaoke.")
+                    StudioCard(title: "Recognition") { JobProgress(studio: studio) }
                 }
                 .padding(24)
             }
@@ -42,7 +43,7 @@ struct SyncView: View {
                     }
                     .disabled(studio.working)
                 }
-                Text("\(studio.pending) \(studio.pending == 1 ? "word" : "words") pending")
+                Text(track.summary.performance?.analysis ?? "\(studio.pending) \(studio.pending == 1 ? "word" : "words") to review")
                     .foregroundStyle(.secondary).font(.caption).monospacedDigit()
                 Button { showLivePreview.toggle() } label: {
                     Image(systemName: showLivePreview ? "eye.slash" : "eye")
@@ -51,6 +52,13 @@ struct SyncView: View {
                 .accessibilityLabel(showLivePreview ? "Hide Live Preview" : "Show Live Preview")
             }
             playback(track)
+            if let summary = track.summary.performance {
+                HStack(spacing: 10) {
+                    Text("\(summary.unresolved) uncertain or absent · \(summary.added ?? 0) added · \(summary.repeated ?? 0) repeated · \(summary.fragments ?? 0) vocal fragments")
+                        .font(.caption).foregroundStyle(.secondary)
+                    performanceReview(track)
+                }
+            }
             if preview { LivePreview(studio: studio, track: track).frame(height: 107) }
             timelineEditor(track)
         }
@@ -80,10 +88,56 @@ struct SyncView: View {
             }
             Spacer(minLength: 0)
             Button("Render Preview", systemImage: "play.rectangle") { Task { await studio.preview() } }
+            if studio.songs.indices.contains(studio.trackIndex) {
+                Button("Phonetic Review…", systemImage: "waveform.badge.magnifyingglass") { showPhoneticReview = true }
+                    .sheet(isPresented: $showPhoneticReview) {
+                        let song = studio.songs[studio.trackIndex]
+                        PhoneticReviewView(audio: song.audio, stem: track.vocalSource ?? song.vocals,
+                                           legacy: track.sourceWords ?? track.words, generatedReport: track.analysisReport,
+                                           observedTranscript: track.rawTranscript, reload: {
+                            Task { await studio.reloadTimingPresentation() }
+                        }) { sample in
+                            studio.scrub(sample, centre: true)
+                        }
+                    }
+            }
         }
         .buttonStyle(.bordered)
         .controlSize(.small)
         .disabled(studio.working)
+    }
+
+    private func performanceReview(_ track: Track) -> some View {
+        Menu("Review passages") {
+            ForEach(["Provisional timings", "Added words", "Repetitions", "Word-only highlighting"], id: \.self) { category in
+                let indices = track.words.indices.filter { index in
+                    let word = track.words[index]
+                    switch category {
+                    case "Provisional timings": return word.timingStatus == "provisional"
+                    case "Added words": return word.kind == "added"
+                    case "Repetitions": return word.kind == "repeated"
+                    default: return word.presentation == "word"
+                    }
+                }
+                Menu("\(category) (\(indices.count))") {
+                    ForEach(Array(indices.prefix(24)), id: \.self) { index in
+                        let word = track.words[index]
+                        Button("\(word.text) · \(studioTime(word.start))") {
+                            Task { await studio.selectWord(index) }
+                        }
+                    }
+                }.disabled(indices.isEmpty)
+            }
+            Button("Possible omissions and vocal fragments…") { showPhoneticReview = true }
+                .disabled(track.analysisReport == nil)
+            if track.canCompareSource == true {
+                Divider()
+                let showingObservation = track.timingSource == "observation"
+                Button(showingObservation ? "Use reconstructed performance" : "Use original recognised timings") {
+                    Task { await studio.setTimingSource(showingObservation ? "performance" : "observation") }
+                }
+            }
+        }
     }
 
     private func timelineEditor(_ track: Track) -> some View {
@@ -385,6 +439,11 @@ private struct TimingCanvas: View {
             let color: Color = word.manual == true ? StudioStyle.accent.opacity(0.40) : .white.opacity(0.16)
             box(context, text: word.text, start: x(word.start), end: x(word.end), width: width, fill: color)
         }
+        for word in track.words where word.end >= window.lowerBound && word.start <= window.upperBound {
+            for unit in word.karaokeUnits ?? [] where x(unit.start) >= 0 && x(unit.start) <= width {
+                line(context, x(unit.start), wordLane - 16, wordLane, .cyan.opacity(0.85))
+            }
+        }
         if let draft = studio.timing, let focus = track.focus,
            draft.end >= window.lowerBound, draft.start <= window.upperBound {
             box(context, text: focus.text, start: x(draft.start), end: max(x(draft.start) + 14, x(draft.end)),
@@ -442,10 +501,16 @@ private struct TimingCanvas: View {
 private struct LivePreview: View {
     let studio: StudioModel
     let track: Track
+    @State private var syllablePreview = true
 
     var body: some View {
         let active = activeWord
-        let line = track.lines.firstIndex(where: { $0.contains(active ?? -1) })
+        let line = track.lines.firstIndex(where: { indices in
+            if indices.contains(active ?? -1) { return true }
+            guard active == nil, let first = indices.first, let last = indices.last,
+                  track.words[first].presentation == "phrase" else { return false }
+            return track.words[first].start <= studio.cursor && studio.cursor < track.words[last].end
+        })
         let highlighted = active.flatMap { index in
             let word = track.words[index]
             return word.timing_reliable != false || word.manual == true || index == track.focus?.index ? index : nil
@@ -483,6 +548,18 @@ private struct LivePreview: View {
             .clipShape(RoundedRectangle(cornerRadius: 8))
             VStack(alignment: .leading, spacing: 7) {
                 Label("Live timing preview", systemImage: "rectangle.on.rectangle").font(.headline)
+                if track.generatedTimeline == true {
+                    Menu {
+                        ForEach(["adaptive", "phrase", "word", "syllable", "progressive"], id: \.self) { value in
+                            Button(value.capitalized) { Task { await studio.setPresentation(value) } }
+                        }
+                    } label: { Text("Highlight · \((track.karaokeMode ?? "adaptive").capitalized)") }
+                } else if track.karaokeMode == "syllable" || track.karaokeMode == "progressive" {
+                    Picker("Highlight", selection: $syllablePreview) {
+                        Text("Word").tag(false)
+                        Text(track.karaokeMode == "progressive" ? "Progressive syllable" : "Syllable").tag(true)
+                    }.pickerStyle(.segmented)
+                }
                 Text("Render Preview shows the finished face, effects and type.")
                     .font(.callout).foregroundStyle(.secondary)
             }
@@ -505,9 +582,23 @@ private struct LivePreview: View {
         let current = track.settings["active"]?.text ?? "#FFFFFF"
         let muted = track.settings["inactive"]?.text ?? "#8A99A8"
         let accent = track.settings["accent"]?.text ?? "#FFD400"
+        let phrase = !inactive && line.first.map { track.words[$0].presentation == "phrase" } == true
         let parts = line.filter { track.words.indices.contains($0) }.enumerated().map { position, index in
-            AttributedString((position == 0 ? "" : " ") + track.words[index].text, attributes:
-                AttributeContainer.foregroundColor(Color(studioHex: inactive ? muted : index == active ? accent : current)))
+            let word = track.words[index]
+            let pad = position == 0 ? "" : " "
+            let time = studio.cursor
+            func part(_ text: String, _ colour: String) -> AttributedString {
+                AttributedString(text, attributes: AttributeContainer.foregroundColor(Color(studioHex: colour)))
+            }
+            if syllablePreview, !inactive, index == active, let units = word.karaokeUnits, !units.isEmpty,
+               index != track.focus?.index || studio.timing == nil || studio.timing?.start == word.start && studio.timing?.end == word.end {
+                if let shown = units.first(where: { $0.start <= time && time < $0.end }) {
+                    return part(pad + shown.prefix, current) + part(shown.active, accent) + part(shown.suffix, current)
+                }
+                return part(pad + word.text, current)
+            }
+            let highlighted = index == active || phrase && word.timing_reliable != false
+            return part(pad + word.text, inactive ? muted : highlighted ? accent : current)
         }
         return Text(parts.reduce(into: AttributedString()) { $0.append($1) })
     }

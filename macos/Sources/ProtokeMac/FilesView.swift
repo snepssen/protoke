@@ -4,11 +4,14 @@ import SwiftUI
 struct FilesView: View {
     @Bindable var studio: StudioModel
     @State private var dropping = false
+    @State private var pasteSong: String?
+    @State private var pasted = ""
+    @State private var showPaste = false
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                PageHeading(title: "Build your queue", subtitle: "Choose the audio, artwork and lyrics for each song.")
+                PageHeading(title: "Build your queue", subtitle: "Add songs and any written lyrics or artwork you want to use.")
                 HStack {
                     Button("Add Audio…", systemImage: "plus") {
                         let paths = FilePicker.choose(FilePicker.audio, multiple: true)
@@ -76,19 +79,37 @@ struct FilesView: View {
                                 ViewThatFits(in: .horizontal) {
                                     HStack(spacing: 24) {
                                         PathControl(title: "Artwork", path: $song.cover, extensions: FilePicker.images,
-                                                    empty: studio.cover == nil ? "Required…" : "Using shared artwork")
+                                                    empty: studio.cover == nil ? "Neutral background" : "Using shared artwork")
                                         PathControl(title: "Lyrics", path: $song.lyrics, extensions: FilePicker.lyrics,
                                                     empty: studio.settings["lyricsFile"]?.text == nil ? "Will be transcribed" : "Check shared lyrics")
                                     }
                                     .fixedSize(horizontal: true, vertical: false)
                                     VStack(alignment: .leading, spacing: 7) {
                                         PathControl(title: "Artwork", path: $song.cover, extensions: FilePicker.images,
-                                                    empty: studio.cover == nil ? "Required…" : "Using shared artwork")
+                                                    empty: studio.cover == nil ? "Neutral background" : "Using shared artwork")
                                         PathControl(title: "Lyrics", path: $song.lyrics, extensions: FilePicker.lyrics,
                                                     empty: studio.settings["lyricsFile"]?.text == nil ? "Will be transcribed" : "Check shared lyrics")
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
+                                HStack {
+                                    Button(song.lyricsText?.isEmpty != false ? "Paste Lyrics…" : "Edit Pasted Lyrics…") {
+                                        pasteSong = song.id
+                                        pasted = song.lyricsText ?? ""
+                                        showPaste = true
+                                    }
+                                    if song.lyricsText?.isEmpty == false {
+                                        Button("Remove Pasted Lyrics") { song.lyricsText = "" }
+                                    }
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                                if let choices = song.alternatives, !choices.isEmpty {
+                                    HStack {
+                                        if let files = choices["cover"] { companionChoice("Artwork", files: files, path: $song.cover) }
+                                        if let files = choices["lyrics"] { companionChoice("Written lyrics", files: files, path: $song.lyrics) }
+                                        if let files = choices["vocals"] { companionChoice("Isolated vocals", files: files, path: $song.vocals) }
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
                                 if let issue = studio.fileIssue(song) {
                                     Label(issue, systemImage: "exclamationmark.circle").font(.caption)
                                         .foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
@@ -124,6 +145,32 @@ struct FilesView: View {
                 await studio.addDropped(files)
             }
             return true
+        }
+        .sheet(isPresented: $showPaste) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Written lyrics").font(.headline)
+                TextEditor(text: $pasted)
+                    .accessibilityLabel("Written lyrics").frame(minHeight: 220)
+                HStack {
+                    Button("Cancel") { showPaste = false }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("Use Lyrics") {
+                        if let index = studio.songs.firstIndex(where: { $0.id == pasteSong }) {
+                            studio.songs[index].lyricsText = pasted
+                        }
+                        showPaste = false
+                    }.keyboardShortcut(.defaultAction)
+                }
+            }.padding(20).frame(width: 460)
+        }
+    }
+
+    private func companionChoice(_ title: String, files: [String], path: Binding<String?>) -> some View {
+        Menu("Choose \(title.lowercased())") {
+            ForEach(files, id: \.self) { file in
+                Button(URL(fileURLWithPath: file).lastPathComponent) { path.wrappedValue = file }
+            }
+            Button("Use automatic fallback") { path.wrappedValue = nil }
         }
     }
 

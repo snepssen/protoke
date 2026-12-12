@@ -1,9 +1,8 @@
 """Turn word timings into a smoothly moving mouth.
 
-There are no phonemes in a word-timed transcript, so mouth shapes are derived
-from spelling: each word is split into the articulations you can actually see —
-vowel groups plus consonants like ``m``, ``f`` and ``w`` — and the word's
-duration is shared out between them.
+Supported acoustic phones drive the visor on their measured clock. For a
+word-timed transcript, mouth shapes come from spelling and share the word's
+duration.
 
 The shapes are then interpolated rather than cut between. One parametric mouth
 is reshaped by each viseme, so every shape lies on a continuum with every other
@@ -13,6 +12,8 @@ separated vocal stem.
 """
 
 from __future__ import annotations
+
+import unicodedata
 
 import face_shapes
 
@@ -40,6 +41,12 @@ _VISIBLE_CONSONANTS = {
 }
 _VOWEL_WEIGHT = 2.2
 _CONSONANT_WEIGHT = 1.0
+_IPA_VISEMES = dict(_VISIBLE_CONSONANTS, **{
+    "ɑ": "ah", "ɐ": "ah", "a": "ah", "æ": "eh", "ɛ": "eh", "ə": "eh",
+    "ɜ": "eh", "ʌ": "ah", "e": "eh", "i": "ee", "ɪ": "ee", "j": "ee",
+    "u": "oo", "ʊ": "oo", "y": "oo", "o": "oh", "ɔ": "oh", "ɒ": "oh",
+    "θ": "th", "ð": "th", "ʃ": "oo", "ʒ": "oo", "ɹ": "oo", "ɫ": "ll",
+})
 
 #: How long the mouth takes to settle after a phrase, and how early it starts
 #: moving towards the next one. Real speech anticipates: the mouth is already
@@ -105,6 +112,17 @@ def viseme_timeline(words, minimum_hold=0.055):
             continue
         start = float(word["start"])
         end = max(float(word["end"]), start + minimum_hold)
+        measured = []
+        if not word.get("manual"):
+            for phone in word.get("acousticPhones", []):
+                symbol = next((character for character in unicodedata.normalize("NFD", phone["symbol"])
+                               if character not in "ˈˌ"), "")
+                shape = _IPA_VISEMES.get(symbol)
+                if shape and start <= phone["start"] < phone["end"] <= float(word["end"]):
+                    measured.append((phone["start"], phone["end"], shape))
+        if measured:
+            spans.extend(measured)
+            continue
         sequence = word_visemes(word.get("text", ""))
         total = sum(weight for _, weight in sequence) or 1.0
         available = end - start

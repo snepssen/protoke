@@ -8,6 +8,7 @@ platform rather than the portable default.
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import platform
 import sys
 
@@ -16,6 +17,8 @@ from .base import TranscriptionEngine, EngineUnavailable, normalise_words
 
 
 DEFAULT_MODEL = "mlx-community/parakeet-tdt-0.6b-v2"
+CHUNK_SECONDS = 60.0
+OVERLAP_SECONDS = 8.0
 
 
 class MlxParakeetEngine(TranscriptionEngine):
@@ -48,7 +51,19 @@ class MlxParakeetEngine(TranscriptionEngine):
         model = from_pretrained(hub.pinned_snapshot(self.model_name) or self.model_name)
         if progress:
             progress(0.15, "Transcribing with MLX")
-        result = model.transcribe(audio_path)
+
+        def chunk_progress(position, total):
+            if progress and total:
+                # The engine calls this just before each chunk is decoded.
+                progress(0.15 + 0.75 * position / total, "Recognising the next section")
+
+        parameters = inspect.signature(model.transcribe).parameters
+        options = {}
+        if "chunk_duration" in parameters and "overlap_duration" in parameters:
+            options.update(chunk_duration=CHUNK_SECONDS, overlap_duration=OVERLAP_SECONDS)
+            if "chunk_callback" in parameters:
+                options["chunk_callback"] = chunk_progress
+        result = model.transcribe(audio_path, **options)
 
         words = []
         for sentence in getattr(result, "sentences", []) or []:

@@ -125,7 +125,7 @@ final class StudioModel {
     func fileIssue(_ song: Song) -> String? {
         let files = FileManager.default
         if !files.isReadableFile(atPath: song.audio) { return "Audio file unavailable" }
-        guard let art = song.cover ?? cover, files.isReadableFile(atPath: art) else { return "Artwork required" }
+        if let art = song.cover ?? cover, !files.isReadableFile(atPath: art) { return "Artwork unavailable" }
         if let lyrics = song.lyrics, !files.isReadableFile(atPath: lyrics) { return "Lyric sheet unavailable" }
         return nil
     }
@@ -241,7 +241,8 @@ final class StudioModel {
             job = nil
             throw error
         }
-        if job?.status == "review", pending > 0, let next = nextPending(after: -1) {
+        if job?.status == "review", let next = nextPending(after: -1)
+            ?? job?.review.firstIndex(where: { $0?.state == "ready" }) {
             step = .sync
             try await loadTrack(next)
         } else {
@@ -278,6 +279,18 @@ final class StudioModel {
         updateTrack(value)
         replaceAudio()
         step = .sync
+    }
+
+    func reloadTimingPresentation() async {
+        guard let api, let batchID else { return }
+        let index = trackIndex
+        await report {
+            let value: Track = try await api.request("api/studio/\(batchID)/\(index)/track")
+            guard self.trackIndex == index else { return }
+            var updated = value
+            updated.visuals = track?.visuals
+            updateTrack(updated, centreSelection: false)
+        }
     }
 
     private func updateTrack(_ value: Track, centreSelection: Bool = true) {
@@ -405,7 +418,7 @@ final class StudioModel {
     }
 
     func render() async {
-        guard let api, let batchID, pending == 0, !exportIndices.isEmpty,
+        guard let api, let batchID, !exportIndices.isEmpty,
               !unresolvedConflicts, !working else { return }
         working = true
         defer { working = false }
@@ -419,6 +432,36 @@ final class StudioModel {
             ])
             retryingExports = false
             try await poll()
+        }
+    }
+
+    func setPresentation(_ mode: String) async {
+        guard let api, let batchID, !working else { return }
+        working = true
+        defer { working = false }
+        await report {
+            try await commitTiming()
+            var value: Track = try await api.request("api/studio/presentation", [
+                "jobId": .string(batchID), "track": .number(Double(trackIndex)), "mode": .string(mode),
+                "word": track?.focus.map { .number(Double($0.index)) } ?? .null
+            ])
+            value.visuals = track?.visuals
+            updateTrack(value, centreSelection: false)
+        }
+    }
+
+    func setTimingSource(_ source: String) async {
+        guard let api, let batchID, !working else { return }
+        working = true
+        defer { working = false }
+        await report {
+            try await commitTiming()
+            var value: Track = try await api.request("api/studio/timing-source", [
+                "jobId": .string(batchID), "track": .number(Double(trackIndex)), "source": .string(source)
+            ])
+            value.visuals = track?.visuals
+            updateTrack(value, centreSelection: false)
+            try await refreshReview()
         }
     }
 
@@ -582,12 +625,15 @@ enum FilePicker {
     static let lyrics = ["md", "txt", "rtf"]
 
     @MainActor
-    static func choose(_ extensions: [String] = [], folders: Bool = false, multiple: Bool = false) -> [String] {
+    static func choose(_ extensions: [String] = [], folders: Bool = false, multiple: Bool = false,
+                       allowPackages: Bool = false) -> [String] {
         let panel = NSOpenPanel()
-        panel.canChooseDirectories = folders
+        panel.canChooseDirectories = folders || allowPackages
         panel.canChooseFiles = !folders
         panel.allowsMultipleSelection = multiple
-        if !folders { panel.allowedContentTypes = extensions.compactMap { UTType(filenameExtension: $0) } }
+        if !folders && !allowPackages {
+            panel.allowedContentTypes = extensions.compactMap { UTType(filenameExtension: $0) }
+        }
         return panel.runModal() == .OK ? panel.urls.map { $0.resolvingSymlinksInPath().path } : []
     }
 }

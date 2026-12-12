@@ -29,20 +29,29 @@ def canonical_stem(path):
     return re.sub(r"[^\w]+", "", stem)
 
 
-def find_companion(audio_path, extensions):
-    """Find a sibling file whose logical stem matches the audio track."""
+def companion_candidates(audio_path, extensions):
+    """Prefer exact basename matches and expose ambiguous alternatives."""
     wanted = canonical_stem(audio_path)
-    folder = os.path.dirname(audio_path)
+    exact = os.path.splitext(os.path.basename(audio_path))[0].casefold()
+    folder = os.path.dirname(audio_path) or "."
     try:
         names = sorted(os.listdir(folder), key=str.casefold)
     except OSError:
-        return None
+        return []
+    matched, strict = [], []
     for name in names:
         path = os.path.join(folder, name)
         if (os.path.isfile(path) and name.lower().endswith(extensions)
                 and canonical_stem(path) == wanted):
-            return path
-    return None
+            matched.append(path)
+            if os.path.splitext(name)[0].casefold() == exact:
+                strict.append(path)
+    return strict or matched
+
+
+def find_companion(audio_path, extensions):
+    paths = companion_candidates(audio_path, extensions)
+    return paths[0] if len(paths) == 1 else None
 
 
 #: How stem separators name the vocal they extract. UVR5 writes
@@ -50,7 +59,7 @@ def find_companion(audio_path, extensions):
 VOCAL_MARKERS = ("vocals", "vocal", "vox")
 
 
-def find_vocal_stem(audio_path):
+def vocal_candidates(audio_path):
     """A sibling vocal-only render of this track, if one was made.
 
     Nothing here separates stems. But a mouth driven by a lyric sheet cannot
@@ -67,7 +76,8 @@ def find_vocal_stem(audio_path):
     try:
         names = sorted(os.listdir(folder), key=str.casefold)
     except OSError:
-        return None
+        return []
+    matched = []
     for name in names:
         path = os.path.join(folder, name)
         if not (os.path.isfile(path) and name.lower().endswith(AUDIO_EXTS)):
@@ -79,24 +89,26 @@ def find_vocal_stem(audio_path):
             if not stem.endswith(marker):
                 continue
             body = stem[:-len(marker)]
-            if body == wanted:
-                return path
             # Separators often prefix a track number. Only a number may sit
             # in front — matching on containment alone pairs "song.wav" with
             # "other song_(Vocals).wav".
-            if body.endswith(wanted) and body[:-len(wanted)].isdigit():
-                return path
-    return None
+            if body == wanted or body.endswith(wanted) and body[:-len(wanted)].isdigit():
+                matched.append(path)
+                break
+    return matched
+
+
+def find_vocal_stem(audio_path):
+    paths = vocal_candidates(audio_path)
+    return paths[0] if len(paths) == 1 else None
 
 
 def resolve_track_assets(audio_path):
     """Return auto-matched companion paths for one audio track."""
-    return {
-        "audio": audio_path,
-        "cover": find_companion(audio_path, IMAGE_EXTS),
-        "lyrics": find_companion(audio_path, LYRIC_EXTS),
-        "vocals": find_vocal_stem(audio_path),
-    }
+    candidates = {"cover": companion_candidates(audio_path, IMAGE_EXTS),
+                  "lyrics": companion_candidates(audio_path, LYRIC_EXTS), "vocals": vocal_candidates(audio_path)}
+    return {"audio": audio_path, **{key: paths[0] if len(paths) == 1 else None for key, paths in candidates.items()},
+            "alternatives": {key: paths for key, paths in candidates.items() if len(paths) > 1}}
 
 
 def clean_lyric_line(line):
@@ -148,7 +160,11 @@ def parse_track_lyrics(path):
     if not significant:
         raise ValueError(f"No lyrics found in {os.path.basename(path)}")
     title = clean_lyric_line(significant[0])
-    lines = clean_reference_lines(significant[1:])
+    if os.fspath(path).lower().endswith(".txt") and canonical_stem(significant[0]) != canonical_stem(path):
+        title = os.path.splitext(os.path.basename(path))[0]
+        lines = clean_reference_lines(significant)
+    else:
+        lines = clean_reference_lines(significant[1:])
     if not lines:
         raise ValueError(f"No sung lyric lines found in {os.path.basename(path)}")
     return {"title": title, "lines": lines}

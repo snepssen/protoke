@@ -285,9 +285,14 @@ def build_ass(lines, colors, font="Arial Black",
                 parts = []
                 for word_index, word in enumerate(line["words"]):
                     text = _esc(word["text"])
-                    if highlight == (line_index, word_index):
-                        parts.append(
-                            f"{{\\c{accent}}}{text}{{\\c{base_color}}}")
+                    if (highlight and highlight[0] == line_index and
+                            (highlight[1] == word_index or highlight[1] == -1 and word.get("timing_reliable", True))):
+                        cue = highlight[2] if len(highlight) == 3 else None
+                        if cue:
+                            parts.append(f"{_esc(cue['prefix'])}{{\\c{accent}}}{_esc(cue['active'])}"
+                                         f"{{\\c{base_color}}}{_esc(cue['suffix'])}")
+                        else:
+                            parts.append(f"{{\\c{accent}}}{text}{{\\c{base_color}}}")
                     else:
                         parts.append(text)
                 prefix = f"{{\\c{base_color}}}" if is_current and active_choices else ""
@@ -297,6 +302,15 @@ def build_ass(lines, colors, font="Arial Black",
         cursor = show_from
         current_line = 0
         for line_index, line in enumerate(page):
+            spoken = [w for w in line["words"] if w.get("timing_reliable", True)]
+            if spoken and all(w.get("presentation") == "phrase" for w in spoken):
+                start, end = spoken[0]["start"], spoken[-1]["end"]
+                if start > cursor:
+                    draw_page(cursor, start, current_line)
+                draw_page(max(start, cursor), end, line_index, (line_index, -1))
+                current_line = line_index
+                cursor = max(cursor, end)
+                continue
             runs = groupby(enumerate(line["words"]),
                            key=lambda item: (
                                item[0] if item[1].get("timing_reliable", True)
@@ -310,7 +324,21 @@ def build_ass(lines, colors, font="Arial Black",
                     highlight = (line_index, word_index)
                 if start > cursor:
                     draw_page(cursor, start, current_line)
-                draw_page(max(start, cursor), end, line_index, highlight)
+                cues = timed[0].get("karaokeUnits", []) if highlight else []
+                if cues:
+                    cursor = max(start, cursor)
+                    for cue in cues:
+                        lo, hi = max(cursor, cue["start"]), min(end, cue["end"])
+                        if hi <= lo:
+                            continue
+                        if lo > cursor:
+                            draw_page(cursor, lo, line_index)
+                        draw_page(lo, hi, line_index, (*highlight, cue))
+                        cursor = hi
+                    if end > cursor:
+                        draw_page(cursor, end, line_index)
+                else:
+                    draw_page(max(start, cursor), end, line_index, highlight)
                 current_line = line_index
                 cursor = max(cursor, end)
         if show_until > cursor:
@@ -365,8 +393,8 @@ def reading_baseline(profile, active_size, waveform):
 def transcript_to_ass(json_path, ass_path, colors, font="Arial Black",
                       size_mode="default", spacing="tight", smart=False,
                       gap_break=1.2, line_count=5, lyric_position="lower",
-                      video_format="landscape", waveform="off"):
-    words, preset_lines = load_transcript(json_path)
+                      video_format="landscape", waveform="off", timeline=None):
+    words, preset_lines = timeline if timeline is not None else load_transcript(json_path)
     profile = video_formats.get_video_format(video_format)
     lines, size_mode, active_size, inactive_size, gap = display_layout(
         words, preset_lines, size_mode=size_mode, spacing=spacing, smart=smart,

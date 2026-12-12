@@ -33,6 +33,8 @@ class ManualSyncTests(unittest.TestCase):
         self.assertEqual((words[1]["start"], words[1]["end"]), (1.2, 1.8))
         self.assertTrue(words[1]["timing_reliable"])
         self.assertFalse(words[2]["timing_reliable"])
+        self.assertTrue(words[2]["manualUntimed"])
+        self.assertNotIn("manualUntimed", words[1])
         self.assertEqual((words[2]["start"], words[2]["end"]), (1.8, 3.0))
         self.assertEqual(words[0], self.lines[0][0])
         self.assertEqual(words[-1], self.lines[0][-1])
