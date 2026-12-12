@@ -137,9 +137,11 @@ class AutomationTests(unittest.TestCase):
         self.assertIn("SHA-256", warnings[0])
 
     def test_lyric_free_preparation_keeps_offset_audio_off_the_word_clock(self):
+        import numpy as np
         import app
         offset_file = self.root / "Voice.wav"
-        with patch("app.vocal_stem_for") as separator:
+        write_wav(self.root / "Fixture_(Vocals).wav", 24_000, np.zeros(120_000))
+        with patch("app.evidence_cache", return_value=str(self.cache)), patch("app.vocal_stem_for") as separator:
             result = app.prepare_item({"log": []}, {"audio": str(self.audio), "recognise": False},
                                       {**app.DEFAULTS, "stemMode": "supplied", "automationPreset": "vocalist"},
                                       workspace=str(self.root))
