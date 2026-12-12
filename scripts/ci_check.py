@@ -35,13 +35,13 @@ TIMED = [{"text": "écho", "start": .25, "end": .50},
 CLICKS = (.25, .65, 1.05)
 
 
-def png(path):
+def png(path, rgb=(15, 20, 42)):
     def part(kind, data):
         return (struct.pack(">I", len(data)) + kind + data
                 + struct.pack(">I", zlib.crc32(kind + data)))
 
     header = struct.pack(">2I5B", 64, 64, 8, 2, 0, 0, 0)
-    body = (b"\x00" + bytes((15, 20, 42)) * 64) * 64
+    body = (b"\x00" + bytes(rgb) * 64) * 64
     path.write_bytes(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", header) +
                      part(b"IDAT", zlib.compress(body)) + part(b"IEND", b""))
 

@@ -261,6 +261,18 @@ struct EngineSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             PageHeading(title: "Render settings", subtitle: "Manage local transcription and render tools.")
+            StudioCard(title: "Video renderer") {
+                Picker("Renderer", selection: studio.text("renderer", fallback: "automatic")) {
+                    Text("Automatic").tag("automatic")
+                    Text("Native GPU").tag("native")
+                    Text("Compatibility").tag("compatibility")
+                }
+                .onChange(of: studio.settings["renderer"]?.text) { _, value in
+                    UserDefaults.standard.set(value, forKey: "renderBackend")
+                }
+                Text("Native GPU supports still artwork with lyrics, equaliser or visor. Motion & Light uses Compatibility.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             StudioCard(title: "Transcription") {
                 Picker("Engine", selection: studio.text("engine", fallback: "auto")) {
                     Text("Automatic").tag("auto")

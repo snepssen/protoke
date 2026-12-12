@@ -20,6 +20,7 @@ if [[ -n "${PROTOKE_SWIFT_SCRATCH:-}" ]]; then
 fi
 "${build[@]}" --product ProtokeMac
 "${build[@]}" --product protokealign
+"${build[@]}" --product protokerender
 bin="$("${build[@]}" --show-bin-path)"
 mkdir -p "$native/dist"
 staging="$(mktemp -d "$native/dist/.build.XXXXXX")"
@@ -29,6 +30,7 @@ backend="$contents/Resources/Backend"
 mkdir -p "$contents/MacOS" "$backend"
 cp "$bin/ProtokeMac" "$contents/MacOS/ProtokeMac"
 cp "$bin/protokealign" "$contents/MacOS/protokealign"
+cp "$bin/protokerender" "$contents/MacOS/protokerender"
 cp "$native/Resources/Protoke.icns" "$contents/Resources/Protoke.icns"
 cp "$root"/*.py "$root/index.html" "$root/requirements.txt" "$root/LICENSE" "$backend/"
 for module in separate transcribe workshop; do

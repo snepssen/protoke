@@ -10,7 +10,9 @@ import wave
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import ci_check
 import karaoke_timing
+import render_composition
 import lyrics_engine
 import platform_support
 import video_formats
@@ -23,11 +25,15 @@ def command(*args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--native-cli", type=Path)
+    parser.add_argument("--short", action="store_true", help="Run the fixture matrix at 60 fps only.")
     args = parser.parse_args()
     args.output.mkdir()
     ffmpeg = platform_support.find_ffmpeg()
     if not ffmpeg:
         raise RuntimeError("The fixture requires FFmpeg with libass.")
+    cover = args.output / "black.png"
+    ci_check.png(cover, rgb=(0, 0, 0))
     rate = 48000
     clocks = [(0.605, 0.953, 1.316), (1.785, 2.118, 2.477)]
     words = [dict(text="KALE", start=a, end=c) for a,b,c in clocks]
@@ -54,13 +60,23 @@ def main():
             ass = args.output / f"{geometry}-{mode}.ass"
             lyrics_engine.transcript_to_ass(timeline,ass,{"accent":"#00FF00","active":"#FFFFFF","inactive":"#AAAAAA"},
                                            font="Helvetica",video_format=geometry,timeline=projected)
-            for fps in (24,30,60):
+            for fps in ((60,) if args.short else (24, 30, 60)):
                 ident = f"{geometry}-{mode}-{fps}fps"
                 movie = args.output / (ident+".mp4")
-                subprocess.run([ffmpeg,"-nostdin","-v","error","-f","lavfi","-i",
-                                f"color=c=black:s={profile['width']}x{profile['height']}:r={fps}:d=3","-i",audio,
-                                "-vf",f"subtitles={ass.name}","-c:v","libx264","-preset","ultrafast","-pix_fmt","yuv420p",
-                                "-c:a","aac","-t","3",movie],cwd=args.output,check=True)
+                if args.native_cli:
+                    scene = args.output / (ident + ".json")
+                    scene.write_text(json.dumps(render_composition.recipe(profile, 3, cover, ass, fps=fps)))
+                    staged = args.output / "video-only.mp4"
+                    subprocess.run([args.native_cli, scene, "--output", staged], check=True,
+                                   stdout=subprocess.DEVNULL)
+                    subprocess.run([ffmpeg, "-v", "error", "-i", staged, "-i", audio, "-map", "0:v",
+                                    "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-t", "3", movie], check=True)
+                    staged.unlink()
+                else:
+                    subprocess.run([ffmpeg,"-nostdin","-v","error","-f","lavfi","-i",
+                                    f"color=c=black:s={profile['width']}x{profile['height']}:r={fps}:d=3","-i",audio,
+                                    "-vf",f"subtitles={ass.name}","-c:v","libx264","-preset","ultrafast","-pix_fmt","yuv420p",
+                                    "-c:a","aac","-t","3",movie],cwd=args.output,check=True)
                 measurements = command(ffmpeg,"-v","error","-i",movie,"-vn","-ac","1","-ar",str(rate),"-f","f32le","-")
                 samples = np.frombuffer(measurements,dtype="<f4")
                 events = []
@@ -81,7 +97,10 @@ def main():
                     valid = [i for i in starts if -1/fps <= i/fps-target <= 2/fps]
                     if not valid:
                         raise AssertionError(f"{ident}: no lit glyph transition near {target:.3f}s")
-                    i = min(valid,key=lambda n:abs(n/fps-target))
+                    i = min(valid, key=lambda n: abs(n / fps - target))
+                    if abs(i / fps - event) > 1 / fps + 0.002:
+                        raise AssertionError(f"{ident}: lyric is more than one frame from its audio cue")
+
                     found.append({"sourceSeconds":target,"audioEventSeconds":event,"frame":i,"visualSeconds":i/fps,
                                   "visualMinusAudioMs":round((i/fps-event)*1000,3)})
                 scores[ident] = found

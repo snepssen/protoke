@@ -88,7 +88,18 @@ struct StudioWindow: View {
             case .stats: StatisticsView(studio: studio)
             case .face: FaceSettings(studio: studio)
             case .preview:
-                if let proof = studio.proof {
+                if let native = studio.gpuProof {
+                    VStack(spacing: 12) {
+                        HStack {
+                            Label("Composition Preview", systemImage: "play.rectangle").font(.headline)
+                            Spacer()
+                            Button("Done") { studio.sheet = nil }.keyboardShortcut(.cancelAction)
+                        }
+                        NativeRenderPreview(proof: native)
+                    }
+                    .padding()
+                    .frame(minWidth: 560, idealWidth: 760, minHeight: 390, idealHeight: 500)
+                } else if let proof = studio.proof {
                     VStack(spacing: 0) {
                         HStack {
                             Label("Render Preview", systemImage: "play.rectangle").font(.headline)
@@ -97,6 +108,9 @@ struct StudioWindow: View {
                                 .keyboardShortcut(.cancelAction)
                         }
                         .padding()
+                        if let reason = studio.proofFallback {
+                            Text(reason).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
+                        }
                         RenderedPreviewPlayer(player: proof)
                             .frame(idealWidth: 720, idealHeight: 440)
                     }

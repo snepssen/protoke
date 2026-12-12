@@ -82,6 +82,8 @@ final class StudioModel {
     var playing = false
     var player = AVPlayer()
     var proof: AVPlayer?
+    var gpuProof: RenderProof?
+    var proofFallback: String?
     private var clock: Any?
     private var playbackEnd = Double.infinity
     var stats: Statistics?
@@ -141,6 +143,9 @@ final class StudioModel {
             let data: StudioSettings = try await client.request("api/defaults")
             defaults = data
             settings = data.filter { key, _ in !Self.catalogueKeys.contains(key) }
+            if let renderer = UserDefaults.standard.string(forKey: "renderBackend") {
+                settings["renderer"] = .string(renderer)
+            }
             settings["motionControls"] = data["motionDefaults"]
             settings["reuseJson"] = .bool(true)
             api = client
@@ -410,6 +415,21 @@ final class StudioModel {
                 command["start"] = .number(timing.start)
                 command["end"] = .number(timing.end)
             }
+            command["renderer"] = settings["renderer"]
+            proofFallback = nil
+            if settings["renderer"]?.text != "compatibility" {
+                do {
+                    let recipe: NativePreviewRecipe = try await api.request("api/studio/gpu-preview", command)
+                    if let native = try RenderProof(recipe) {
+                        gpuProof = native
+                        sheet = .preview
+                        return
+                    }
+                    proofFallback = recipe.fallback
+                } catch {
+                    proofFallback = "Using rendered preview. \(error.localizedDescription)"
+                }
+            }
             let _: StudioSettings = try await api.request("api/studio/clip", command)
             proof = AVPlayer(url: api.media(batchID, trackIndex, "preview", version: UUID().uuidString))
             sheet = .preview
@@ -428,7 +448,7 @@ final class StudioModel {
             })
             let _: JobID = try await api.request("api/studio/render", [
                 "jobId": .string(batchID), "protectOutputs": .bool(true), "outputs": .object(choices),
-                "retryFailed": .bool(retryingExports)
+                "retryFailed": .bool(retryingExports), "renderer": settings["renderer"] ?? .string("automatic")
             ])
             retryingExports = false
             try await poll()
@@ -510,6 +530,9 @@ final class StudioModel {
     func closeProof() {
         proof?.pause()
         proof = nil
+        gpuProof?.player.pause()
+        gpuProof = nil
+        proofFallback = nil
         if let api, let id = lookProofID {
             lookProofID = nil
             Task {

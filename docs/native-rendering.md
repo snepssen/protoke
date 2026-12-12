@@ -1,0 +1,38 @@
+# Protoke native rendering
+
+## Decision
+
+Use Metal for the macOS compositor, VideoToolbox for hardware compression and AVAssetWriter for the compressed MP4 stream. Keep the existing timing, layout, visor and equaliser producers. The compatibility renderer and the native compositor both consume the prepared ASS presentation. The Python service continues to run the queue and preserve the original song mix. The local sixth-pass baseline is commit `43f67e0`, based on the verified cross-platform CI foundation.
+
+| Option | Role and trade-offs |
+| --- | --- |
+| Metal | Direct Swift access to command buffers, textures and IOSurface-backed Core Video frames. Apple supplies the runtime. Shader code is specific to Apple platforms. [Metal](https://developer.apple.com/metal/) · [Core Video texture cache](https://developer.apple.com/documentation/corevideo/cvmetaltexturecache-q3j) |
+| Native WebGPU | WGSL and native Dawn offer shader and backend portability. The application would carry a native runtime and Swift interop. Core Video import, hardware encoding and typography still need platform integration. There is no paired Protoke performance measurement for this option. [Dawn](https://dawn.googlesource.com/dawn) · [WebGPU](https://www.w3.org/TR/webgpu/) |
+| Vulkan with MoltenVK | A useful Windows and Linux option with SPIR-V and Apache-2.0 MoltenVK. The Mac still uses Metal under the translation layer. Distribution and surface sharing add dependencies. There is no paired Protoke performance measurement for this option. [MoltenVK](https://github.com/KhronosGroup/MoltenVK) |
+| Core Image or Skia | Useful for individual image and text operations. The pass needs explicit coverage textures, blending order and encoder targets. Metal serves those needs with a small dependency footprint. [Core Image](https://developer.apple.com/documentation/coreimage) |
+
+## Rendering contract
+
+`render_composition.py` projects a prepared track into a versioned JSON recipe. `ProtokeComposition` parses the same recipe on every platform. Duration and cue locations use integer microseconds. A rational frame rate computes each timestamp independently. Playback rate is a player setting. Pixel size and playback position are independent of saved timing. The source audio and visual assets keep local references.
+
+Ordered layers describe images, vector visor and text or equaliser coverage. Letter shape and styling derive from the existing ASS generator. Its authoring data includes resolved and unresolved words, grapheme-aware units and timing selections. ASS is an interchange asset for the existing presentation semantics. Future backends can consume it or replace that adapter with direct shaped cue rendering. Video and mask references are reserved in the recipe and currently generate explicit capability errors. Normal alpha blending, transforms and keyframed position, rotation, scale, opacity, blur, glow and distortion are implemented. The synthetic stress fixture adds a particle layer and drives its emission.
+
+Signals identify the master, vocals, drums, bass or an instrument name and a time-indexed feature. Linear interpolation is deterministic and holds the endpoints. Routes apply in document order. An additive route adds `sample * amount`. A multiplicative route scales the current value by `1 + sample * amount`. Several routes may affect the same destination. The renderer does not decode stems for analysis. The studio reuses queue-level acoustic and timing inputs. Visual changes can regenerate presentation and coverage. They do not trigger ASR or separation.
+
+## Native path
+
+The system libass font provider uses Core Text on this Mac. libass shapes Unicode with HarfBuzz and FriBidi, caches font and glyph work, and produces ordered coverage masks for lines, outlines, shadows and vector visor drawings. ASS comes from the same existing word, syllable and progressive presentation generators. The native compositor reuses one coverage atlas per active track and retains unchanged coverage. Position-only changes reuse existing masks. Animated visor vectors remain CPU rasterised. Metal applies transforms, samples prepared artwork and coverage, and composites into a BGRA target. The test fixtures use both landscape and portrait geometry.
+
+The direct Sync preview and full export use the same Metal compositor and timeline. Preview reads the source audio clock, supports scrubbing, pausing and half speed, and can display a lower resolution. Its frame resolution and presentation frequency do not change export. The rendered Look proof remains available. Visual settings changed outside the preview apply when the recipe is regenerated.
+
+Export allocates up to eight reusable IOSurface-backed Core Video buffers and submits the same surface written by Metal to VideoToolbox. The path avoids application-level CPU readback and uncompressed frame pipes. VideoToolbox still performs its internal BGRA-to-encoded conversion. There is a per-frame completion fence, CPU-side coverage upload and compressed-frame backpressure. Hardware is requested explicitly and verified from the session. AVAssetWriter receives compressed H.264 or HEVC frames. FFmpeg muxes the source audio at the compatibility renderer's AAC setting of 320 kbps. Existing inputs retain their audio source. Compatible audio passthrough is a follow-up. [VideoToolbox hardware requirement](https://developer.apple.com/documentation/videotoolbox/kvtvideoencoderspecification_requirehardwareacceleratedvideoencoder) · [VideoToolbox compression properties](https://developer.apple.com/documentation/videotoolbox/compression-properties)
+
+## Selection and support
+
+Automatic selects native rendering for eligible still compositions on macOS and logs a compatibility fallback when needed. The settings also offer explicit Native GPU and Compatibility. The existing ambient and Motion & Light graphs remain compatibility features. The custom GPU stress case exercises rendering capability independently and does not stand in for those production graphs. Use Homebrew libass on the Mac or `PROTOKE_LIBASS` to point to a compatible local library. A hardened distribution would need a packaging and library-validation review before loading externally installed dylibs. The working developer build uses ad hoc signing.
+
+Keep the Windows WPF and Linux GTK workflows on their existing renderer. A later backend needs to consume the same clock, assets, layer order, modulation rules and coverage/typography contract. It needs a tested video surface and encoder adapter such as Media Foundation or VA-API, plus device and driver validation. FFmpeg remains useful for decoding, audio handling, fallback encoding, muxing and its established effect graph. Python continues to own recognition, timing integration, queue and preparation services, effect generation and compatibility rendering.
+
+## Reproduction
+
+Build the app with `bash macos/build.sh`. With the original Python dependencies available, use `scripts/benchmark_rendering.py --help` for slices and whole songs. Choose `--modes software filter videotoolbox` on macOS for the compatibility pipeline and `--modes gpu native hevc` with `--native-cli` for the GPU pipeline. The default comparison uses the original medium CRF 18 software profile and a 12 Mbps hardware target. Compare hardware-to-hardware for the closest match. `scripts/verify_karaoke_video.py --native-cli PATH --output DIR` renders all 12 orientation, timing-mode and frame-rate combinations. `scripts/check_native_studio.py --cli PATH` exercises preview preparation, real hardware rendering, cancellation and fallback.

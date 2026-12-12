@@ -57,6 +57,7 @@ import karaoke_timing
 import party_motion
 import performance_timing
 import platform_support
+import render_composition
 import render_usage
 import separate
 import track_assets
@@ -103,6 +104,7 @@ DEFAULTS = {
     "keepVocalStem": False,     # leave the separated vocal beside the track
     "faceExpression": face_expression.DEFAULT_EXPRESSION,
     "preset": "medium",
+    "renderer": "automatic",
     "format": "landscape",
 }
 
@@ -116,7 +118,7 @@ SETTING_KEYS = (
     "facePlacement", "faceScale", "faceGlow", "faceMotion", "faceVocals",
     "faceStyle", "faceColumns", "faceBlink", "faceDials",
     "separateVocals", "separationQuality", "keepVocalStem", "faceExpression",
-    "reuseJson", "outputDir", "lyricsFile", "format", "karaokePresentation",
+    "reuseJson", "outputDir", "lyricsFile", "format", "karaokePresentation", "renderer",
 )
 
 
@@ -126,6 +128,8 @@ def normalise_settings(settings):
     The face and the equaliser are alternatives: the face carries the motion
     that the bars used to, and running both crowds the frame.
     """
+    if settings.get("renderer") not in ("automatic", "native", "compatibility"):
+        settings["renderer"] = "automatic"
     if settings.get("face"):
         settings["waveform"] = "off"
     effect = settings.get("partyEffect")
@@ -316,7 +320,7 @@ def prepare_cover(cover, out_dir, format_name, profile=None):
 
 def render_video(job, audio, cover, ass_path, out_path, preset="medium",
                  format_name="landscape", settings=None, face_path=None, analysis=None,
-                 profile=None, lyric_words=(), vocal_stem=None, motion_seed=None):
+                 profile=None, lyric_words=(), vocal_stem=None, motion_seed=None, allow_native=True):
     if not FFMPEG:
         raise RuntimeError(
             "No ffmpeg with subtitle (libass) support was found. Install it "
@@ -328,6 +332,7 @@ def render_video(job, audio, cover, ass_path, out_path, preset="medium",
     with tempfile.TemporaryDirectory(prefix="protoke-render-") as directory:
         prepared_cover = prepare_cover(cover, directory, format_name, profile)
         equaliser_path = None
+        equaliser_asset = None
         party_commands = None
         motion_map = None
         effects = []
@@ -340,16 +345,56 @@ def render_video(job, audio, cover, ass_path, out_path, preset="medium",
             path = os.path.join(directory, "equaliser.ass")
             audio_visuals.write_equaliser(path, analysis, profile, settings, lyric_words,
                                           checkpoint=lambda: check_render_stop(job))
+            equaliser_asset = path
             equaliser_path = escape_for_subtitles_filter(path)
         if settings.get("visualMode") == "party":
             party_commands, motion_map, effects = prepare_party(
                 job, audio, settings, directory, profile, dur, analysis,
                 motion_seed=motion_seed)
+        selection = settings.get("renderer", "automatic") if allow_native else "compatibility"
+        if selection != "compatibility":
+            reason = render_composition.incompatible(settings, dur)
+            if not reason:
+                try:
+                    render_native_video(job, audio, prepared_cover, ass_path, out_path,
+                                        dur, profile, face_path, equaliser_asset, words=lyric_words)
+                    return effects
+                except (RuntimeError, OSError) as exc:
+                    check_render_stop(job)
+                    reason = str(exc)
+            if selection == "native":
+                raise RuntimeError(f"{reason} Choose the Compatibility renderer to export this composition.")
+            if render_composition.executable():
+                log(job, f"Using the compatibility renderer. {reason}")
         encode_video(job, audio, prepared_cover, ass_path, out_path, duration=dur,
                      preset=preset, profile=profile, settings=settings,
                      face_path=face_path, party_commands=party_commands,
                      equaliser_path=equaliser_path, motion_map=motion_map)
     return effects
+
+
+def render_native_video(job, audio, cover, lyrics, destination, duration, profile,
+                        face=None, equaliser=None, *, words=()):
+    cli = render_composition.executable()
+    if not cli:
+        raise RuntimeError("The native rendering executable is unavailable.")
+    with tempfile.TemporaryDirectory(prefix=".protoke-gpu-", dir=os.path.dirname(os.path.abspath(destination))) as folder:
+        scene = os.path.join(folder, "composition.json")
+        lyric_sync.write_json(scene, render_composition.recipe(profile, duration, cover, lyrics, face, equaliser, words=words))
+        video = os.path.join(folder, "video.mp4")
+        muxed = os.path.join(folder, "export.mp4")
+        log(job, "Rendering with Metal and the H.264 hardware encoder…")
+        set_state(job, stage="rendering")
+        run_encoder(job, [cli, scene, "--output", video, "--bitrate", "12000000"], duration,
+                    failed_tool="Native rendering")
+        # Retain exactly the compatibility renderer’s AAC quality and source mix.
+        run_encoder(job, [FFMPEG, "-y", "-i", video, "-i", audio, "-map", "0:v:0", "-map", "1:a:0",
+                          "-c:v", "copy", "-c:a", "aac", "-b:a", "320k",
+                          "-movflags", "+faststart", "-progress", "pipe:1", "-nostats",
+                          "-loglevel", "error", muxed], None)
+        with JOBS_LOCK:
+            check_render_stop(job)
+            job["_published"] = publish_video(muxed, destination, job.get("_output_policy", "replace"))
 
 
 def party_bpm(settings):
@@ -491,7 +536,7 @@ def publish_video(staged, destination, policy):
             number += 1
 
 
-def run_encoder(job, cmd, duration):
+def run_encoder(job, cmd, duration, failed_tool="ffmpeg"):
     with JOBS_LOCK:
         check_render_stop(job)
         proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -527,7 +572,7 @@ def run_encoder(job, cmd, duration):
             job.pop("_encoder", None)
     check_render_stop(job)
     if proc.returncode != 0:
-        raise RuntimeError("ffmpeg failed: " + "".join(err_lines)[-800:])
+        raise RuntimeError(f"{failed_tool} failed. " + "".join(err_lines)[-800:])
 
 
 def process_item(job, item, settings):
@@ -739,9 +784,7 @@ def render_item(job, prepared):
         # The head bobs to the beat, so the face wants a tempo whether or not
         # Party Hard asked for one.
         check_render_stop(job)
-        tempo, beat_phase, beat_confidence = face_tempo(job, audio, settings)
-        check_render_stop(job)
-        vocals = face_vocals(job, audio, companions, settings)
+        (tempo, beat_phase, beat_confidence), vocals = face_observations(job, prepared)
         check_render_stop(job)
         events, performance = build_face_track(
             job, audio, tjson, face_path, settings, format_name,
@@ -781,6 +824,19 @@ def style_lyrics(tjson, ass_path, settings, seed, timeline=None):
         gap_break=settings["lineGap"], line_count=settings["lineCount"],
         lyric_position=settings["lyricPosition"], video_format=settings["format"],
         waveform=settings["waveform"], timeline=timeline)
+
+
+def face_observations(job, prepared):
+    audio, settings, companions = (prepared[k] for k in ("audio", "settings", "companions"))
+    key = (settings.get("bpm"), settings.get("faceVocals"), companions.get("vocals"),
+           settings.get("separateVocals"), settings.get("separationQuality"))
+    existing = prepared.get("_face_observations")
+    if existing is None or existing[0] != key:
+        tempo = face_tempo(job, audio, settings)
+        check_render_stop(job)
+        vocals = face_vocals(job, audio, companions, settings)
+        existing = prepared["_face_observations"] = (key, (tempo, vocals))
+    return existing[1]
 
 
 def face_tempo(job, audio, settings):
@@ -1224,6 +1280,58 @@ def cut_media(source, target, start, duration):
         raise RuntimeError("Could not read the selected audio excerpt.")
 
 
+def studio_gpu_preview(prepared, words, lines, position, renderer):
+    settings = prepared["settings"]
+    if renderer == "compatibility":
+        return {"fallback": "Compatibility preview selected."}
+    if reason := render_composition.incompatible(settings, prepared["duration"]):
+        return {"fallback": reason}
+    folder = tempfile.mkdtemp(prefix="gpu-preview-", dir=prepared["folder"])
+    try:
+        job = {"log": []}
+        geometry = settings["format"]
+        profile = ({"width": 540, "height": 960} if geometry == "portrait"
+                   else {"width": 960, "height": 540})
+        transcript = os.path.join(folder, "preview.words.json")
+        lyric_sync.write_json(transcript, {"lines": [{"words": line} for line in lines]}
+                              if lines is not None else words)
+        projected = project_presentation(prepared, words, lines)
+        lyrics = os.path.join(folder, "lyrics.ass")
+        style_lyrics(transcript, lyrics, settings, prepared["colour_seed"], timeline=projected)
+        audio = prepared["audio"]
+        face = None
+        if settings.get("face"):
+            old = prepared.get("_preview_face")
+            # Colour, expression and manual timing can change the drawings.
+            # Acoustic observations remain keyed to audio and analysis inputs.
+            identity = hashlib.sha256(json.dumps([words, settings], sort_keys=True).encode()).hexdigest()
+            if old and old[0] == identity and os.path.isfile(old[1]):
+                face = os.path.join(folder, "visor.ass")
+                shutil.copyfile(old[1], face)
+            else:
+                face = os.path.join(folder, "visor.ass")
+                (tempo, phase, confidence), vocals = face_observations(job, prepared)
+                build_face_track(job, audio, transcript, face, settings, geometry, tempo=tempo,
+                                 beat_phase=phase, beat_confidence=confidence, vocals=vocals)
+            prepared["_preview_face"] = (identity, face)
+        equaliser = None
+        if settings.get("waveform", "off") != "off" and prepared.get("analysis") is not None:
+            equaliser = os.path.join(folder, "equaliser.ass")
+            # Generate at the export composition size. libass scales the track at preview time.
+            audio_visuals.write_equaliser(equaliser, prepared["analysis"],
+                                          video_formats.get_video_format(geometry), settings, projected[0])
+        artwork = prepare_cover(prepared["cover"], folder, geometry, profile)
+        result = render_composition.recipe(profile, prepared["duration"], artwork, lyrics, face, equaliser, words=projected[0])
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    old_folder = prepared.get("_native_preview")
+    prepared["_native_preview"] = folder
+    if old_folder:
+        shutil.rmtree(old_folder, ignore_errors=True)
+    return {"composition": result, "audio": audio, "position": position}
+
+
 def studio_clip(prepared, words, lines, position):
     """Render a short, low-resolution proof without changing saved timings."""
     settings = prepared["settings"]
@@ -1282,7 +1390,7 @@ def studio_clip(prepared, words, lines, position):
         render_video(preview_job, mix, prepared["artwork"], styled, output,
                      preset="ultrafast", settings=settings, format_name=settings["format"],
                      face_path=face, analysis=analysis, profile=profile,
-                     lyric_words=visible_words, motion_seed=prepared["colour_seed"])
+                     lyric_words=visible_words, motion_seed=prepared["colour_seed"], allow_native=False)
         os.replace(output, target)
     return target
 
@@ -1553,6 +1661,7 @@ class Handler(BaseHTTPRequestHandler):
 
             info = None
             clip = None
+            gpu_preview = False
             discard = None
             worker = None
             with JOBS_LOCK:
@@ -1610,6 +1719,9 @@ class Handler(BaseHTTPRequestHandler):
                     discard = job["_folder"]
                 elif action == "render":
                     plan = studio_render_plan(job, payload)
+                    if payload.get("renderer") in ("automatic", "native", "compatibility"):
+                        for index, _ in plan:
+                            job["_prepared"][index]["settings"]["renderer"] = payload["renderer"]
                     job.update(status="running", stage="queued", progress=0.0, rendering=True,
                                cancelRequested=False, _cancel=threading.Event())
                     worker = (studio_render, (job, plan))
@@ -1630,7 +1742,7 @@ class Handler(BaseHTTPRequestHandler):
                         info = studio_track(prepared, word if payload.get("keepSelection") is True else None)
                         job["review"][index] = {**info["summary"],
                                                 "state": job["review"][index]["state"]}
-                elif action == "clip":
+                elif action in ("clip", "gpu-preview"):
                     prepared = job["_prepared"].get(payload.get("track"))
                     position = payload.get("position")
                     if (not prepared or not isinstance(position, (int, float))
@@ -1644,11 +1756,15 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         words, lines = lyrics_engine.load_transcript(prepared["transcript"])
                     clip = (prepared, words, lines, position)
+                    gpu_preview = action == "gpu-preview"
                 else:
                     raise ValueError("Unknown studio action.")
             if clip is not None:
-                prepared["clip"] = studio_clip(*clip)
-                info = {"preview": True}
+                if gpu_preview:
+                    info = studio_gpu_preview(*clip, renderer=payload.get("renderer"))
+                else:
+                    prepared["clip"] = studio_clip(*clip)
+                    info = {"preview": True}
             elif discard is not None:
                 discard.cleanup()
                 info = {"discarded": True}

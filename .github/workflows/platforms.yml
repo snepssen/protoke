@@ -112,6 +112,19 @@ jobs:
           TARGET: ${{ matrix.target }}
         shell: bash
         run: python scripts/release.py build "$TARGET" "$RUNNER_TEMP/protoke-assets"
+      - name: Native render smoke on the hosted Apple silicon device
+        if: matrix.target == 'macos-arm64' && inputs.comprehensive
+        timeout-minutes: 8
+        run: |
+          cli="$GITHUB_WORKSPACE/macos/dist/Protoke.app/Contents/MacOS/protokerender"
+          if ! "$cli" --probe-h264; then
+            echo "Native render smoke requires a Metal device and VideoToolbox H.264 hardware support." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          brew install libass
+          export PROTOKE_LIBASS="$(brew --prefix libass)/lib/libass.9.dylib"
+          python scripts/verify_karaoke_video.py --output "$RUNNER_TEMP/protoke-native-clock" --native-cli "$cli" --short
+          python scripts/check_native_studio.py --cli "$cli"
       - name: Packaged macOS startup
         if: runner.os == 'macOS' && inputs.comprehensive
         run: |
