@@ -1,43 +1,41 @@
-# The test suite on the three systems protoke is for. macOS and Linux must
-# pass; Windows runs too but is informational until there is a Windows
-# machine to fix what it finds on. Linux also installs ffmpeg, so the tests
-# that need real media programs run somewhere rather than only skipping.
 name: tests
 
 on:
-  push:
   pull_request:
+  push:
+    branches: [main]
   workflow_dispatch:
+    inputs:
+      comprehensive:
+        description: Build, package and smoke-test all release targets
+        type: boolean
+        default: true
+  schedule:
+    - cron: "23 5 * * 1"
 
 permissions:
   contents: read
 
+concurrency:
+  group: tests-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  suite:
-    name: tests (${{ matrix.os }}, Python ${{ matrix.python }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    continue-on-error: ${{ matrix.informational }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # The oldest Python protoke promises, and a current one.
-          - { os: ubuntu-latest, python: "3.10", informational: false }
-          - { os: ubuntu-latest, python: "3.13", informational: false }
-          - { os: macos-latest, python: "3.13", informational: false }
-          - { os: windows-latest, python: "3.13", informational: true }
+  platforms:
+    if: github.event_name != 'schedule' || vars.PROTOKE_SCHEDULED_CHECKS == 'true'
+    uses: ./.github/workflows/platforms.yml
+    with:
+      comprehensive: ${{ github.event_name == 'schedule' || inputs.comprehensive == true }}
+  minimum-python:
+    name: Python 3.10 compatibility
+    if: github.event_name == 'workflow_dispatch' && inputs.comprehensive || github.event_name == 'schedule' && vars.PROTOKE_SCHEDULED_CHECKS == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          python-version: ${{ matrix.python }}
-      - name: Media programs
-        if: runner.os == 'Linux'
-        # A stalled mirror has hung this step for twenty minutes. Without the
-        # programs the tests that need them skip; the rest still run.
-        timeout-minutes: 5
-        continue-on-error: true
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends ffmpeg
-      - name: Run the test suite
-        run: python -m unittest discover -s tests -v
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.10"
+      - run: python -m unittest discover -s tests
