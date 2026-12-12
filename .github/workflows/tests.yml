@@ -26,16 +26,27 @@ jobs:
     uses: ./.github/workflows/platforms.yml
     with:
       comprehensive: ${{ github.event_name == 'schedule' || inputs.comprehensive == true }}
-  minimum-python:
-    name: Python 3.10 compatibility
-    if: github.event_name == 'workflow_dispatch' && inputs.comprehensive || github.event_name == 'schedule' && vars.PROTOKE_SCHEDULED_CHECKS == 'true'
+  rehearse-release:
+    name: Rehearse release assembly
+    needs: platforms
+    if: github.event_name == 'workflow_dispatch' && inputs.comprehensive
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          python-version: "3.10"
-      - run: python -m unittest discover -s tests
+          python-version: "3.13"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: package-*
+          path: ${{ runner.temp }}/platform-packages
+      - name: Assemble archives and verify hashes without drafting a release
+        run: |
+          version="$(python scripts/release.py version)"
+          python scripts/release.py assemble "v$version" "$RUNNER_TEMP/platform-packages" "$RUNNER_TEMP/protoke-draft"
+          cd "$RUNNER_TEMP/protoke-draft"
+          sha256sum --strict -c SHA256SUMS
+          cat release-notes.md >> "$GITHUB_STEP_SUMMARY"

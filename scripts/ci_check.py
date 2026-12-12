@@ -221,17 +221,17 @@ else:
         shutil.rmtree(private)
 
 
-def gui(executable, backend_root):
+def gui(executable):
     with tempfile.TemporaryDirectory(prefix="protoke-start-") as directory:
         scratch = Path(directory)
         env = offline_environment(scratch)
         pointer = scratch / "backend-path"
         env["PROTOKE_CI_READY_POINTER"] = str(pointer)
-        if backend_root:
-            env["PROTOKE_BACKEND"] = str(backend_root)
-        else:
-            env.pop("PROTOKE_BACKEND", None)
-        with process([executable], env, scratch / "frontend.log", cwd=scratch) as proc:
+        env.pop("PROTOKE_BACKEND", None)
+        command, cwd = [executable], scratch
+        if executable.suffix.lower() == ".cmd":
+            command, cwd = ["cmd.exe", "/D", "/C", executable.name], executable.parent
+        with process(command, env, scratch / "frontend.log", cwd=cwd) as proc:
             address = ready_file(proc, scratch, pointer)
             if not api(address, "api/defaults")["ffmpeg"] or proc.poll() is not None:
                 raise RuntimeError("The packaged frontend did not finish starting its local renderer.")
@@ -273,8 +273,8 @@ def legacy():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("check", choices=("backend", "gui", "ort", "legacy", "fixture"))
-    parser.add_argument("--backend", type=Path)
     parser.add_argument("--exe", type=Path)
+    parser.add_argument("--backend", type=Path, help="Override the source tree for the backend render fixture.")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.check == "backend":
@@ -287,7 +287,7 @@ def main():
     elif args.check == "gui":
         if not args.exe:
             parser.error("--exe is required for the native startup smoke.")
-        gui(args.exe.resolve(), args.backend.resolve() if args.backend else None)
+        gui(args.exe.resolve())
     else:
         {"legacy": legacy, "ort": ort}[args.check]()
 

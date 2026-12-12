@@ -49,14 +49,14 @@ Expand the resulting ZIP and double-click `Run-Protoke.cmd`. The app needs the m
 Install Swift 6 for Ubuntu 24.04 and add it to PATH. The following packages cover the build, render and playback requirements on that distribution.
 
 ```sh
-sudo apt install python3 pkg-config libgtk-4-dev libgstreamer1.0-dev \
+sudo apt install python3 pkg-config libcurl4-openssl-dev libgtk-4-dev libgstreamer1.0-dev \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good ffmpeg fonts-dejavu-core
 swift test --package-path macos
 ./linux/start.sh
 python3 scripts/release.py build linux-x64 dist/release
 ```
 
-Extract the resulting tar.gz and run `./Protoke/Run-Protoke.sh`. The archive needs a compatible glibc and the host GTK, GStreamer and playback plugins. An AppImage still needs a compatible glibc baseline and testing of the GTK/GStreamer integration across target distributions. Start with the Ubuntu-based archive and expand the distribution set after testing that dependency boundary. Windows uses a portable ZIP while the desktop runtime and media tools are installed separately. [Swift installation](https://www.swift.org/install/) · [AppImage packaging guide](https://docs.appimage.org/packaging-guide/index.html).
+Extract the resulting tar.gz and run `./Protoke/Run-Protoke.sh`. The archive needs a compatible glibc and the host libcurl, GTK, GStreamer and playback plugins. An AppImage still needs a compatible glibc baseline and testing of the GTK/GStreamer integration across target distributions. Start with the Ubuntu-based archive and expand the distribution set after testing that dependency boundary. Windows uses a portable ZIP while the desktop runtime and media tools are installed separately. [Swift installation](https://www.swift.org/install/) · [AppImage packaging guide](https://docs.appimage.org/packaging-guide/index.html).
 
 ### Models and troubleshooting
 
@@ -71,17 +71,17 @@ Extract the resulting tar.gz and run `./Protoke/Run-Protoke.sh`. The archive nee
 | Gate | Checks |
 | --- | --- |
 | Pull request and default-branch push | Python suite on each OS, source release audit on Linux, Swift suite on Apple silicon, WPF compile on Windows, legacy Sync compatibility, Linux offline media integration |
-| Comprehensive manual run | Routine suite plus macOS Intel, portable Swift tests on Linux, Python 3.10 compatibility, FFmpeg integration on each target, tiny CPU ONNX model, package content/signature and extracted native startup checks |
+| Comprehensive manual run | Routine suite plus macOS Intel, portable Swift tests on Linux, Python 3.10 compatibility, FFmpeg integration on each target, tiny CPU ONNX model, package content/signature and extracted native startup checks, release assembly and checksum rehearsal |
 | Acoustic timing and render regression | Locally generated PCM, Unicode repeated lyrics and legacy timing, orientation and dimensions, pulse and word-highlight timing. The comprehensive run adds the retained syllable frame verifier on revisions containing the feature |
 | Offline | Local service and generated media with a Python socket guard allowing loopback. CPU ONNX uses an embedded model and explicit local input |
-| Optional model and Apple inference | Explicit manual workflow, separate from ordinary CI. The native IPA job downloads a pinned, checksummed Apache-2.0 checkpoint (about 318 MB) before running inference on generated audio. It compares cold and warm cache results |
+| Optional model and Apple inference | Explicit manual workflow, separate from ordinary CI. The Mac Core ML smoke creates a small local model and verifies resampling, offset, cache and integrity without downloading a checkpoint. The native IPA job downloads a pinned, checksummed Apache-2.0 checkpoint (about 318 MB) before running inference on generated audio. It compares cold and warm cache results |
 | Optional hardware/performance | Real GPU/ANE, audio devices and full-song accuracy stay in local benchmarks. Hosted smoke tests verify application/service startup and CPU inference |
 
 The hosted matrix uses `ubuntu-24.04` (x64), `windows-2025` (x64), `macos-15` (arm64) and `macos-15-intel` (x64). PR and main runs cancel superseded work for the same branch and event. Use **Actions → tests → Run workflow** and leave **comprehensive** enabled for all four packages. Enable weekly comprehensive checks with the repository variable `PROTOKE_SCHEDULED_CHECKS=true`. Hosted checks can queue separately from their execution time. [GitHub-hosted runner architectures](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 
 Run the stand-alone checks locally with `python3 scripts/check_release.py`, `python3 scripts/ci_check.py legacy` and `python3 scripts/ci_check.py backend`. With Python 3.13 and the hashed dependencies in `release/requirements-ci.lock`, run `python3 scripts/ci_check.py ort`. The Python guard catches application-level DNS and outbound socket attempts. It allows the native app and backend to communicate over loopback. The render fixture checks positions, timing and colours with tolerances so font rasterization may vary. On sixth-pass sources the same fixture includes an unresolved occurrence and renders without an approval step.
 
-Python CI uses architecture-specific wheels and an OS-, architecture- and lock-based pip cache. Swift core and the GTK app use local packages. The experimental Swift ONNX wrapper uses a pinned revision only in its explicit job. Linux system packages and the Mac FFmpeg formula follow their package repositories. `BUILD.json` records observed tool versions for investigation. The commands reproduce the package structure and validation against a given source revision. OS toolchain, signatures, timestamps and package feeds can change archive bytes.
+Python CI uses architecture-specific wheels and an OS-, architecture- and lock-based pip cache. Swift core and the GTK app use local packages. The experimental Swift ONNX wrapper uses a pinned revision only in its explicit job. Linux system packages follow the Ubuntu repositories. macOS CI uses checksummed, architecture-specific FFmpeg and FFprobe builds from the ffmpeg-static b6.1.1 release. Local macOS builds can use Homebrew. [Pinned CI media tools](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1). `BUILD.json` records observed tool versions for investigation. The commands reproduce the package structure and validation against a given source revision. OS toolchain, signatures, timestamps and package feeds can change archive bytes.
 
 ## Draft a release
 

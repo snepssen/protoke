@@ -130,13 +130,14 @@ def windows(stage):
 
 
 def linux(stage):
-    for query in (("--atleast-version=4.4", "gtk4"), ("--exists", "gstreamer-1.0")):
+    for query in (("--atleast-version=4.4", "gtk4"), ("--exists", "gstreamer-1.0", "libcurl")):
         run("pkg-config", *query)
     opts = ["swift", "build", "--package-path", ROOT / "linux", "-c", "release", "--static-swift-stdlib"]
     run(*opts, "--product", "ProtokeGTK")
     bin_path = Path(run(*opts, "--show-bin-path", capture=True)) / "ProtokeGTK"
-    if "libswift" in run("ldd", bin_path, capture=True):
-        raise ValueError("The Linux binary still requires a shared Swift runtime.")
+    shared = run("ldd", bin_path, capture=True)
+    if "libswift" in shared or "not found" in shared:
+        raise ValueError(f"The Linux binary has a shared Swift runtime or a missing library:\n{shared}")
     (stage / "App").mkdir()
     shutil.copy2(bin_path, stage / "App/ProtokeGTK")
     copy_backend(stage / "Backend")
@@ -159,9 +160,10 @@ def shell_notices(stage, target, signature, tools):
                 "licenses": [{"license": {"id": "MIT"}}]}]
     if target.startswith("linux"):
         bundled.append({"type": "library", "name": "Swift runtime and standard library",
-                        "version": tools.splitlines()[-2] if "\n" in tools else tools,
+                        "version": tools.splitlines()[0],
                         "licenses": [{"license": {"name": "Apache 2.0 with Swift runtime exception"}}]})
-    ffmpeg = shutil.which("ffmpeg")
+    ffmpeg = run(sys.executable, "-c", "import platform_support; print(platform_support.find_ffmpeg() or '')",
+                 capture=True)
     build = {"version": version(), "revision": get_revision(), "target": target, "signing": signature,
              "toolchain": tools, "python": platform.python_version(),
              "ffmpeg": run(ffmpeg, "-version", capture=True).splitlines()[0] if ffmpeg else None,
@@ -169,9 +171,9 @@ def shell_notices(stage, target, signature, tools):
     if target.startswith("windows"):
         build["externalRuntime"].append(".NET 10 Desktop Runtime")
     if target.startswith("linux"):
-        build["externalRuntime"].extend(["GTK >=4.4", "GStreamer 1.0 and playback plugins"])
+        build["externalRuntime"].extend(["GTK >=4.4", "GStreamer 1.0 and playback plugins", "libcurl"])
         build["platformLibraries"] = {p: run("pkg-config", "--modversion", p, capture=True)
-                                      for p in ("gtk4", "gstreamer-1.0")}
+                                      for p in ("gtk4", "gstreamer-1.0", "libcurl")}
     write_json(stage / "BUILD.json", build)
     write_json(stage / "sbom.cdx.json", {"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
                                         "metadata": {"component": {"type": "application", "name": "Protoke",
@@ -208,6 +210,28 @@ def build(target, output):
     print(artifact)
 
 
+def archive_entries(members, target):
+    entries = set()
+    seen = set()
+    for entry, directory in members:
+        path = PurePosixPath(entry)
+        if path.is_absolute() or ".." in path.parts or "\\" in entry or ":" in entry:
+            raise ValueError(f"Unsafe archive member: {entry}")
+        if path in seen:
+            raise ValueError(f"Duplicate archive member: {entry}")
+        seen.add(path)
+        root = path.parts[:1]
+        if root == ("__MACOSX",) and target.startswith("macos"):
+            continue
+        if root != ("Protoke",) or (not directory and path.suffix.lower() in MEDIA) or any(
+                p.startswith(".env") or p in (".git", ".venv", "__pycache__", "models", "cache")
+                for p in path.parts):
+            raise ValueError(f"Unexpected archive member: {entry}")
+        if not directory:
+            entries.add(path.as_posix())
+    return entries
+
+
 def verify(artifact, target):
     requirements = set(TARGETS[target]) | COMMON
     if target.startswith("linux"):
@@ -219,31 +243,20 @@ def verify(artifact, target):
             members = archive.getmembers()
             if any(not (m.isfile() or m.isdir()) for m in members):
                 raise ValueError("Unexpected special file in archive.")
-            files = [m.name for m in members if m.isfile()]
+            entries = archive_entries(((m.name, m.isdir()) for m in members), target)
             metadata = json.load(archive.extractfile("Protoke/BUILD.json"))
             for entry in ("Run-Protoke.sh", "App/ProtokeGTK"):
                 if not archive.getmember("Protoke/" + entry).mode & stat.S_IXUSR:
                     raise ValueError(f"{entry} must be executable.")
     else:
         with zipfile.ZipFile(artifact) as archive:
+            members = archive.infolist()
+            if any(stat.S_IFMT(m.external_attr >> 16) not in (0, stat.S_IFDIR, stat.S_IFREG) for m in members):
+                raise ValueError("Unexpected special file in archive.")
+            entries = archive_entries(((m.filename, m.is_dir()) for m in members), target)
             if corrupt := archive.testzip():
                 raise ValueError(f"Corrupt archive member: {corrupt}")
-            files = [m.filename for m in archive.infolist() if not m.is_dir()]
             metadata = json.loads(archive.read("Protoke/BUILD.json"))
-    entries = set()
-    for entry in files:
-        path = PurePosixPath(entry)
-        if path.is_absolute() or ".." in path.parts or "\\" in entry or ":" in entry:
-            raise ValueError(f"Unsafe archive member: {entry}")
-        if entry.startswith("__MACOSX/") and target.startswith("macos"):
-            continue
-        if not entry.startswith("Protoke/") or path.suffix.lower() in MEDIA or any(
-                p.startswith(".env") or p in (".git", ".venv", "__pycache__", "models", "cache")
-                for p in path.parts):
-            raise ValueError(f"Unexpected archive member: {entry}")
-        if entry in entries:
-            raise ValueError(f"Duplicate archive member: {entry}")
-        entries.add(entry)
     if missing := {"Protoke/" + p for p in requirements} - entries:
         raise ValueError(f"Incomplete archive: {sorted(missing)}")
     if metadata["target"] != target or metadata["version"] != version():

@@ -58,7 +58,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=2 update
           packages=(ffmpeg fonts-dejavu-core)
           if [[ "$COMPREHENSIVE" == true ]]; then
-            packages+=(pkg-config libgtk-4-dev libgstreamer1.0-dev
+            packages+=(pkg-config libcurl4-openssl-dev libgtk-4-dev libgstreamer1.0-dev
               gstreamer1.0-plugins-base gstreamer1.0-plugins-good xvfb xauth)
           fi
           sudo apt-get -o Acquire::Retries=2 install -y --no-install-recommends "${packages[@]}"
@@ -68,12 +68,10 @@ jobs:
         run: choco install ffmpeg --version=7.1.1 --yes --no-progress
       - name: macOS media dependencies
         if: runner.os == 'macOS'
-        timeout-minutes: 12
+        timeout-minutes: 6
         run: |
-          if ! python -c "import platform_support; raise SystemExit(not platform_support.find_ffmpeg())"; then
-            brew install ffmpeg-full
-            echo "$(brew --prefix ffmpeg-full)/bin" >> "$GITHUB_PATH"
-          fi
+          bash scripts/ci/install_macos_ffmpeg.sh "$RUNNER_TEMP/protoke-ffmpeg"
+          echo "LYRIC_VIDEO_FFMPEG=$RUNNER_TEMP/protoke-ffmpeg/ffmpeg" >> "$GITHUB_ENV"
       - name: Set up the Windows SDK
         if: runner.os == 'Windows'
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
@@ -119,7 +117,7 @@ jobs:
           $archive = Get-ChildItem "$env:RUNNER_TEMP/protoke-assets/*.zip"
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath "$env:RUNNER_TEMP/protoke-unpack"
           $root = "$env:RUNNER_TEMP/protoke-unpack/Protoke"
-          python scripts/ci_check.py gui --exe "$root/App/Protoke.Windows.exe" --backend "$root/Backend"
+          python scripts/ci_check.py gui --exe "$root/Run-Protoke.cmd"
       - name: Packaged Linux startup
         if: runner.os == 'Linux' && inputs.comprehensive
         run: |
@@ -167,3 +165,17 @@ jobs:
           sudo apt-get -o Acquire::Retries=2 update
           sudo apt-get -o Acquire::Retries=2 install -y --no-install-recommends ffmpeg fonts-dejavu-core
           PYTHONPATH=scripts/ci/offline python scripts/verify_karaoke_video.py --output "$RUNNER_TEMP/protoke-frame-timing"
+
+  minimum-python:
+    name: Python 3.10 compatibility
+    if: inputs.comprehensive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.10"
+      - run: python -m unittest discover -s tests

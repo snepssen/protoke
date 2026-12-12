@@ -1,8 +1,12 @@
-name: optional full-model inference
+name: optional acoustic inference
 
 on:
   workflow_dispatch:
     inputs:
+      core_ml:
+        description: Run the offline synthetic Core ML integration fixture
+        type: boolean
+        default: true
       download_weights:
         description: Download and verify the pinned Apache-2.0 IPA checkpoint (318 MB)
         type: boolean
@@ -70,3 +74,30 @@ jobs:
           result = json.loads(one)
           assert result["sampleRate"] == 16000 and result["logProbabilities"]
           PY
+
+  core-ml:
+    if: inputs.core_ml == true
+    runs-on: macos-15
+    timeout-minutes: 12
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Require the Core ML integration source
+        run: |
+          [[ -f scripts/check_phonetic_coreml.py ]] || { echo "This revision predates the native Core ML integration."; exit 1; }
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: release/requirements-coreml.lock
+      - name: Install fixture dependencies
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r release/requirements-coreml.lock
+      - name: Run the generated Core ML model and validate timings and cache
+        run: |
+          swift build --package-path macos -c release --product protokealign
+          cli="$(swift build --package-path macos -c release --show-bin-path)/protokealign"
+          PYTHONPATH=scripts/ci/offline python scripts/check_phonetic_coreml.py "$cli"
