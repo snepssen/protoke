@@ -169,6 +169,7 @@ public enum VideoExport {
     public static func run(composition: Composition, baseURL: URL, output: URL?,
                            codec: VideoCodec = .h264, bitrate: Int = 12_000_000,
                            cancelled: () -> Bool = { false },
+                           consumeFrame: ((CVPixelBuffer) throws -> Void)? = nil,
                            progress: (Int64) -> Void = { _ in }) throws -> ExportMetrics {
         let start = ProcessInfo.processInfo.systemUptime
         let compositor = try MetalCompositor(composition: composition, baseURL: baseURL)
@@ -228,6 +229,9 @@ public enum VideoExport {
                 let renderStart = ProcessInfo.processInfo.systemUptime
                 try compositor.render(time: rate.time(for: frame), into: texture)
                 draw += ProcessInfo.processInfo.systemUptime - renderStart
+                if let consumeFrame {
+                    try withExtendedLifetime(surface) { try consumeFrame(buffer) }
+                }
                 if let encoder {
                     let enqueue = ProcessInfo.processInfo.systemUptime
                     try withExtendedLifetime(surface) {

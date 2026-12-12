@@ -117,9 +117,17 @@ jobs:
         timeout-minutes: 8
         run: |
           cli="$GITHUB_WORKSPACE/macos/dist/Protoke.app/Contents/MacOS/protokerender"
-          if ! "$cli" --probe-h264; then
-            echo "Native render smoke requires a Metal device and VideoToolbox H.264 hardware support." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+          if ! probe=$("$cli" --probe-h264 2>&1); then
+            case "$probe" in
+              "Metal is unavailable on this Mac."|"The host does not advertise an H.264 hardware encoder.")
+                printf 'Native render smoke skipped. %s\n' "$probe" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+                ;;
+              *)
+                printf '%s\n' "$probe" >&2
+                exit 1
+                ;;
+            esac
           fi
           brew install libass
           export PROTOKE_LIBASS="$(brew --prefix libass)/lib/libass.9.dylib"

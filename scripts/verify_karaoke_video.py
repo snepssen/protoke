@@ -48,6 +48,7 @@ def main():
     timeline = args.output / "fixture.words.json"
     timeline.write_text(json.dumps({"lines":[{"words":words}]}))
     scores = {}
+    offsets = {}
     for mode in ("syllable", "progressive"):
         overlay = {"mode":mode,"words":[{"index":i,"text":"KALE","baselineReliable":True,"baselineManual":False,
                    "baselineMicroseconds":[round(a*1e6),round(c*1e6)],"syllables":[
@@ -104,7 +105,17 @@ def main():
                     found.append({"sourceSeconds":target,"audioEventSeconds":event,"frame":i,"visualSeconds":i/fps,
                                   "visualMinusAudioMs":round((i/fps-event)*1000,3)})
                 scores[ident] = found
+                lit = np.any(green, axis=(1, 2))
+                ends = np.flatnonzero(lit[:-1] & ~lit[1:]) + 1
+                offsets[ident] = []
+                for _, _, target in clocks:
+                    end = min(ends, key=lambda n: abs(n / fps - target), default=None)
+                    if end is None or abs(end / fps - target) > 1 / fps + 0.002:
+                        raise AssertionError(f"{ident}: no lyric offset within one frame of {target:.3f}s")
+                    offsets[ident].append({"sourceSeconds": target, "frame": int(end), "visualSeconds": end/fps,
+                                           "errorMs": round((end/fps-target)*1000, 3)})
     (args.output/"visual-timing.json").write_text(json.dumps(scores,indent=2))
+    (args.output/"visual-offsets.json").write_text(json.dumps(offsets,indent=2))
     print(args.output/"visual-timing.json")
 
 

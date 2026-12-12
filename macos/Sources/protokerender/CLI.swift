@@ -1,3 +1,4 @@
+import CoreVideo
 import Darwin
 import Foundation
 import ProtokeComposition
@@ -48,7 +49,7 @@ struct RenderCLI {
             return
         }
         guard let path = args.first, !path.hasPrefix("-"), (args.count - 1).isMultiple(of: 2) else {
-            throw RenderFailure.resource("Usage: protokerender COMPOSITION [--output VIDEO] [--codec h264|hevc] [--bitrate BPS] [--metrics JSON]")
+            throw RenderFailure.resource("Usage: protokerender COMPOSITION [--output VIDEO|-] [--codec h264|hevc] [--bitrate BPS] [--metrics JSON]")
         }
         var options: [String: String] = [:]
         for index in stride(from: 1, to: args.count, by: 2) {
@@ -60,7 +61,8 @@ struct RenderCLI {
         }
         let file = URL(fileURLWithPath: path)
         let composition = try JSONDecoder().decode(Composition.self, from: Data(contentsOf: file))
-        let output = options["--output"].map { URL(fileURLWithPath: $0) }
+        let stream = options["--output"] == "-"
+        let output = stream ? nil : options["--output"].map { URL(fileURLWithPath: $0) }
         guard let codec = VideoCodec(rawValue: options["--codec"] ?? "h264"),
               let bitrate = Int(options["--bitrate"] ?? "12000000"), (100_000...100_000_000).contains(bitrate) else {
             throw RenderFailure.encoder("Select a supported codec and bitrate.")
@@ -69,10 +71,16 @@ struct RenderCLI {
             throw RenderFailure.resource("The native video staging file already exists.")
         }
         let cancellation = RenderCancellation()
+        let outputFrames: ((CVPixelBuffer) throws -> Void)?
+        if stream {
+            outputFrames = { buffer in try writeFrame(buffer) }
+        } else {
+            outputFrames = nil
+        }
         let metrics = try VideoExport.run(composition: composition, baseURL: file.deletingLastPathComponent(),
                                            output: output, codec: codec, bitrate: bitrate,
-                                           cancelled: { cancellation.stopped }, progress: { time in
-            FileHandle.standardOutput.write(Data("out_time_ms=\(time)\n".utf8))
+                                           cancelled: { cancellation.stopped }, consumeFrame: outputFrames, progress: { time in
+            if !stream { FileHandle.standardOutput.write(Data("out_time_ms=\(time)\n".utf8)) }
         })
         if let metricsPath = options["--metrics"] {
             let encoder = JSONEncoder()
@@ -80,4 +88,27 @@ struct RenderCLI {
             try encoder.encode(metrics).write(to: URL(fileURLWithPath: metricsPath), options: .atomic)
         }
     }
+
+    /// The comparison path copies BGRA to a pipe. Normal hardware export uses the IOSurface directly.
+    private static func writeFrame(_ buffer: CVPixelBuffer) throws {
+        guard CVPixelBufferLockBaseAddress(buffer, .readOnly) == kCVReturnSuccess else {
+            throw RenderFailure.resource("The software encoder could not map the Metal frame.")
+        }
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard let address = CVPixelBufferGetBaseAddress(buffer) else {
+            throw RenderFailure.resource("The Metal frame has no CPU address.")
+        }
+        let rowBytes = CVPixelBufferGetWidth(buffer) * 4
+        let height = CVPixelBufferGetHeight(buffer)
+        let stride = CVPixelBufferGetBytesPerRow(buffer)
+        let output = FileHandle.standardOutput
+        if rowBytes == stride {
+            try output.write(contentsOf: Data(bytesNoCopy: address, count: rowBytes * height, deallocator: .none))
+        } else {
+            for y in 0..<height {
+                try output.write(contentsOf: Data(bytesNoCopy: address + stride * y, count: rowBytes, deallocator: .none))
+            }
+        }
+    }
+
 }

@@ -7,7 +7,9 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
+import wave
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,9 +35,12 @@ def job_for(audio):
     return dict(status="running", progress=0, items=[{"audio": str(audio)}], log=[])
 
 
-def sources(folder, audio_source):
+def sources(folder, audio_source, scene):
     if not audio_source:
-        return ci_check.fixtures(folder)
+        audio = ci_check.fixtures(folder)
+        if scene == "advanced":
+            dense_lyrics(audio)
+        return audio
     audio = folder / audio_source.name
     for path in audio_source.parent.glob(audio_source.stem + ".*"):
         if path.is_file() and path.suffix.lower() in (".wav", ".mp3", ".flac", ".m4a",
@@ -44,8 +49,30 @@ def sources(folder, audio_source):
     return audio
 
 
+def dense_lyrics(audio):
+    lines = (
+        "Silver sparks drift through the midnight air",
+        "Quiet circles carry music down the stairs",
+        "Café déjà vu glow in violet rain",
+        "Bright ribbons cross each other then return",
+        "We follow small stars home before sunrise",
+    )
+    with wave.open(str(audio), "rb") as source:
+        audio_format = source.getparams()
+        repeated = source.readframes(source.getnframes()) * 5
+    with wave.open(str(audio), "wb") as target:
+        target.setparams(audio_format)
+        target.writeframes(repeated)
+    (audio.parent / "fixture.md").write_text("Fixture\n" + "\n".join(lines) + "\n", encoding="utf-8")
+    words = []
+    for index, word in enumerate(word for line in lines for word in line.split()):
+        start = round(0.16 + index * 0.19, 3)
+        words.append({"text": word, "start": start, "end": round(start + 0.16, 3)})
+    audio.with_suffix(".words.json").write_text(json.dumps(words, ensure_ascii=False), encoding="utf-8")
+
+
 def assemble(folder, args, metrics):
-    audio = sources(folder, args.audio)
+    audio = sources(folder, args.audio, args.scene)
     job = job_for(audio)
     fmt = "portrait" if args.portrait else "landscape"
     settings = app.normalise_settings({**app.DEFAULTS, "format": fmt, "font": "Helvetica",
@@ -74,6 +101,8 @@ def assemble(folder, args, metrics):
             for i, w in enumerate(timeline[0]) if len(w["text"]) > 1 and w.get("timing_reliable", True)
         ]}
         timeline = karaoke_timing.project_timeline(*timeline, overlay, prepared["duration"])
+    metrics["preparedWordCount"] = len(timeline[0])
+    metrics["preparedSyllableOrGraphemeCues"] = sum(len(word.get("karaokeUnits", [])) for word in timeline[0])
     ass = folder / "lyrics.ass"
     measured(metrics, "lyricLayoutSeconds", app.style_lyrics, prepared["transcript"], ass, settings, 17, timeline)
     face = None
@@ -132,22 +161,57 @@ def native(audio, profile, cover, ass, face, output, duration, mode, args, metri
                                                           fps=args.fps, stress=args.scene == "stress")))
     stats = folder / (mode + "-details.json")
     command = [str(args.native_cli.resolve()), str(scene), "--metrics", str(stats)]
-    if mode != "gpu":
+    if mode == "gpu-software":
+        command += ["--output", "-"]
+    elif mode != "gpu":
         video = folder / "video-only.mp4"
         command += ["--output", str(video), "--bitrate", args.bitrate.replace("M", "000000")]
         if mode == "hevc":
             command += ["--codec", "hevc"]
     if sys.platform == "darwin":
         command = ["/usr/bin/time", "-l", *command]
-    res = subprocess.run(command, capture_output=True, text=True)
-    if res.returncode:
-        raise RuntimeError(res.stderr[-4000:])
-    if m := re.search(r"(\d+)\s+maximum resident set size", res.stderr):
+    if mode == "gpu-software":
+        software_encoder = [
+            app.FFMPEG, "-y", "-v", "error", "-f", "rawvideo", "-pixel_format", "bgra",
+            "-video_size", f"{profile['width']}x{profile['height']}", "-framerate", str(args.fps),
+            "-i", "-", "-i", audio, "-map", "0:v", "-map", "1:a", "-vf",
+            "scale=out_color_matrix=bt709,format=yuv420p", "-r", str(args.fps),
+            "-c:v", "libx264", "-preset", args.preset, "-crf", "18",
+            "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+            "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", output,
+        ]
+        if sys.platform == "darwin":
+            software_encoder[:0] = ["/usr/bin/time", "-l"]
+        with tempfile.TemporaryFile() as log:
+            with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=log) as compositor:
+                try:
+                    encoder = subprocess.run(software_encoder, stdin=compositor.stdout,
+                                             capture_output=True, text=True)
+                finally:
+                    compositor.stdout.close()
+                code = compositor.wait()
+                log.seek(0)
+                diagnostics = log.read().decode(errors="replace")
+            if encoder.returncode or code:
+                raise RuntimeError((diagnostics + encoder.stderr)[-4000:])
+        if m := re.search(r"(\d+)\s+maximum resident set size", encoder.stderr):
+            metrics["ffmpegPeakResidentBytes"] = int(m[1])
+        if m := re.search(r"([\d.]+) user\s+([\d.]+) sys", encoder.stderr):
+            metrics["ffmpegCPUSeconds"] = float(m[1]) + float(m[2])
+    else:
+        res = subprocess.run(command, capture_output=True, text=True)
+        if res.returncode:
+            raise RuntimeError(res.stderr[-4000:])
+        diagnostics = res.stderr
+    if m := re.search(r"(\d+)\s+maximum resident set size", diagnostics):
         metrics["peakResidentBytes"] = int(m[1])
-    if m := re.search(r"([\d.]+) user\s+([\d.]+) sys", res.stderr):
+    if m := re.search(r"([\d.]+) user\s+([\d.]+) sys", diagnostics):
         metrics["nativeCPUSeconds"] = float(m[1]) + float(m[2])
     metrics["native"] = json.loads(stats.read_bytes())
-    if mode != "gpu":
+    if mode == "gpu-software":
+        frames = metrics["native"]["compositor"]["frameCount"]
+        metrics["rawFrameTransferBytes"] = frames * profile["width"] * profile["height"] * 4
+    if mode in ("native", "hevc"):
         measured(metrics, "muxSeconds", subprocess.run, [
             app.FFMPEG, "-y", "-v", "error", "-i", video, "-i", audio, "-map", "0:v", "-map", "1:a",
             "-c:v", "copy", "-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", output], check=True)
@@ -167,7 +231,7 @@ def main():
     parser.add_argument("--preset", default="medium")
     parser.add_argument("--bitrate", default="12M")
     parser.add_argument("--native-cli", type=Path)
-    parser.add_argument("--modes", nargs="+", choices=["software", "filter", "videotoolbox", "gpu", "native", "hevc"], default=["software", "filter", "videotoolbox"])
+    parser.add_argument("--modes", nargs="+", choices=["software", "filter", "videotoolbox", "gpu", "gpu-software", "native", "hevc"], default=["software", "filter", "videotoolbox"])
     args = parser.parse_args()
     args.out = args.out.resolve()
     args.out.mkdir(parents=True)
@@ -179,7 +243,7 @@ def main():
         timing = {"mode": mode}
         output = args.out / (mode + ".mp4")
         print(f"{mode}: {duration:.3f}s at {args.fps}fps", flush=True)
-        if mode in ("gpu", "native", "hevc"):
+        if mode in ("gpu", "gpu-software", "native", "hevc"):
             measured(timing, "wallSeconds", native, audio, profile, cover, ass, face, output,
                      duration, mode, args, timing)
         else:
@@ -188,7 +252,8 @@ def main():
             measured(timing, "wallSeconds", compatibility, job, audio, settings, profile, cover,
                      ass, face, output, duration, mode, args, timing)
         timing["framesPerSecond"] = duration * args.fps / timing["wallSeconds"]
-        timing["realTimeFactor"] = duration / timing["wallSeconds"]
+        timing["realTimeFactor"] = timing["wallSeconds"] / duration
+        timing["speedVsRealTime"] = duration / timing["wallSeconds"]
         if output.exists():
             timing["outputBytes"] = output.stat().st_size
         result["runs"].append(timing)
