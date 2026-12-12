@@ -22,7 +22,7 @@ concurrency:
 jobs:
   native-onnx:
     if: inputs.download_weights == true
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -34,9 +34,9 @@ jobs:
           ref: 6b1858c2125532ced5ef668c7e41b278825020e4 # 1.24.3 wrapper, ORT 1.24.2
           path: .ci-onnx-runtime
           persist-credentials: false
-      - name: Select Xcode 26.3
+      - name: Select Xcode 26.6
         run: |
-          export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+          export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
           xcodebuild -version
           echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -77,10 +77,10 @@ jobs:
 
   core-ml:
     if: inputs.core_ml == true
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 12
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

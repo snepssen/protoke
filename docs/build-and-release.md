@@ -17,7 +17,7 @@ Native Core ML and native IPA ONNX alignment are experimental in the phonetic in
 
 ## Build from source
 
-Clone the repository and run the commands below from its root. The application requires Python 3.10+ and a build of FFmpeg that includes FFprobe, libass and libx264. To run the packaging helper use Python 3.11+. The release workflows use Python 3.13, .NET SDK 10.0.405 on Windows and Xcode 26.3 on macOS, and the Swift 6 toolchain supplied by the Ubuntu runner image.
+Clone the repository and run the commands below from its root. The application requires Python 3.10+ and a build of FFmpeg that includes FFprobe, libass and libx264. To run the packaging helper use Python 3.11+. The release workflows use Python 3.13, .NET SDK 10.0.405 on Windows and Xcode 26.6 on macOS, and the Swift 6 toolchain supplied by the Ubuntu runner image.
 
 ### macOS
 
@@ -77,7 +77,7 @@ Extract the resulting tar.gz and run `./Protoke/Run-Protoke.sh`. The archive nee
 | Optional model and Apple inference | Explicit manual workflow, separate from ordinary CI. The Mac Core ML smoke creates a small local model and verifies resampling, offset, cache and integrity without downloading a checkpoint. The native IPA job downloads a pinned, checksummed Apache-2.0 checkpoint (about 318 MB) before running inference on generated audio. It compares cold and warm cache results |
 | Optional hardware/performance | Real GPU/ANE, audio devices and full-song accuracy stay in local benchmarks. Hosted smoke tests verify application/service startup and CPU inference |
 
-The hosted matrix uses `ubuntu-24.04` (x64), `windows-2025` (x64), `macos-15` (arm64) and `macos-15-intel` (x64). PR and main runs cancel superseded work for the same branch and event. Use **Actions → tests → Run workflow** and leave **comprehensive** enabled for all four packages. Enable weekly comprehensive checks with the repository variable `PROTOKE_SCHEDULED_CHECKS=true`. Hosted checks can queue separately from their execution time. [GitHub-hosted runner architectures](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+The hosted matrix uses `ubuntu-24.04` (x64), `windows-2025` (x64), `macos-26` (arm64) and `macos-26-intel` (x64). PR and main runs cancel superseded work for the same branch and event. Use **Actions → tests → Run workflow** and leave **comprehensive** enabled for all four packages. Enable weekly comprehensive checks with the repository variable `PROTOKE_SCHEDULED_CHECKS=true`. Hosted checks can queue separately from their execution time. [GitHub-hosted runner architectures](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 
 Run the stand-alone checks locally with `python3 scripts/check_release.py`, `python3 scripts/ci_check.py legacy` and `python3 scripts/ci_check.py backend`. With Python 3.13 and the hashed dependencies in `release/requirements-ci.lock`, run `python3 scripts/ci_check.py ort`. The Python guard catches application-level DNS and outbound socket attempts. It allows the native app and backend to communicate over loopback. The render fixture checks positions, timing and colours with tolerances so font rasterization may vary. On sixth-pass sources the same fixture includes an unresolved occurrence and renders without an approval step.
 
