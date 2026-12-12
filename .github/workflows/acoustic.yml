@@ -1,0 +1,103 @@
+name: optional acoustic inference
+
+on:
+  workflow_dispatch:
+    inputs:
+      core_ml:
+        description: Run the offline synthetic Core ML integration fixture
+        type: boolean
+        default: true
+      download_weights:
+        description: Download and verify the pinned Apache-2.0 IPA checkpoint (318 MB)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: full-model-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-onnx:
+    if: inputs.download_weights == true
+    runs-on: macos-26
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: snepssen/onnxruntime-swift-package-manager
+          ref: 6b1858c2125532ced5ef668c7e41b278825020e4 # 1.24.3 wrapper, ORT 1.24.2
+          path: .ci-onnx-runtime
+          persist-credentials: false
+      - name: Select Xcode 26.6
+        run: |
+          export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
+          xcodebuild -version
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+      - name: Build native runtime integration
+        run: |
+          [[ -f ipa_model.py ]] || { echo "This revision predates the native IPA integration."; exit 1; }
+          PROTOKE_ONNX_PACKAGE="$GITHUB_WORKSPACE/.ci-onnx-runtime" swift build --package-path macos -c release --product protokealign
+      - name: Fetch and verify the licensed model
+        run: |
+          python -c "import ipa_model; assert ipa_model.install()['installed']"
+          python scripts/ci_check.py fixture --output "$RUNNER_TEMP/model-fixture"
+      - name: Infer offline and verify the repeat uses the same evidence
+        env:
+          HF_HUB_OFFLINE: "1"
+          TRANSFORMERS_OFFLINE: "1"
+        run: |
+          python - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          import ipa_model
+          model, vocabulary = ipa_model.discover()
+          root = Path(os.environ["RUNNER_TEMP"])
+          cli = Path("macos/.build/release/protokealign").resolve()
+          for i in range(2):
+              run = subprocess.run([cli, "infer", "--audio", root/"model-fixture/fixture.wav",
+                                    "--model", model, "--onnx-vocab", vocabulary,
+                                    "--cache", root/"posteriors", "--output", root/f"result-{i}.json"],
+                                   capture_output=True, text=True, check=True)
+              print(run.stderr, end="")
+              assert ("cache hit" if i else "cache miss") in run.stderr
+          one, two = ((root/f"result-{k}.json").read_bytes() for k in (0,1))
+          assert one == two
+          result = json.loads(one)
+          assert result["sampleRate"] == 16000 and result["logProbabilities"]
+          PY
+
+  core-ml:
+    if: inputs.core_ml == true
+    runs-on: macos-26
+    timeout-minutes: 12
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Require the Core ML integration source
+        run: |
+          [[ -f scripts/check_phonetic_coreml.py ]] || { echo "This revision predates the native Core ML integration."; exit 1; }
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: release/requirements-coreml.lock
+      - name: Install fixture dependencies
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r release/requirements-coreml.lock
+      - name: Run the generated Core ML model and validate timings and cache
+        run: |
+          swift build --package-path macos -c release --product protokealign
+          cli="$(swift build --package-path macos -c release --show-bin-path)/protokealign"
+          PYTHONPATH=scripts/ci/offline python scripts/check_phonetic_coreml.py "$cli"

@@ -1,0 +1,190 @@
+name: platform checks
+
+on:
+  workflow_call:
+    inputs:
+      comprehensive:
+        description: Include Intel, release packages, startup and inference checks
+        required: true
+        type: boolean
+      revision:
+        description: Optional validated commit for release builds
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  platform:
+    name: ${{ matrix.target }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.comprehensive && '[{"runner":"ubuntu-24.04","target":"linux-x64"},{"runner":"macos-26","target":"macos-arm64"},{"runner":"macos-26-intel","target":"macos-x64"},{"runner":"windows-2025","target":"windows-x64"}]' || '[{"runner":"ubuntu-24.04","target":"linux-x64"},{"runner":"macos-26","target":"macos-arm64"},{"runner":"windows-2025","target":"windows-x64"}]') }}
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - name: Select Xcode 26.6
+        if: runner.os == 'macOS'
+        run: |
+          export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
+          xcodebuild -version
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+          cache: ${{ inputs.comprehensive && 'pip' || '' }}
+          cache-dependency-path: release/requirements-ci.lock
+      - name: Offline ONNX Runtime compatibility
+        if: inputs.comprehensive
+        shell: bash
+        env:
+          HF_HUB_OFFLINE: "1"
+          TRANSFORMERS_OFFLINE: "1"
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r release/requirements-ci.lock
+          PYTHONPATH=scripts/ci/offline python scripts/ci_check.py ort
+      - name: Linux media and desktop dependencies
+        if: runner.os == 'Linux'
+        timeout-minutes: 8
+        env:
+          COMPREHENSIVE: ${{ inputs.comprehensive }}
+        run: |
+          sudo apt-get -o Acquire::Retries=2 update
+          packages=(ffmpeg fonts-dejavu-core)
+          if [[ "$COMPREHENSIVE" == true ]]; then
+            packages+=(pkg-config libcurl4-openssl-dev libgtk-4-dev libgstreamer1.0-dev
+              gstreamer1.0-plugins-base gstreamer1.0-plugins-good xvfb xauth)
+          fi
+          sudo apt-get -o Acquire::Retries=2 install -y --no-install-recommends "${packages[@]}"
+      - name: Windows media dependencies
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        run: choco install ffmpeg --version=7.1.1 --yes --no-progress
+      - name: macOS media dependencies
+        if: runner.os == 'macOS'
+        timeout-minutes: 6
+        run: |
+          bash scripts/ci/install_macos_ffmpeg.sh "$RUNNER_TEMP/protoke-ffmpeg"
+          echo "LYRIC_VIDEO_FFMPEG=$RUNNER_TEMP/protoke-ffmpeg/ffmpeg" >> "$GITHUB_ENV"
+      - name: Set up the Windows SDK
+        if: runner.os == 'Windows'
+        uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
+        with:
+          global-json-file: global.json
+      - name: Verify the selected Windows SDK
+        if: runner.os == 'Windows'
+        run: |
+          $expected = (Get-Content global.json | ConvertFrom-Json).sdk.version
+          $actual = dotnet --version
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $expected) {
+            throw "Expected .NET SDK $expected. Found $actual."
+          }
+          Write-Host "Using .NET SDK $actual"
+      - name: Verify the hosted Swift toolchain
+        if: runner.os == 'Linux' && inputs.comprehensive
+        run: swift --version | tee /dev/stderr | awk '/^Swift version 6[.]/{supported=1} END{exit !supported}'
+      - name: Python release audit and unit tests
+        if: runner.os == 'Linux'
+        run: python scripts/check_release.py
+      - name: Python unit tests
+        if: runner.os != 'Linux'
+        run: python -m unittest discover -s tests
+      - name: Swift tests
+        if: runner.os == 'macOS' || runner.os == 'Linux' && inputs.comprehensive
+        run: swift test --package-path macos
+      - name: Windows native compile
+        if: runner.os == 'Windows' && !inputs.comprehensive
+        run: dotnet build windows/Protoke.Windows/Protoke.Windows.csproj -c Release
+      - name: Legacy project compatibility
+        run: python scripts/ci_check.py legacy
+      - name: Offline media integration
+        if: runner.os == 'Linux' || inputs.comprehensive
+        run: python scripts/ci_check.py backend
+      - name: Build and verify portable archive
+        if: inputs.comprehensive
+        env:
+          TARGET: ${{ matrix.target }}
+        shell: bash
+        run: python scripts/release.py build "$TARGET" "$RUNNER_TEMP/protoke-assets"
+      - name: Packaged macOS startup
+        if: runner.os == 'macOS' && inputs.comprehensive
+        run: |
+          mkdir -p "$RUNNER_TEMP/protoke-unpack"
+          ditto -x -k "$RUNNER_TEMP"/protoke-assets/*.zip "$RUNNER_TEMP/protoke-unpack"
+          app="$RUNNER_TEMP/protoke-unpack/Protoke/Protoke.app"
+          codesign --verify --deep --strict "$app"
+          python scripts/ci_check.py gui --exe "$app/Contents/MacOS/ProtokeMac"
+      - name: Packaged Windows startup
+        if: runner.os == 'Windows' && inputs.comprehensive
+        run: |
+          $archive = Get-ChildItem "$env:RUNNER_TEMP/protoke-assets/*.zip"
+          Expand-Archive -LiteralPath $archive.FullName -DestinationPath "$env:RUNNER_TEMP/protoke-unpack"
+          $root = "$env:RUNNER_TEMP/protoke-unpack/Protoke"
+          python scripts/ci_check.py gui --exe "$root/Run-Protoke.cmd"
+      - name: Packaged Linux startup
+        if: runner.os == 'Linux' && inputs.comprehensive
+        run: |
+          mkdir -p "$RUNNER_TEMP/protoke-unpack"
+          tar -xzf "$RUNNER_TEMP"/protoke-assets/*.tar.gz -C "$RUNNER_TEMP/protoke-unpack"
+          root="$RUNNER_TEMP/protoke-unpack/Protoke"
+          xvfb-run -a python scripts/ci_check.py gui --exe "$root/Run-Protoke.sh"
+      - name: Upload verified archive
+        if: inputs.comprehensive
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: package-${{ matrix.target }}
+          path: ${{ runner.temp }}/protoke-assets/*
+          if-no-files-found: error
+          retention-days: 7
+
+  syllable-fixtures:
+    name: Syllable frame accuracy
+    if: inputs.comprehensive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ inputs.revision || github.sha }}
+          persist-credentials: false
+      - name: Detect the syllable renderer
+        id: features
+        run: |
+          if [[ -f scripts/verify_karaoke_video.py ]]; then
+            echo "syllables=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "This revision predates syllable rendering. The platform job still verifies word timing." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        if: steps.features.outputs.syllables == 'true'
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: release/requirements-ci.lock
+      - name: Verify the full existing syllable render matrix
+        if: steps.features.outputs.syllables == 'true'
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r release/requirements-ci.lock
+          sudo apt-get -o Acquire::Retries=2 update
+          sudo apt-get -o Acquire::Retries=2 install -y --no-install-recommends ffmpeg fonts-dejavu-core
+          PYTHONPATH=scripts/ci/offline python scripts/verify_karaoke_video.py --output "$RUNNER_TEMP/protoke-frame-timing"
+
+  minimum-python:
+    name: Python 3.10 compatibility
+    if: inputs.comprehensive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.10"
+      - run: python -m unittest discover -s tests

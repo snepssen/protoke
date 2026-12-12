@@ -14,7 +14,7 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parent.parent
-EXCLUDED_DIRS = {".git", ".venv", "venv", "__pycache__"}
+EXCLUDED_DIRS = {".git", ".venv", "venv", "__pycache__", ".build", ".swiftpm", "dist"}
 GENERATED_SUFFIXES = {
     ".aiff", ".ass", ".bin", ".ckpt", ".flac", ".m4a", ".mov", ".mp3",
     ".mp4", ".onnx", ".ogg", ".pt", ".pth", ".safetensors", ".srt", ".wav",
@@ -45,9 +45,11 @@ SECRET_PATTERNS = [
 
 
 def files():
-    for path in ROOT.rglob("*"):
-        if path.is_file() and not any(part in EXCLUDED_DIRS for part in path.parts):
-            yield path
+    for folder, directories, filenames in os.walk(ROOT):
+        parent = Path(folder)
+        excluded = EXCLUDED_DIRS | ({"bin", "obj"} if "windows" in parent.relative_to(ROOT).parts else set())
+        directories[:] = [name for name in directories if name not in excluded]
+        yield from (parent / name for name in filenames if name != ".git")
 
 
 def published_media(path: Path) -> bool:
@@ -126,8 +128,9 @@ def tests_pass() -> bool:
 
 def main() -> int:
     failures = source_audit() + shell_audit() + javascript_audit()
-    if not compileall.compile_dir(ROOT, quiet=1):
-        failures.append("one or more Python files did not compile")
+    for path in files():
+        if path.suffix == ".py" and not compileall.compile_file(path, quiet=1):
+            failures.append(f"{path.relative_to(ROOT)}: Python compilation failed")
     if not tests_pass():
         failures.append("unit tests failed")
     if failures:

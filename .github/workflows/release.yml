@@ -1,0 +1,107 @@
+name: draft release
+
+on:
+  push:
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag on the default branch
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  identify:
+    if: github.event_name == 'push' || github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      revision: ${{ steps.version.outputs.revision }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+      - name: Validate version, source and tag
+        id: version
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          git show-ref --verify "refs/tags/$TAG"
+          revision="$(git rev-parse "refs/tags/$TAG^{commit}")"
+          git merge-base --is-ancestor "$revision" "origin/$DEFAULT_BRANCH"
+          git checkout --detach "$revision"
+          python scripts/release.py version --tag "$TAG"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
+  required:
+    needs: identify
+    uses: ./.github/workflows/platforms.yml
+    with:
+      comprehensive: true
+      revision: ${{ needs.identify.outputs.revision }}
+
+  assemble:
+    needs: [identify, required]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.identify.outputs.revision }}
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: package-*
+          path: ${{ runner.temp }}/platform-packages
+      - name: Verify contents and assemble checksums
+        env:
+          TAG: ${{ needs.identify.outputs.tag }}
+        run: python scripts/release.py assemble "$TAG" "$RUNNER_TEMP/platform-packages" "$RUNNER_TEMP/release-bundle"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release-bundle
+          path: ${{ runner.temp }}/release-bundle/*
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    needs: [identify, assemble]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-bundle
+          path: ${{ runner.temp }}/release-bundle
+      - name: Create a draft with all verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.identify.outputs.tag }}
+          REVISION: ${{ needs.identify.outputs.revision }}
+        run: |
+          cd "$RUNNER_TEMP/release-bundle"
+          sha256sum --strict -c SHA256SUMS
+          [[ "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" == "$REVISION" ]]
+          gh release create "$TAG" --draft --verify-tag --title "Protoke $TAG" --notes-file release-notes.md \
+            ./*.zip ./*.tar.gz ./SHA256SUMS

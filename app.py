@@ -37,6 +37,7 @@ import time
 import uuid
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from socketserver import TCPServer
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1707,8 +1708,16 @@ def open_window(url):
     return True
 
 
+class LoopbackStudioServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # The studio serves a numeric loopback address. Reverse DNS can delay
+        # startup on a disconnected machine and serves no purpose here.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def serve(window=True):
-    srv = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    srv = LoopbackStudioServer(("127.0.0.1", PORT), Handler)
     url = f"http://127.0.0.1:{PORT}/?token={SERVER_TOKEN}"
     print(f"Protoke running on http://127.0.0.1:{PORT}  (Ctrl+C to quit)")
     if not window:
@@ -1733,7 +1742,7 @@ def serve(window=True):
 
 def serve_native(ready_path):
     """Run the same studio API for the native application's lifetime."""
-    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+    with LoopbackStudioServer(("127.0.0.1", 0), Handler) as server:
         lyric_sync.write_json(ready_path, {
             "url": f"http://127.0.0.1:{server.server_port}",
             "token": SERVER_TOKEN,
