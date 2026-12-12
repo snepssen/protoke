@@ -1,5 +1,7 @@
 # Protoke
 
+[![Tests](https://github.com/snepssen/protoke/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/snepssen/protoke/actions/workflows/tests.yml)
+
 Turn audio and artwork into karaoke or narration videos with word-by-word
 lyrics, a beat-reactive equaliser, or an animated protogen visor.
 Render in 1920 × 1080 landscape or 1080 × 1920 portrait.
@@ -11,6 +13,8 @@ on all three platforms.
 ![Protoke’s Linux lyric editor showing a selected word on a two-second waveform timeline with 0.5× and 1× playback controls](docs/img/linux-sync.png)
 
 [Explore the studio workflow and screenshots](https://snepssen.github.io/protoke/#app).
+
+[Build from source or prepare a release](docs/build-and-release.md) · [Published downloads](https://github.com/snepssen/protoke/releases)
 
 ## Requirements
 

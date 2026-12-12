@@ -1,0 +1,110 @@
+# Build and release Protoke
+
+Protoke currently ships native desktop frontends with a local Python render service and FFmpeg. Use the same checkout for the desktop application and its service. The browser studio and command-line renderer also use that service.
+
+## Platform capabilities
+
+| Capability | macOS Apple silicon | macOS Intel | Windows x64 | Linux x64 |
+| --- | --- | --- | --- | --- |
+| Desktop UI | SwiftUI, macOS 14+ | SwiftUI, macOS 14+ | WPF, .NET 10 Desktop Runtime | GTK 4 with GStreamer, built on Ubuntu 24.04 |
+| Python studio, FFmpeg rendering and existing projects | Implemented | Implemented | Implemented | Implemented |
+| Shared Swift core | Native | Native | Windows uses its WPF client and Python service | Native through the GTK client |
+| Release artifact | ZIP with app bundle | ZIP with app bundle | Framework-dependent portable ZIP | Portable tar.gz with statically linked Swift runtime |
+| CPU ONNX fixture | Comprehensive CI | Comprehensive CI | Comprehensive CI | Comprehensive CI |
+| Optional recognition | MLX, ONNX Parakeet, MacWhisper or Whisper | ONNX Parakeet, MacWhisper or Whisper | ONNX Parakeet or Whisper | ONNX Parakeet or Whisper |
+
+Native Core ML and native IPA ONNX alignment are experimental in the phonetic integration source. Core ML requires a compatible Mac model. The regular packages use the Python service and omit the optional native ONNX binary dependency. Windows ARM64 and Linux ARM64 have no native package or startup verification in this matrix. Intel macOS uses a real x64 runner. The matrix tests the host OS versions named below. It does not certify older OS releases, GPU acceleration, Linux distributions beyond the stated baseline, or real-world recognition quality.
+
+## Build from source
+
+Clone the repository and run the commands below from its root. The application requires Python 3.10+ and a build of FFmpeg that includes FFprobe, libass and libx264. To run the packaging helper use Python 3.11+. The release workflows use Python 3.13, .NET SDK 10.0.405 on Windows and Xcode 26.3 on macOS, and the Swift 6 toolchain supplied by the Ubuntu runner image.
+
+### macOS
+
+Install Xcode or the Command Line Tools with Swift 6 and install Python. Install the full FFmpeg build and then compile the app.
+
+```sh
+brew install ffmpeg-full
+swift test --package-path macos
+./macos/build.sh --open
+python3 scripts/release.py build macos-arm64 dist/release
+```
+
+On an Intel Mac substitute `macos-x64` in the last command. Choose a native shell on Apple silicon. The package uses the app's embedded backend and finds Python and FFmpeg on the host. A nonstandard interpreter can be set with `PROTOKE_PYTHON` for script-based launches.
+
+### Windows
+
+Install Python, the .NET 10 SDK and an FFmpeg build with libass and libx264. CI uses Chocolatey package `ffmpeg` 7.1.1. Open a new PowerShell so changes to PATH take effect.
+
+```powershell
+dotnet build windows/Protoke.Windows/Protoke.Windows.csproj -c Release
+.\windows\start.bat
+python scripts/release.py build windows-x64 dist/release
+```
+
+Expand the resulting ZIP and double-click `Run-Protoke.cmd`. The app needs the matching **.NET 10 Desktop Runtime** on a machine without the SDK. [Microsoft .NET deployment](https://learn.microsoft.com/en-us/dotnet/core/deploying/).
+
+### Linux
+
+Install Swift 6 for Ubuntu 24.04 and add it to PATH. The following packages cover the build, render and playback requirements on that distribution.
+
+```sh
+sudo apt install python3 pkg-config libgtk-4-dev libgstreamer1.0-dev \
+  gstreamer1.0-plugins-base gstreamer1.0-plugins-good ffmpeg fonts-dejavu-core
+swift test --package-path macos
+./linux/start.sh
+python3 scripts/release.py build linux-x64 dist/release
+```
+
+Extract the resulting tar.gz and run `./Protoke/Run-Protoke.sh`. The archive needs a compatible glibc and the host GTK, GStreamer and playback plugins. An AppImage still needs a compatible glibc baseline and testing of the GTK/GStreamer integration across target distributions. Start with the Ubuntu-based archive and expand the distribution set after testing that dependency boundary. Windows uses a portable ZIP while the desktop runtime and media tools are installed separately. [Swift installation](https://www.swift.org/install/) · [AppImage packaging guide](https://docs.appimage.org/packaging-guide/index.html).
+
+### Models and troubleshooting
+
+- With local timed JSON and media, rendering needs no model. Install models separately while online if you need transcription or stem separation. See the [README engine table](../README.md#transcription-engines) and use `./setup.sh` or `setup.bat`. Treat each checkpoint's terms separately.
+- To diagnose FFmpeg, run `ffmpeg -filters` and look for `subtitles`. Run `ffmpeg -encoders` and look for `libx264`. Confirm that `ffprobe -version` also works. The macOS build resolver checks the Homebrew full build and can use it even if the minimal FFmpeg appears first on PATH.
+- On Linux use `pkg-config --modversion gtk4 gstreamer-1.0` to check the native dependencies. Install the base and good GStreamer plugins for playback. In CI the GTK startup smoke runs under Xvfb.
+- On Windows use `dotnet --list-runtimes` to check for `Microsoft.WindowsDesktop.App 10.0.x`. The portable ZIP needs x64 Python and desktop runtime when run on the x64 target.
+- Keep the private full-song benchmark local. For a checkout with the phonetic implementation, use `python3 scripts/capture_protoke_corpus.py --help` and `python3 scripts/benchmark_protoke_projects.py --help` to configure the input and results on that machine.
+
+## Test categories and runners
+
+| Gate | Checks |
+| --- | --- |
+| Pull request and default-branch push | Python suite on each OS, source release audit on Linux, Swift suite on Apple silicon, WPF compile on Windows, legacy Sync compatibility, Linux offline media integration |
+| Comprehensive manual run | Routine suite plus macOS Intel, portable Swift tests on Linux, Python 3.10 compatibility, FFmpeg integration on each target, tiny CPU ONNX model, package content/signature and extracted native startup checks |
+| Acoustic timing and render regression | Locally generated PCM, Unicode repeated lyrics and legacy timing, orientation and dimensions, pulse and word-highlight timing. The comprehensive run adds the retained syllable frame verifier on revisions containing the feature |
+| Offline | Local service and generated media with a Python socket guard allowing loopback. CPU ONNX uses an embedded model and explicit local input |
+| Optional model and Apple inference | Explicit manual workflow, separate from ordinary CI. The native IPA job downloads a pinned, checksummed Apache-2.0 checkpoint (about 318 MB) before running inference on generated audio. It compares cold and warm cache results |
+| Optional hardware/performance | Real GPU/ANE, audio devices and full-song accuracy stay in local benchmarks. Hosted smoke tests verify application/service startup and CPU inference |
+
+The hosted matrix uses `ubuntu-24.04` (x64), `windows-2025` (x64), `macos-15` (arm64) and `macos-15-intel` (x64). PR and main runs cancel superseded work for the same branch and event. Use **Actions → tests → Run workflow** and leave **comprehensive** enabled for all four packages. Enable weekly comprehensive checks with the repository variable `PROTOKE_SCHEDULED_CHECKS=true`. Hosted checks can queue separately from their execution time. [GitHub-hosted runner architectures](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+
+Run the stand-alone checks locally with `python3 scripts/check_release.py`, `python3 scripts/ci_check.py legacy` and `python3 scripts/ci_check.py backend`. With Python 3.13 and the hashed dependencies in `release/requirements-ci.lock`, run `python3 scripts/ci_check.py ort`. The Python guard catches application-level DNS and outbound socket attempts. It allows the native app and backend to communicate over loopback. The render fixture checks positions, timing and colours with tolerances so font rasterization may vary. On sixth-pass sources the same fixture includes an unresolved occurrence and renders without an approval step.
+
+Python CI uses architecture-specific wheels and an OS-, architecture- and lock-based pip cache. Swift core and the GTK app use local packages. The experimental Swift ONNX wrapper uses a pinned revision only in its explicit job. Linux system packages and the Mac FFmpeg formula follow their package repositories. `BUILD.json` records observed tool versions for investigation. The commands reproduce the package structure and validation against a given source revision. OS toolchain, signatures, timestamps and package feeds can change archive bytes.
+
+## Draft a release
+
+1. Run comprehensive CI on the intended revision, review platform smoke results and scan the [dependency inventory](../release/THIRD-PARTY-NOTICES.md). Use a new version in `pyproject.toml` and create the matching `vMAJOR.MINOR.PATCH` tag on a commit in the default branch history.
+2. Push that tag explicitly. To retry an existing tag use **Actions → draft release → Run workflow** on the default branch and supply the tag. The workflow rejects mismatched versions and tags outside the default branch history.
+3. Review the draft, its four verified archives and `SHA256SUMS`. Each archive includes `BUILD.json`, a CycloneDX SBOM for bundled code, notices and startup instructions. Update the release notes with user-facing changes and verify the downloads on the intended systems before publishing manually. [GitHub Releases](https://github.com/snepssen/protoke/releases).
+4. Keep the prior downloadable assets available. If a package regresses, restore the prior download recommendation and tag a corrected version without moving the original tag.
+
+Release build and verification jobs use read-only repository access. The final job alone receives write permission to create a draft. The same packaging commands can prepare a signed draft independently on trusted build hosts.
+
+| Platform | Default artifact | Optional public signing |
+| --- | --- | --- |
+| macOS | Ad hoc signed for development | Import the Developer ID Application certificate and private key into the signing keychain. Set `PROTOKE_CODESIGN_IDENTITY` to that identity. For notarization, store Apple notary credentials with `xcrun notarytool store-credentials` and set `PROTOKE_NOTARY_PROFILE` to that profile. The packager submits, staples and validates the app. [Apple distribution and notarization](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/) |
+| Windows | Unsigned | Install SignTool from the Windows SDK and make a trusted code-signing certificate and key accessible in the user's signing store. Set `PROTOKE_AUTHENTICODE_THUMBPRINT`. The packager signs, timestamps and verifies the executable. [Microsoft SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool) |
+| Linux | Unsigned | The release provides SHA-256 integrity hashes. |
+
+Hosted workflows create the default signature types. The optional credential hooks are available on trusted local build hosts. Hosting signed builds later requires a protected signing environment and provisioned key material.
+
+## Version 2.0 migration checklist
+
+- [ ] Define a versioned composition model that can round-trip existing Sync projects, timing locks and unresolved spans in each frontend.
+- [ ] Move processing behind replaceable local service interfaces. Keep Python compatibility jobs until the native path covers the existing inputs.
+- [ ] Measure the native renderer against the orientation, syllable timing, audio sync and offline acceptance fixtures. Confirm hardware acceleration per target on real devices.
+- [ ] Move audio analysis and inference independently. Validate model identity, licensing, cache compatibility and opt-in installation for each provider.
+- [ ] Package runtimes with documented origins and licence texts. Keep FFmpeg available until native export reaches equivalent format and playback coverage.
+- [ ] Test a signed installation on clean target machines. Remove the Python prerequisite only after startup, project editing and offline export pass without an installed Python interpreter.

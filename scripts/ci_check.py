@@ -109,7 +109,13 @@ def process(command, environment, logfile, cwd=None):
             try:
                 proc.wait(timeout=4)
             except subprocess.TimeoutExpired:
-                proc.terminate()
+                if os.name == "nt":
+                    # End the fixture's renderer too, so no descendant keeps
+                    # the temp files or inherited output handles open.
+                    subprocess.run(["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                                   capture_output=True, timeout=10)
+                else:
+                    proc.terminate()
                 try:
                     proc.wait(timeout=4)
                 except subprocess.TimeoutExpired:
@@ -117,12 +123,14 @@ def process(command, environment, logfile, cwd=None):
                     proc.wait(timeout=4)
 
 
-def ready_file(proc, scratch):
+def ready_file(proc, scratch, pointer=None):
     deadline = time.monotonic() + 35
     while time.monotonic() < deadline and proc.poll() is None:
-        for path in scratch.glob("**/ready.json"):
-            if path.stat().st_size:
-                return path
+        path = scratch / "ready.json"
+        if pointer and pointer.is_file():
+            path = Path(pointer.read_text(encoding="utf-8"))
+        if path.is_file() and path.stat().st_size:
+            return path
         time.sleep(.15)
     raise RuntimeError(f"No native backend handshake. Child status is {proc.poll()}.")
 
@@ -217,12 +225,14 @@ def gui(executable, backend_root):
     with tempfile.TemporaryDirectory(prefix="protoke-start-") as directory:
         scratch = Path(directory)
         env = offline_environment(scratch)
+        pointer = scratch / "backend-path"
+        env["PROTOKE_CI_READY_POINTER"] = str(pointer)
         if backend_root:
             env["PROTOKE_BACKEND"] = str(backend_root)
         else:
             env.pop("PROTOKE_BACKEND", None)
         with process([executable], env, scratch / "frontend.log", cwd=scratch) as proc:
-            address = ready_file(proc, scratch)
+            address = ready_file(proc, scratch, pointer)
             if not api(address, "api/defaults")["ffmpeg"] or proc.poll() is not None:
                 raise RuntimeError("The packaged frontend did not finish starting its local renderer.")
             print("Packaged frontend launched and reached its local backend.")
