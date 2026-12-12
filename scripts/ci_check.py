@@ -96,13 +96,17 @@ def api(ready, endpoint, data=None):
 
 
 @contextmanager
-def process(command, environment, logfile, cwd=None):
-    with logfile.open("wb") as log:
+def process(command, environment, cwd=None):
+    # Keep inherited output outside the disposable fixture directory. On
+    # Windows a renderer may hold the stdio handle until process teardown.
+    with tempfile.TemporaryFile() as log:
         proc = subprocess.Popen(command, env=environment, cwd=cwd, stdin=subprocess.PIPE, stdout=log, stderr=log)
         try:
             yield proc
         except Exception:
-            print(logfile.read_text(encoding="utf-8", errors="replace")[-6000:], file=sys.stderr)
+            size = log.seek(0, os.SEEK_END)
+            log.seek(max(0, size - 6000))
+            print(log.read().decode(encoding="utf-8", errors="replace"), file=sys.stderr)
             raise
         finally:
             proc.stdin.close()
@@ -193,7 +197,7 @@ else:
             audio = fixtures(path)
             ready = path / "ready.json"
             with process([sys.executable, "-B", backend_root / "app.py", "--native-service", ready],
-                         env, path / "service.log") as proc:
+                         env) as proc:
                 ready_file(proc, path)
                 assert api(ready, "api/defaults")["ffmpeg"]
                 settings = {"tracks": [{"audio": str(audio)}], "format": geometry, "waveform": "off",
@@ -231,7 +235,7 @@ def gui(executable):
         command, cwd = [executable], scratch
         if executable.suffix.lower() == ".cmd":
             command, cwd = ["cmd.exe", "/D", "/C", executable.name], executable.parent
-        with process(command, env, scratch / "frontend.log", cwd=cwd) as proc:
+        with process(command, env, cwd=cwd) as proc:
             address = ready_file(proc, scratch, pointer)
             if not api(address, "api/defaults")["ffmpeg"] or proc.poll() is not None:
                 raise RuntimeError("The packaged frontend did not finish starting its local renderer.")
