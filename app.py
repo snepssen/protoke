@@ -672,6 +672,8 @@ def prepare_item(job, item, settings, workspace=None):
     audio = item["audio"]
     restored = visual_preferences(audio) if workspace and not settings.get("_visualOverride") else {}
     settings = normalise_settings({**DEFAULTS, **settings, **restored, **item.get("settings", {})})
+    if item.get("recognise") is not None:
+        settings["lyricFree"] = not item["recognise"]
     companions = track_assets.resolve_track_assets(audio)
     cover = settings.get("cover") or companions["cover"]
     default_cover = not cover and workspace is not None
@@ -713,7 +715,10 @@ def prepare_item(job, item, settings, workspace=None):
     if automation_active(settings):
         evidence, prepared_vocal = prepare_evidence(job, audio, settings, vocal=item.get("vocals"))
     if workspace:
-        stem = prepared_vocal or item.get("vocals") or companions["vocals"]
+        # A validated collection may deliberately omit an ambiguous or offset vocal.
+        # Legacy companion discovery must not reintroduce it into the word clock.
+        stem = (prepared_vocal if evidence and settings["stemMode"] != "master"
+                else item.get("vocals") or companions["vocals"])
         if stem:
             stem_duration = audio_duration(stem)
             if not stem_duration or abs(stem_duration - duration) > 0.075:
@@ -726,8 +731,6 @@ def prepare_item(job, item, settings, workspace=None):
     # 1. transcript — reuse a .json next to the audio, then a previous
     # MacWhisper session on macOS, then transcribe fresh
     tjson = None
-    if item.get("recognise") is not None:
-        settings["lyricFree"] = not item["recognise"]
     if settings["lyricFree"] and workspace:
         tjson = os.path.join(workspace, "lyric-free.json")
         lyric_sync.write_json(tjson, [])
@@ -1017,7 +1020,9 @@ def vocal_stem_for(job, audio, settings):
     Cached: separating costs far more than rendering, and re-rendering the
     same track with different colours should not pay for it again.
     """
-    if not settings.get("separateVocals", False):
+    if not settings.get("separateVocals", False) or settings.get("lyricFree"):
+        return None
+    if automation_active(settings) and settings.get("stemMode", "automatic") != "automatic":
         return None
     if not separate.available():
         return None

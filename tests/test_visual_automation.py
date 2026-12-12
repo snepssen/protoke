@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import wave
 
 import platform_support
@@ -134,6 +135,18 @@ class AutomationTests(unittest.TestCase):
                          [("master", "master"), ("drums", "stem-forge")])
         self.assertEqual(len(warnings), 1)
         self.assertIn("SHA-256", warnings[0])
+
+    def test_lyric_free_preparation_keeps_offset_audio_off_the_word_clock(self):
+        import app
+        offset_file = self.root / "Voice.wav"
+        with patch("app.vocal_stem_for") as separator:
+            result = app.prepare_item({"log": []}, {"audio": str(self.audio), "recognise": False},
+                                      {**app.DEFAULTS, "stemMode": "supplied", "automationPreset": "vocalist"},
+                                      workspace=str(self.root))
+        separator.assert_not_called()
+        self.assertIsNone(result["companions"]["vocals"])
+        self.assertEqual(result["evidence"]["sources"]["voice"]["path"], str(offset_file.resolve()))
+        self.assertTrue(result["settings"]["lyricFree"])
 
     def test_caches_recover_and_preserve_analysis_on_edit(self):
         first = self.prepare()
