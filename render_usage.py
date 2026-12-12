@@ -18,6 +18,7 @@ LOOK_KEYS = (
     "waveform", "faceColor", "facePlacement", "faceScale", "faceGlow",
     "faceMotion", "faceVocals", "faceStyle", "faceColumns", "faceBlink",
     "faceDials", "faceExpression", "separateVocals", "separationQuality",
+    "automationPreset", "automationIntensity", "automationRoutes", "acousticQuality", "stemMode",
 )
 
 SCHEMA = """
@@ -50,13 +51,20 @@ class Store:
             with db:
                 yield db
 
-    def record(self, settings, effects):
+    @staticmethod
+    def look(settings):
         look = {key: settings[key] for key in LOOK_KEYS if key in settings}
         if look.get("visualMode") != "party":
             # Remember the look as used, regardless of disabled Party controls.
             look.update(partyEffect="shuffle", extremeMode=False, bpm=0)
+        if look.get("automationPreset") in (None, "off") and not look.get("automationRoutes"):
+            for key in ("automationPreset", "automationIntensity", "automationRoutes", "acousticQuality", "stemMode"):
+                look.pop(key, None)
         data = json.dumps(look, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-        ident = hashlib.sha256(data.encode("utf-8")).hexdigest()
+        return hashlib.sha256(data.encode("utf-8")).hexdigest(), data
+
+    def record(self, settings, effects):
+        ident, data = self.look(settings)
         shown = list(dict.fromkeys(effects))
         with self.connect() as db:
             at = db.execute("SELECT strftime('%Y-%m-%dT%H:%M:%SZ', 'now')").fetchone()[0]
@@ -77,7 +85,7 @@ class Store:
             db.execute("BEGIN")
             looks = [{"id": ident, "settings": json.loads(settings), "count": uses}
                      for ident, settings, uses in db.execute(
-                         "SELECT id, settings, uses FROM looks ORDER BY uses DESC, last_used DESC, id")]
+                         "SELECT id, settings, uses FROM looks WHERE uses > 0 ORDER BY uses DESC, last_used DESC, id")]
             effects = [{"key": name, "count": count} for name, count in db.execute(
                 "SELECT effect, uses FROM effects ORDER BY uses DESC, effect")]
             presets = [{"name": name, "settings": json.loads(settings)}
@@ -98,11 +106,14 @@ class Store:
                 "choices": [{"key": key, "count": count} for key, count in choices.most_common()],
                 "effects": effects, "presets": presets, "recent": recent}
 
-    def save_preset(self, name, look_id):
+    def save_preset(self, name, look_id=None, *, settings=None):
         name = name.strip() if isinstance(name, str) else ""
         if not name or len(name) > 48:
             raise ValueError("Enter a preset name up to 48 characters.")
         with self.connect() as db:
+            if settings is not None:
+                look_id, data = self.look(settings)
+                db.execute("INSERT OR IGNORE INTO looks VALUES (?, ?, 0, '')", (look_id, data))
             if not isinstance(look_id, str) or not db.execute(
                     "SELECT 1 FROM looks WHERE id = ?", (look_id,)).fetchone():
                 raise ValueError("That render look is no longer available.")

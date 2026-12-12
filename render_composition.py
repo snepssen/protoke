@@ -1,9 +1,13 @@
 """Portable render recipes extracted from prepared Protoke projects."""
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 import sys
+
+import video_effects
+import visual_automation
 
 
 def executable():
@@ -14,8 +18,10 @@ def executable():
 def incompatible(settings, duration):
     if not executable():
         return "Native GPU rendering is unavailable on this system."
-    if settings.get("visualMode", "ambient") != "still":
-        return "Ambient motion and Motion & Light effects use the compatibility renderer."
+    if settings.get("visualMode", "ambient") == "party":
+        controls = settings.get("motionControls")
+        if settings.get("extremeMode") or not controls or controls.get("frame"):
+            return "Selected frame warps or Extreme Strobe require Compatibility."
     if not duration or not 0 < duration <= 43_200:
         return "The audio duration is outside the native renderer’s range."
     return None
@@ -41,7 +47,7 @@ def text_cues(words, duration):
 
 
 def recipe(profile, duration, cover, lyrics, face=None, equaliser=None, *, audio=None,
-           fps=60, seed=17, stress=False, words=()):
+           fps=60, seed=17, stress=False, words=(), settings=None, evidence=None, analysis=None):
     layers = [{"kind": "image", "asset": str(Path(cover).resolve())}]
     signals = []
     if stress:
@@ -64,13 +70,77 @@ def recipe(profile, duration, cover, lyrics, face=None, equaliser=None, *, audio
     for kind, asset in (("waveform", equaliser), ("visor", face), ("text", lyrics)):
         if asset:
             layers.append({"kind": kind, "asset": str(Path(asset).resolve())})
+    settings = settings or {}
+    preset = settings.get("automationPreset", "off")
+    active = preset in visual_automation.PRESETS[1:] or bool(settings.get("automationRoutes"))
+    effect = layers[0]
+    values = {}
+    if active:
+        values.update(scale=1.045, vignette=.15)
+        if preset in {"cinematic", "winter", "vocalist"}:
+            effect["ambient"] = True
+        emission = {"winter": .55, "cinematic": .13, "electronic": .13, "industrial": .13,
+                    "instrumental": .13}.get(preset, 0)
+        layers.insert(1, {"kind": "particles", "color": [.85, .91, 1, .32],
+                          "values": {"emission": emission, "fall": .48 if preset == "winter" else -.95}})
+    mode = settings.get("visualMode")
+    if mode == "ambient" and preset != "reduced-motion":
+        effect["ambient"] = True
+        values["saturation"] = .05
+    compiled_routes = {}
+    unavailable = []
+    if active and evidence:
+        prepared_signals, compiled_routes, unavailable = visual_automation.compile_routes(evidence, settings)
+        signals.extend(prepared_signals)
+    if mode == "party" and analysis and settings.get("motionControls"):
+        light, hue = legacy_lighting(analysis, settings["motionControls"])
+        if light:
+            effect.setdefault("curves", {})["light"] = light
+        if hue:
+            values["hue"] = 0
+            values["saturation"] = .34 * settings["motionControls"]["hueStrength"]
+            effect.setdefault("curves", {})["hue"] = hue
+    accent = video_effects._hex(settings.get("accent"))
+    effect["lightColor"] = [int(accent[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    if values:
+        effect.setdefault("values", {}).update(values)
+    for layer in layers:
+        if routes := compiled_routes.get(layer["kind"]):
+            layer.setdefault("routes", []).extend(sorted(routes, key=lambda route: route["priority"]))
     result = {"version": 1, "width": profile["width"], "height": profile["height"],
               "duration": round(duration * 1_000_000), "frameRate": {"numerator": fps, "denominator": 1},
               "seed": seed, "layers": layers}
     if signals:
         result["signals"] = signals
+    if active:
+        result["automationIntensity"] = settings.get("automationIntensity", 1)
+        result["automationUnavailable"] = unavailable
     if words:
         result["cues"] = text_cues(words, duration)
     if audio:
         result["audio"] = str(Path(audio).resolve())
     return result
+
+
+def legacy_lighting(analysis, controls):
+    """Reuse the legacy audio timeline and sample-and-hold colour control."""
+    light, hue = [], []
+    def append(points, microseconds, value):
+        if points and microseconds == points[-1]["time"]:
+            points[-1]["value"] = value
+        elif not points or microseconds > points[-1]["time"]:
+            points.append({"time": microseconds, "value": value})
+
+    for line in video_effects.party_command_script(analysis.strength, analysis.beats,
+                                                   beat_offset=analysis.beat_offset, controls=controls).splitlines():
+        stamp, commands = line[:-1].split(" ", 1)
+        time = round(float(stamp) * 1e6)
+        for command in commands.split(", "):
+            name, _, raw = command.split()
+            value = float(raw)
+            if name == "blend@lights":
+                append(light, time, value * .18)
+            if name == "hue@party":
+                append(hue, max(0, time - 1), hue[-1]["value"] if hue else 0)
+                append(hue, time, math.radians(value) * controls["hueStrength"])
+    return light, hue

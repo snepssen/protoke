@@ -257,6 +257,8 @@ struct EngineSettings: View {
     @State private var ipa: StudioSettings?
     @State private var confirmModel = false
     @State private var installingModel = false
+    @State private var musicCache: StudioSettings?
+    @State private var confirmCache = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -270,7 +272,7 @@ struct EngineSettings: View {
                 .onChange(of: studio.settings["renderer"]?.text) { _, value in
                     UserDefaults.standard.set(value, forKey: "renderBackend")
                 }
-                Text("Native GPU supports still artwork with lyrics, equaliser or visor. Motion & Light uses Compatibility.")
+                Text("Native GPU supports ambient motion, edge lighting, hue and musical presets. Frame warps and Extreme Strobe use Compatibility.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             StudioCard(title: "Transcription") {
@@ -328,6 +330,15 @@ struct EngineSettings: View {
             StudioCard(title: "Vocal separation") {
                 Text(studio.toolStatus("separators", fallback: "No separator installed · using the original mix"))
             }
+            StudioCard(title: "Musical evidence cache") {
+                if let musicCache {
+                    Text(musicCache.keys.sorted().map {
+                        "\($0.capitalized) \(Int64(musicCache[$0]?.number ?? 0).formatted(.byteCount(style: .file)))"
+                    }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+                Button("Clear Recomputable Evidence…") { confirmCache = true }
+            }
             Spacer(minLength: 0)
             HStack {
                 Spacer()
@@ -336,12 +347,25 @@ struct EngineSettings: View {
         }
         .padding(24).frame(width: 520)
         .disabled(!studio.canEditFiles && studio.working)
-        .task { await loadAcousticModel(install: false) }
+        .task {
+            await loadAcousticModel(install: false)
+            await loadMusicCache(clear: false)
+        }
+        .confirmationDialog("Clear decoded audio, observations, events and curves?", isPresented: $confirmCache) {
+            Button("Clear Evidence", role: .destructive) { Task { await loadMusicCache(clear: true) } }
+        }
         .confirmationDialog("Download the speech model?", isPresented: $confirmModel, titleVisibility: .visible) {
             Button("Download 318 MB from Hugging Face") { Task { await loadAcousticModel(install: true) } }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Protoke will verify the downloaded files and keep them available for offline use.")
+        }
+    }
+
+    private func loadMusicCache(clear: Bool) async {
+        guard let api = studio.api else { return }
+        await studio.report {
+            musicCache = try await api.request("api/studio/acoustic-cache", ["clear": .bool(clear)])
         }
     }
 

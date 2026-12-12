@@ -79,10 +79,15 @@ def assemble(folder, args, metrics):
                                        "waveform": "off", "visualMode": "still", "accent": "#00FF00",
                                        "preset": args.preset, "reuseJson": True, "separateVocals": False,
                                        "outputDir": str(folder), "face": args.scene in ("visor", "stress")})
+    settings.update(automationPreset=args.automation, stemMode=args.stem_mode)
     workspace = folder / "preparation"
     workspace.mkdir()
     prepared = measured(metrics, "projectPreparationSeconds", app.prepare_item, job, {"audio": str(audio)},
                         settings, str(workspace))
+    if prepared.get("evidence"):
+        metrics["coldMeasuredStages"] = prepared["evidence"]["stats"]
+        _, _ = measured(metrics, "cachedEvidenceSeconds", app.prepare_evidence, job, str(audio), settings)
+        metrics["musicalCacheBytes"] = app.stem_evidence.cache_usage(app.evidence_cache())
     if prepared["draft"] is not None:
         _, resolved = prepared["draft"].resolved()
         lyric_sync.write_json(prepared["transcript"], {"lines": [{"words": line} for line in resolved]})
@@ -119,7 +124,7 @@ def assemble(folder, args, metrics):
         large = round(args.height * 16 / 9 / 2) * 2
         profile.update(width=args.height if args.portrait else large, height=large if args.portrait else args.height)
     cover = measured(metrics, "coverPreparationSeconds", app.prepare_cover, prepared["cover"], str(folder), fmt, profile)
-    return audio, job, settings, profile, Path(cover), ass, face, prepared["duration"]
+    return audio, job, settings, profile, Path(cover), ass, face, prepared["duration"], prepared.get("evidence"), timeline[0]
 
 
 def compatibility(job, audio, settings, profile, cover, ass, face, output, duration, mode, args, metrics):
@@ -152,13 +157,15 @@ def compatibility(job, audio, settings, profile, cover, ass, face, output, durat
                          profile, settings, str(face) if face else None, None)
 
 
-def native(audio, profile, cover, ass, face, output, duration, mode, args, metrics):
+def native(audio, profile, cover, ass, face, output, duration, mode, args, metrics, settings, evidence, words):
     if not args.native_cli:
         raise ValueError("--native-cli is required for GPU benchmarks")
     folder = output.parent
     scene = folder / "composition.json"
-    scene.write_text(json.dumps(render_composition.recipe(profile, duration, cover, ass, face, audio=audio,
-                                                          fps=args.fps, stress=args.scene == "stress")))
+    document = measured(metrics, "modulationRecipeSeconds", render_composition.recipe, profile, duration,
+                        cover, ass, face, audio=audio, fps=args.fps, stress=args.scene == "stress",
+                        settings=settings, evidence=evidence, words=words)
+    scene.write_text(json.dumps(document))
     stats = folder / (mode + "-details.json")
     command = [str(args.native_cli.resolve()), str(scene), "--metrics", str(stats)]
     if mode == "gpu-software":
@@ -231,13 +238,22 @@ def main():
     parser.add_argument("--preset", default="medium")
     parser.add_argument("--bitrate", default="12M")
     parser.add_argument("--native-cli", type=Path)
+    parser.add_argument("--automation", choices=app.visual_automation.PRESETS, default="off")
+    parser.add_argument("--stem-mode", choices=app.stem_evidence.MODES, default="automatic")
+    parser.add_argument("--seconds", type=float, help="Render a timed excerpt after preparing the song")
     parser.add_argument("--modes", nargs="+", choices=["software", "filter", "videotoolbox", "gpu", "gpu-software", "native", "hevc"], default=["software", "filter", "videotoolbox"])
     args = parser.parse_args()
     args.out = args.out.resolve()
     args.out.mkdir(parents=True)
     metrics = {}
-    audio, job, settings, profile, cover, ass, face, duration = assemble(args.out, args, metrics)
-    result = {"scene": args.scene, "fps": args.fps, "seconds": duration, "width":profile["width"],
+    audio, job, settings, profile, cover, ass, face, duration, evidence, words = assemble(args.out, args, metrics)
+    if args.seconds:
+        excerpt = args.out / "excerpt.wav"
+        app.cut_media(str(audio), str(excerpt), 0, args.seconds)
+        duration = min(duration, args.seconds)
+        audio = excerpt
+    result = {"scene": args.scene, "automation": args.automation, "stemMode": args.stem_mode,
+              "fps": args.fps, "seconds": duration, "width":profile["width"],
               "height":profile["height"], "preparation": metrics, "runs":[]}
     for mode in args.modes:
         timing = {"mode": mode}
@@ -245,7 +261,7 @@ def main():
         print(f"{mode}: {duration:.3f}s at {args.fps}fps", flush=True)
         if mode in ("gpu", "gpu-software", "native", "hevc"):
             measured(timing, "wallSeconds", native, audio, profile, cover, ass, face, output,
-                     duration, mode, args, timing)
+                     duration, mode, args, timing, settings, evidence, words)
         else:
             if args.scene == "stress":
                 raise ValueError("Synthetic GPU stress layers do not have a compatibility equivalent")

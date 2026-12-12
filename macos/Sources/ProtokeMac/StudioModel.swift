@@ -84,6 +84,41 @@ final class StudioModel {
     var proof: AVPlayer?
     var gpuProof: RenderProof?
     var proofFallback: String?
+    var visualOverride = false
+    var intensity = 1.0
+    var automationRevision = 0
+
+    func selectAutomation(_ preset: String) {
+        visualOverride = true
+        settings["automationPreset"] = .string(preset)
+        settings.removeValue(forKey: "automationRoutes")
+        if preset == "reduced-motion" {
+            motion["frame"] = .bool(false)
+            motion["lights"] = .bool(false)
+            motion["hue"] = .bool(false)
+            settings["extremeMode"] = .bool(false)
+        }
+    }
+
+    func automation(_ action: String, fields: StudioSettings = [:]) async throws -> StudioSettings {
+        guard let api, var command = trackCommand() else { return [:] }
+        command.merge(fields) { _, value in value }
+        return try await api.request("api/studio/\(action)", command)
+    }
+
+    func applyAutomation(_ action: String, routes: [StudioSettings]?, reset: Bool, name: String? = nil) async throws -> [String] {
+        guard let api, var command = trackCommand() else { return [] }
+        command["automationIntensity"] = .number(intensity)
+        if let routes { command["automationRoutes"] = .array(routes.map(JSONValue.object)) }
+        if reset { command["automationRoutes"] = .null }
+        if let name { command["name"] = .string(name) }
+        let response: AutomationResponse = try await api.request("api/studio/\(action)", command)
+        if let patch = response.patch {
+            gpuProof?.compositor.setAutomation(patch)
+            automationRevision += 1
+        }
+        return response.patch?.unavailable ?? []
+    }
     private var clock: Any?
     private var playbackEnd = Double.infinity
     var stats: Statistics?
@@ -217,7 +252,7 @@ final class StudioModel {
         step = target
     }
 
-    func prepare() async {
+    func prepare(recognise: Bool = true) async {
         guard let api, ffmpeg, !songs.isEmpty, fileIssueCount == 0, batchID == nil, !working else { return }
         working = true
         defer { working = false }
@@ -225,6 +260,8 @@ final class StudioModel {
             var command = settings
             command["tracks"] = .array(songs.map(\.input))
             command["interruptible"] = .bool(true)
+            command["visualOverride"] = .bool(visualOverride)
+            command["recognise"] = .bool(recognise)
             let response: JobID = try await api.request("api/studio/prepare", command)
             batchID = response.jobId
             step = .sync
@@ -277,6 +314,7 @@ final class StudioModel {
         pause()
         let value: Track = try await api.request("api/studio/\(batchID)/\(index)/track")
         trackIndex = index
+        intensity = value.settings["automationIntensity"]?.number ?? 1
         fittedSpan = nil
         vocals = value.vocalPreview && vocals
         manuallySelectedWord = false
@@ -416,6 +454,7 @@ final class StudioModel {
                 command["end"] = .number(timing.end)
             }
             command["renderer"] = settings["renderer"]
+            command["automationIntensity"] = .number(intensity)
             proofFallback = nil
             if settings["renderer"]?.text != "compatibility" {
                 do {
@@ -448,7 +487,8 @@ final class StudioModel {
             })
             let _: JobID = try await api.request("api/studio/render", [
                 "jobId": .string(batchID), "protectOutputs": .bool(true), "outputs": .object(choices),
-                "retryFailed": .bool(retryingExports), "renderer": settings["renderer"] ?? .string("automatic")
+                "retryFailed": .bool(retryingExports), "renderer": settings["renderer"] ?? .string("automatic"),
+                "track": .number(Double(trackIndex)), "automationIntensity": .number(intensity)
             ])
             retryingExports = false
             try await poll()
@@ -561,7 +601,10 @@ final class StudioModel {
             fittedSpan = nil
             batchID = nil
             job = nil
-            if !keepSongs { songs = [] }
+            if !keepSongs {
+                visualOverride = false
+                songs = []
+            }
             step = keepSongs ? .look : .files
         }
     }
@@ -626,6 +669,10 @@ final class StudioModel {
 
     func applyLook(_ values: StudioSettings) {
         var safe = values
+        if safe["automationPreset"] != nil {
+            visualOverride = true
+            settings.removeValue(forKey: "automationRoutes")
+        }
         safe["extremeMode"] = .bool(false)
         settings.merge(safe) { _, selected in selected }
         if !songs.isEmpty { step = .look }

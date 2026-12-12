@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise native preview, hardware export, compatibility fallback and cancellation."""
 import argparse
+import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -14,11 +15,11 @@ import platform_support
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def prepare(ready, audio, mode):
+def prepare(ready, audio, mode, **overrides):
     settings = {"tracks": [{"audio": str(audio)}], "format": "landscape", "waveform": "off",
                 "separateVocals": False, "preset": "ultrafast", "accent": "#00FF00",
                 "inactive": "#AAAAAA", "active": "#FFFFFF", "reuseJson": True, "visualMode": mode}
-    batch = ci_check.api(ready, "api/studio/prepare", settings)["jobId"]
+    batch = ci_check.api(ready, "api/studio/prepare", {**settings, **overrides})["jobId"]
     ci_check.result(ready, batch, {"review"})
     return batch
 
@@ -62,11 +63,64 @@ def check(cli, folder):
 
         batch = prepare(ready, audio, "ambient")
         preview = ci_check.api(ready, "api/studio/gpu-preview", {**request, "jobId": batch})
-        assert "Ambient motion" in preview["fallback"], preview
+        assert preview["composition"]["layers"][0]["ambient"] is True, preview
+        batch = prepare(ready, audio, "party")
+        preview = ci_check.api(ready, "api/studio/gpu-preview", {**request, "jobId": batch})
+        assert "frame warps or Extreme Strobe" in preview["fallback"], preview
         ci_check.api(ready, "api/studio/render", {"jobId": batch, "renderer": "automatic"})
         fallback = ci_check.result(ready, batch, {"done"})
         assert any("Using the compatibility renderer" in str(line) for line in fallback["log"]), fallback
-        print("Native preview recipe, decoded export, and unsupported-case compatibility verified.")
+        print("Native still and ambient previews, decoded export, and frame-warp fallback verified.")
+        if importlib.util.find_spec("numpy"):
+            automation(cli, ready, folder)
+
+
+def automation(cli, ready, folder):
+    sys.path.insert(0, str(ROOT / "tests"))
+    from test_visual_automation import fixture
+    supplied = folder / "supplied"
+    supplied.mkdir()
+    audio = fixture(supplied)
+    batch = prepare(ready, audio, "still", recognise=False, stemMode="supplied",
+                    automationPreset="electronic", visualOverride=True)
+    command = {"jobId": batch, "track": 0}
+    track = ci_check.api(ready, f"api/studio/{batch}/0/track")
+    assert not track["words"], track
+    assert {stem["id"] for stem in track["summary"]["acousticSources"]} == {"master", "bass", "drums", "voice"}
+    routes = [
+        {"source": "drums", "feature": "event:transient", "layer": "image", "parameter": "scale",
+         "amount": .07, "offset": -.12, "hold": .06},
+        {"source": "bass", "feature": "intensity", "layer": "image", "parameter": "distortion", "amount": .7},
+    ]
+    curve_tool = "api/studio/automation-curve"
+    curve = ci_check.api(ready, curve_tool, {**command, "route": routes[0]})
+    assert not curve["raw"] and len(curve["events"]) == 4, curve
+    curve = ci_check.api(ready, curve_tool, {**command, "route": routes[1]})
+    assert len(curve["raw"]) == 160, curve
+    before = ci_check.api(ready, "api/studio/acoustic-cache", {})
+    started = time.monotonic()
+    patch = ci_check.api(ready, "api/studio/automation-save",
+                         {**command, "automationRoutes": routes, "automationIntensity": .65})
+    elapsed = time.monotonic() - started
+    assert patch["patch"]["routes"]["image"][0]["parameter"] == "scale", patch
+    assert not patch["patch"]["unavailable"], patch
+    after = ci_check.api(ready, "api/studio/acoustic-cache", {})
+    assert before["features"] == after["features"], (before, after)
+    reopened = prepare(ready, audio, "still", recognise=False)
+    preview = ci_check.api(ready, "api/studio/gpu-preview", {"jobId": reopened, "track": 0, "position": 2.5})
+    recipe = preview["composition"]
+    assert recipe["automationIntensity"] == .65 and len(recipe["signals"]) == 2, recipe
+    assert {item["stemID"] for item in recipe["signals"]} == {"drums", "bass"}
+    ci_check.api(ready, "api/studio/render", {"jobId": reopened, "renderer": "native", "protectOutputs": True})
+    result = ci_check.result(ready, reopened, {"done"})
+    probe = platform_support.find_ffprobe(platform_support.find_ffmpeg())
+    report = json.loads(subprocess.check_output([probe, "-v", "error", "-show_streams", "-of", "json",
+                                                 result["results"][0]]))
+    video = next(row for row in report["streams"] if row["codec_type"] == "video")
+    assert (video["width"], video["height"], video["nb_frames"]) == (1920, 1080, "300"), video
+    assert any(row["codec_type"] == "audio" for row in report["streams"])
+    print(f"Supplied stems, independent routes, persistence and lyric-free native export verified. Route save/patch: {elapsed*1000:.1f} ms.")
+
 
 
 def main():

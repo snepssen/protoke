@@ -60,10 +60,12 @@ import platform_support
 import render_composition
 import render_usage
 import separate
+import stem_evidence
 import track_assets
 import transcribe
 import video_effects
 import video_formats
+import visual_automation
 
 PORT = 8765
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -105,6 +107,12 @@ DEFAULTS = {
     "faceExpression": face_expression.DEFAULT_EXPRESSION,
     "preset": "medium",
     "renderer": "automatic",
+    "automationPreset": "off",
+    "automationIntensity": 1.0,
+    "automationRoutes": None,
+    "acousticQuality": "standard",
+    "stemMode": "automatic",
+    "lyricFree": False,
     "format": "landscape",
 }
 
@@ -122,6 +130,11 @@ SETTING_KEYS = (
 )
 
 
+AUTOMATION_KEYS = ("automationPreset", "automationIntensity", "automationRoutes",
+                   "acousticQuality", "stemMode", "lyricFree")
+SETTING_KEYS += AUTOMATION_KEYS
+
+
 def normalise_settings(settings):
     """Apply the rules the UI also enforces, so headless runs match it.
 
@@ -130,6 +143,17 @@ def normalise_settings(settings):
     """
     if settings.get("renderer") not in ("automatic", "native", "compatibility"):
         settings["renderer"] = "automatic"
+    if settings.get("automationPreset") not in visual_automation.PRESETS:
+        settings["automationPreset"] = "off"
+    if settings.get("stemMode") not in stem_evidence.MODES:
+        settings["stemMode"] = "automatic"
+    if settings.get("acousticQuality") not in tuple(stem_evidence.QUALITIES):
+        settings["acousticQuality"] = "standard"
+    settings["automationIntensity"] = visual_automation.number(settings.get("automationIntensity"), 1, 0, 1.5)
+    routes = settings.get("automationRoutes")
+    settings["automationRoutes"] = ([route for raw in routes[:48]
+                                     if (route := visual_automation.sanitise(raw))]
+                                    if isinstance(routes, list) else None)
     if settings.get("face"):
         settings["waveform"] = "off"
     effect = settings.get("partyEffect")
@@ -320,7 +344,7 @@ def prepare_cover(cover, out_dir, format_name, profile=None):
 
 def render_video(job, audio, cover, ass_path, out_path, preset="medium",
                  format_name="landscape", settings=None, face_path=None, analysis=None,
-                 profile=None, lyric_words=(), vocal_stem=None, motion_seed=None, allow_native=True):
+                 profile=None, lyric_words=(), vocal_stem=None, motion_seed=None, allow_native=True, evidence=None):
     if not FFMPEG:
         raise RuntimeError(
             "No ffmpeg with subtitle (libass) support was found. Install it "
@@ -347,25 +371,37 @@ def render_video(job, audio, cover, ass_path, out_path, preset="medium",
                                           checkpoint=lambda: check_render_stop(job))
             equaliser_asset = path
             equaliser_path = escape_for_subtitles_filter(path)
+        selection = settings.get("renderer", "automatic") if allow_native else "compatibility"
+        automated = automation_active(settings)
+        fallback = None
+        if selection != "compatibility":
+            fallback = render_composition.incompatible(settings, dur)
+            if not fallback:
+                try:
+                    if settings.get("visualMode") == "party" and analysis is None:
+                        pcm = os.path.join(directory, "mix.wav")
+                        audio_visuals.decode_wav(audio, pcm, FFMPEG)
+                        analysis = analyse_track(pcm, settings)
+                    if automated and evidence is None:
+                        evidence, _ = prepare_evidence(job, audio, settings)
+                    render_native_video(job, audio, prepared_cover, ass_path, out_path,
+                                        dur, profile, face_path, equaliser_asset, words=lyric_words,
+                                        settings=settings, evidence=evidence, analysis=analysis)
+                    return effects
+                except (RuntimeError, OSError) as exc:
+                    check_render_stop(job)
+                    fallback = str(exc)
+            if selection == "native" and not automated:
+                raise RuntimeError(f"{fallback} Choose the Compatibility renderer to export this composition.")
+            if render_composition.executable() and not automated:
+                log(job, f"Using the compatibility renderer. {fallback}")
+        if automated:
+            raise RuntimeError((fallback or "The Compatibility renderer is selected.")
+                               + " Musical automation requires Native GPU. Choose a supported Look or turn off musical automation.")
         if settings.get("visualMode") == "party":
             party_commands, motion_map, effects = prepare_party(
                 job, audio, settings, directory, profile, dur, analysis,
                 motion_seed=motion_seed)
-        selection = settings.get("renderer", "automatic") if allow_native else "compatibility"
-        if selection != "compatibility":
-            reason = render_composition.incompatible(settings, dur)
-            if not reason:
-                try:
-                    render_native_video(job, audio, prepared_cover, ass_path, out_path,
-                                        dur, profile, face_path, equaliser_asset, words=lyric_words)
-                    return effects
-                except (RuntimeError, OSError) as exc:
-                    check_render_stop(job)
-                    reason = str(exc)
-            if selection == "native":
-                raise RuntimeError(f"{reason} Choose the Compatibility renderer to export this composition.")
-            if render_composition.executable():
-                log(job, f"Using the compatibility renderer. {reason}")
         encode_video(job, audio, prepared_cover, ass_path, out_path, duration=dur,
                      preset=preset, profile=profile, settings=settings,
                      face_path=face_path, party_commands=party_commands,
@@ -374,13 +410,14 @@ def render_video(job, audio, cover, ass_path, out_path, preset="medium",
 
 
 def render_native_video(job, audio, cover, lyrics, destination, duration, profile,
-                        face=None, equaliser=None, *, words=()):
+                        face=None, equaliser=None, *, words=(), settings=None, evidence=None, analysis=None):
     cli = render_composition.executable()
     if not cli:
         raise RuntimeError("The native rendering executable is unavailable.")
     with tempfile.TemporaryDirectory(prefix=".protoke-gpu-", dir=os.path.dirname(os.path.abspath(destination))) as folder:
         scene = os.path.join(folder, "composition.json")
-        lyric_sync.write_json(scene, render_composition.recipe(profile, duration, cover, lyrics, face, equaliser, words=words))
+        lyric_sync.write_json(scene, render_composition.recipe(profile, duration, cover, lyrics, face, equaliser, words=words,
+                                                               settings=settings, evidence=evidence, analysis=analysis))
         video = os.path.join(folder, "video.mp4")
         muxed = os.path.join(folder, "export.mp4")
         log(job, "Rendering with Metal and the H.264 hardware encoder…")
@@ -586,9 +623,55 @@ def neutral_artwork(folder):
     return path
 
 
+def automation_active(settings):
+    return settings.get("automationPreset", "off") != "off" or bool(settings.get("automationRoutes"))
+
+
+def evidence_cache():
+    return os.path.join(platform_support.cache_dir(), "musical")
+
+
+def visual_preferences(audio):
+    path = performance_timing.sidecar(audio, ".visual.json")
+    saved = performance_timing.read(path)
+    settings = saved.get("settings")
+    if (isinstance(settings, dict) and saved.get("version") == 1
+            and saved.get("masterSHA256") == stem_evidence.identity(audio)):
+        return {key: value for key, value in settings.items() if key in AUTOMATION_KEYS}
+    return {}
+
+
+def prepare_evidence(job, audio, settings, vocal=None):
+    tracks, warnings = stem_evidence.sources(audio, settings["stemMode"], FFPROBE, vocal=vocal)
+    if settings["stemMode"] in ("two-stem", "multi-stem"):
+        targets = {"vocals", "accompaniment"} if settings["stemMode"] == "two-stem" else {
+            "vocals", "drums", "bass", "instrument"}
+        if not targets.issubset({source["role"] for source in tracks}):
+            try:
+                separated, cached = stem_evidence.separate_collection(
+                    audio, settings["stemMode"], evidence_cache(), lambda _, message: log(job, message))
+                log(job, "Reusing separated musical stems." if cached else "Prepared musical stems.")
+                tracks, warnings = stem_evidence.sources(audio, settings["stemMode"], FFPROBE,
+                                                         vocal=vocal, separated=separated)
+            except (separate.SeparationUnavailable, ImportError, OSError) as exc:
+                warnings.append(f"Using available audio sources. {exc}")
+    for warning in warnings:
+        log(job, warning)
+    try:
+        evidence = stem_evidence.analyse(tracks, evidence_cache(), FFMPEG, settings["acousticQuality"],
+                                        lambda _, message: log(job, message))
+    except ImportError as exc:
+        raise RuntimeError("The musical analysis runtime requires NumPy. Install the Protoke runtime dependencies.") from exc
+    evidence["warnings"] = warnings
+    vocal = next((source["path"] for source in tracks if source["role"] == "vocals"
+                  and not source["offsetUs"] and abs(source["durationUs"] - tracks[0]["durationUs"]) < 75_000), None)
+    return evidence, vocal
+
+
 def prepare_item(job, item, settings, workspace=None):
-    settings = normalise_settings({**DEFAULTS, **settings, **item.get("settings", {})})
     audio = item["audio"]
+    restored = visual_preferences(audio) if workspace and not settings.get("_visualOverride") else {}
+    settings = normalise_settings({**DEFAULTS, **settings, **restored, **item.get("settings", {})})
     companions = track_assets.resolve_track_assets(audio)
     cover = settings.get("cover") or companions["cover"]
     default_cover = not cover and workspace is not None
@@ -625,21 +708,31 @@ def prepare_item(job, item, settings, workspace=None):
     duration = audio_duration(audio)
     if workspace and (not duration or not math.isfinite(duration) or duration <= 0):
         raise ValueError("This song has no readable audio.")
+    evidence = None
+    prepared_vocal = None
+    if automation_active(settings):
+        evidence, prepared_vocal = prepare_evidence(job, audio, settings, vocal=item.get("vocals"))
     if workspace:
-        stem = item.get("vocals") or companions["vocals"]
+        stem = prepared_vocal or item.get("vocals") or companions["vocals"]
         if stem:
             stem_duration = audio_duration(stem)
             if not stem_duration or abs(stem_duration - duration) > 0.075:
                 log(job, "The vocal stem has a different length. Using the original song instead.")
                 stem = None
-        if not stem:
+        if not stem and not settings["lyricFree"]:
             stem = vocal_stem_for(job, audio, settings)
         companions["vocals"] = stem
 
     # 1. transcript — reuse a .json next to the audio, then a previous
     # MacWhisper session on macOS, then transcribe fresh
     tjson = None
-    if settings.get("reuseJson", True):
+    if item.get("recognise") is not None:
+        settings["lyricFree"] = not item["recognise"]
+    if settings["lyricFree"] and workspace:
+        tjson = os.path.join(workspace, "lyric-free.json")
+        lyric_sync.write_json(tjson, [])
+        track = None
+    if not tjson and settings.get("reuseJson", True):
         existing = transcribe.existing_transcript(audio)
         if existing and workspace:
             try:
@@ -720,8 +813,8 @@ def prepare_item(job, item, settings, workspace=None):
             "out_path": out_path, "companions": companions, "settings": settings,
             "transcript": tjson, "draft": draft, "duration": duration,
             "reference": source if track else None, "colour_seed": secrets.randbits(32),
-            "rawTranscript": raw_transcript, "defaultCover": default_cover}
-    if workspace:
+            "rawTranscript": raw_transcript, "defaultCover": default_cover, "evidence": evidence}
+    if workspace and not settings["lyricFree"]:
         baseline = draft.resolved()[0] if draft else raw_words
         text = "\n".join(clean_lines) if track else "\n".join(
             " ".join(w["text"] for w in line["words"]) for line in lyrics_engine.group_lines(raw_words))
@@ -803,7 +896,8 @@ def render_item(job, prepared):
                  format_name=format_name, settings=settings,
                  face_path=face_path, analysis=prepared.get("analysis"),
                  lyric_words=timeline[0],
-                 vocal_stem=companions.get("vocals"), motion_seed=prepared["colour_seed"])
+                 vocal_stem=companions.get("vocals"), motion_seed=prepared["colour_seed"],
+                 evidence=prepared.get("evidence"))
     try:
         usage_store().record(settings, effects)
     except (OSError, sqlite3.Error) as exc:
@@ -834,9 +928,28 @@ def face_observations(job, prepared):
     if existing is None or existing[0] != key:
         tempo = face_tempo(job, audio, settings)
         check_render_stop(job)
-        vocals = face_vocals(job, audio, companions, settings)
+        vocals = evidence_for_visor(job, prepared)
+        if vocals is None:
+            vocals = face_vocals(job, audio, companions, settings)
         existing = prepared["_face_observations"] = (key, (tempo, vocals))
     return existing[1]
+
+
+def evidence_for_visor(job, prepared):
+    evidence = prepared.get("evidence")
+    if not evidence or not prepared["settings"].get("faceVocals"):
+        return None
+    source = next((source for role in ("vocals", "backing-vocals")
+                   for source in evidence["sources"].values() if source["role"] == role), None)
+    if source is None:
+        return None
+    import numpy as np
+    interval = 1e6 / face_audio.FRAME_RATE
+    clock = np.arange(0, evidence["durationUs"], interval)
+    levels = visual_automation.signal(evidence, source, "intensity", clock).tolist()
+    strengths = visual_automation.signal(evidence, source, "activity", clock).tolist()
+    log(job, f"Vocal movement: from shared musical evidence ({source['id']})")
+    return face_audio.VocalTrack(levels, strengths, threshold=face_audio.STEM_THRESHOLD)
 
 
 def face_tempo(job, audio, settings):
@@ -1014,6 +1127,7 @@ def studio_settings(payload):
     settings = {key: payload.get(key, DEFAULTS.get(key)) for key in SETTING_KEYS}
     video_formats.get_video_format(settings["format"])
     settings["cover"] = payload.get("cover")
+    settings["_visualOverride"] = payload.get("visualOverride") is True
     return settings
 
 
@@ -1033,6 +1147,8 @@ def studio_inputs(payload):
             raise ValueError("Select each supported audio file once.")
         seen.add(audio)
         item = {"audio": audio, "settings": {"face": bool(entry.get("face"))}}
+        if isinstance(payload.get("recognise"), bool):
+            item["recognise"] = payload["recognise"]
         if entry.get("lyricsText") is not None:
             text = entry["lyricsText"]
             if not isinstance(text, str) or len(text) > 16000:
@@ -1080,7 +1196,13 @@ def studio_summary(prepared):
             else settings["visualMode"], "waveform": settings["waveform"],
             "face": bool(settings.get("face")), "vocals": bool(prepared["companions"].get("vocals")),
             "remaining": remaining, "timed": timed, "plain": plain,
-            "performance": prepared.get("performance", {}).get("summary")}
+            "performance": prepared.get("performance", {}).get("summary"),
+            "acousticSources": [
+                {"id": source["id"], "role": source["role"], "origin": source["origin"],
+                 "file": os.path.basename(source["path"]), "features": sorted(source["features"]),
+                 "events": sorted({row["kind"] for row in source["events"]})}
+                for source in (prepared.get("evidence") or {}).get("sources", {}).values()],
+            "acousticWarnings": (prepared.get("evidence") or {}).get("warnings", [])}
 
 
 def prepare_studio_track(job, item, settings, folder):
@@ -1321,7 +1443,9 @@ def studio_gpu_preview(prepared, words, lines, position, renderer):
             audio_visuals.write_equaliser(equaliser, prepared["analysis"],
                                           video_formats.get_video_format(geometry), settings, projected[0])
         artwork = prepare_cover(prepared["cover"], folder, geometry, profile)
-        result = render_composition.recipe(profile, prepared["duration"], artwork, lyrics, face, equaliser, words=projected[0])
+        result = render_composition.recipe(profile, prepared["duration"], artwork, lyrics, face, equaliser,
+                                           words=projected[0], settings=settings, evidence=prepared.get("evidence"),
+                                           analysis=prepared.get("analysis"))
     except Exception:
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -1635,6 +1759,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Confirm the speech-model download first.")
                 self._send(200, ipa_model.install())
                 return
+            if action == "acoustic-cache":
+                if payload.get("clear") is True:
+                    with JOBS_LOCK:
+                        if any(job.get("status") == "running" for job in JOBS.values()):
+                            raise ValueError("Wait for the current preparation or export before clearing evidence.")
+                        stem_evidence.clear_cache(evidence_cache())
+                self._send(200, stem_evidence.cache_usage(evidence_cache()))
+                return
             if action in ("prepare", "look-clip") and not FFMPEG:
                 raise ValueError("Install FFmpeg with subtitle support first.")
             if action == "look-clip":
@@ -1675,6 +1807,46 @@ class Handler(BaseHTTPRequestHandler):
                     info = {"jobId": job["id"]}
                 elif running:
                     raise ValueError("This queue is still running.")
+                elif action in ("automation", "automation-save", "automation-preset", "automation-curve",
+                                "automation-defaults", "automation-state"):
+                    track = job["_prepared"].get(payload.get("track"))
+                    if track is None:
+                        raise ValueError("Choose a prepared song.")
+                    evidence = track.get("evidence")
+                    settings = track["settings"]
+                    if action == "automation-state":
+                        info = {key: settings[key] for key in AUTOMATION_KEYS}
+                    elif action == "automation-defaults":
+                        info = {"routes": visual_automation.preset_routes(settings["automationPreset"])}
+                    elif action == "automation-curve":
+                        if not evidence:
+                            raise ValueError("Prepare musical evidence for this song first.")
+                        edited = visual_automation.sanitise(payload.get("route"))
+                        if not edited:
+                            raise ValueError("Choose a valid source and destination.")
+                        info = visual_automation.inspect_curve(evidence, edited)
+                    else:
+                        candidate = dict(settings)
+                        for name in ("automationIntensity", "automationRoutes"):
+                            if name in payload:
+                                candidate[name] = payload[name]
+                        normalise_settings(candidate)
+                        patch = None
+                        if action == "automation" or "automationRoutes" in payload:
+                            if not evidence:
+                                raise ValueError("Prepare a musical preset before editing routes.")
+                            signals, targets, missing = visual_automation.compile_routes(evidence, candidate)
+                            patch = {"signals": signals, "routes": {layer: sorted(routes, key=lambda route: route["priority"])
+                                                                    for layer, routes in targets.items()},
+                                     "unavailable": missing}
+                        if action == "automation-preset":
+                            usage_store().save_preset(payload.get("name"), settings=candidate)
+                        settings.update(candidate)
+                        if action == "automation-save":
+                            lyric_sync.write_json(performance_timing.sidecar(track["audio"], ".visual.json"),
+                                                  {"version": 1, "masterSHA256": stem_evidence.identity(track["audio"]),
+                                                   "settings": {key: settings.get(key) for key in AUTOMATION_KEYS}})
+                        info = {"settings": {key: settings[key] for key in AUTOMATION_KEYS}, "patch": patch}
                 elif action == "presentation":
                     mode = payload.get("mode")
                     track = job["_prepared"].get(payload.get("track"))
@@ -1722,6 +1894,11 @@ class Handler(BaseHTTPRequestHandler):
                     if payload.get("renderer") in ("automatic", "native", "compatibility"):
                         for index, _ in plan:
                             job["_prepared"][index]["settings"]["renderer"] = payload["renderer"]
+                    if payload.get("automationIntensity") is not None:
+                        index = payload.get("track")
+                        if index in job["_prepared"]:
+                            job["_prepared"][index]["settings"]["automationIntensity"] = visual_automation.number(
+                                payload["automationIntensity"], 1, 0, 1.5)
                     job.update(status="running", stage="queued", progress=0.0, rendering=True,
                                cancelRequested=False, _cancel=threading.Event())
                     worker = (studio_render, (job, plan))
@@ -1755,6 +1932,8 @@ class Handler(BaseHTTPRequestHandler):
                         words, lines = draft.resolved(tentative, revisit=payload.get("revisit") is True)
                     else:
                         words, lines = lyrics_engine.load_transcript(prepared["transcript"])
+                    if payload.get("automationIntensity") is not None:
+                        prepared["settings"]["automationIntensity"] = visual_automation.number(payload["automationIntensity"], 1, 0, 1.5)
                     clip = (prepared, words, lines, position)
                     gpu_preview = action == "gpu-preview"
                 else:
@@ -1771,7 +1950,7 @@ class Handler(BaseHTTPRequestHandler):
             elif worker is not None:
                 threading.Thread(target=worker[0], args=worker[1], daemon=True).start()
             self._send(200, info if info is not None else {"jobId": job["id"]})
-        except (ValueError, TypeError, OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+        except (ValueError, TypeError, OSError, RuntimeError, subprocess.TimeoutExpired, sqlite3.Error) as exc:
             self._send(400, {"error": str(exc)})
 
     def create_look_clip(self, payload):

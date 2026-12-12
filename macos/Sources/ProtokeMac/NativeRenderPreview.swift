@@ -1,6 +1,7 @@
 import AVFoundation
 import MetalKit
 import ProtokeComposition
+import ProtokeCore
 import ProtokeMetal
 import SwiftUI
 
@@ -26,13 +27,19 @@ final class RenderProof {
     }
 }
 
+struct AutomationResponse: Decodable {
+    let patch: Composition.AutomationPatch?
+}
+
 struct NativeRenderPreview: View {
+    @Bindable var studio: StudioModel
     let proof: RenderProof
     @State private var cursor = 0.0
     @State private var clock: Any?
     @State private var playing = false
     @State private var editing = false
     @State private var speed: Float = 1
+    @State private var showAutomation = false
     @State private var resolution = 1.0 / 2
     @State private var issue: String?
     private var duration: Double { Double(proof.compositor.composition.duration) / 1_000_000 }
@@ -45,12 +52,19 @@ struct NativeRenderPreview: View {
     var body: some View {
         VStack(spacing: 10) {
             MetalSurface(compositor: proof.compositor, time: frameTime, resolution: resolution,
-                         issue: $issue)
+                         intensity: studio.intensity, revision: studio.automationRevision, issue: $issue)
                 .aspectRatio(Double(proof.compositor.composition.width) / Double(proof.compositor.composition.height),
                              contentMode: .fit)
                 .background(.black)
                 .accessibilityLabel("Rendered composition")
                 .accessibilityValue(proof.compositor.composition.activeCue(at: frameTime)?.activeText ?? "")
+            if proof.compositor.composition.automationIntensity != nil {
+                HStack {
+                    AmountSlider(label: "Intensity", value: $studio.intensity, range: 0...1.5, percent: true)
+                    Spacer()
+                    Button("Edit Modulation…") { showAutomation = true }
+                }
+            }
             if let issue {
                 Text(issue).font(.caption).foregroundStyle(.orange).textSelection(.enabled)
             }
@@ -76,6 +90,9 @@ struct NativeRenderPreview: View {
                     Text("Full").tag(1.0)
                 }.fixedSize()
             }
+        }
+        .popover(isPresented: $showAutomation, arrowEdge: .trailing) {
+            AutomationEditor(studio: studio, position: cursor)
         }
         .onChange(of: speed) { _, value in if playing { proof.player.rate = value } }
         .onAppear {
@@ -103,6 +120,8 @@ private struct MetalSurface: NSViewRepresentable {
     let compositor: MetalCompositor
     let time: Int64
     let resolution: Double
+    let intensity: Double
+    let revision: Int
     @Binding var issue: String?
 
     func makeNSView(context: Context) -> Surface {
@@ -118,6 +137,8 @@ private struct MetalSurface: NSViewRepresentable {
 
     func updateNSView(_ surface: Surface, context: Context) {
         surface.time = time
+        surface.intensity = intensity
+        surface.revision = revision
         surface.drawableSize = CGSize(width: Double(compositor.composition.width) * resolution,
                                       height: Double(compositor.composition.height) * resolution)
         surface.report = { message in
@@ -129,11 +150,13 @@ private struct MetalSurface: NSViewRepresentable {
     final class Surface: MTKView {
         var compositor: MetalCompositor?
         var time: Int64 = 0
+        var intensity = 1.0
+        var revision = 0
         var report: ((String) -> Void)?
 
         override func draw(_ dirtyRect: CGRect) {
             guard let compositor, let drawable = currentDrawable else { return }
-            do { try compositor.render(time: time, into: drawable.texture, drawable: drawable) }
+            do { try compositor.render(time: time, into: drawable.texture, drawable: drawable, intensity: intensity) }
             catch { report?(error.localizedDescription) }
         }
     }

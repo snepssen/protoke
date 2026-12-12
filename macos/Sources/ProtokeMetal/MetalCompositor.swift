@@ -18,6 +18,9 @@ struct Quad {
     var uv = SIMD4<Float>(0, 0, 1, 1)
     var color = SIMD4<Float>(repeating: 1)
     var effects = SIMD4<Float>(repeating: 0)
+    var grading = SIMD4<Float>(repeating: 0)
+    var light = SIMD4<Float>(repeating: 0)
+    var tint = SIMD4<Float>(repeating: 0)
 }
 
 /// Owns the subtitle shaper, glyph cache and coverage atlas for one ordered layer.
@@ -30,7 +33,11 @@ private final class ASSLayer {
     var quads = [Quad]()
     var dimensions = [SIMD2<Int32>]()
     var uploaded = 0
-    var staging = [UInt8]()
+    private struct Slot {
+        let rect: SIMD4<Int32>
+        var bytes: [UInt8]
+    }
+    private var previousCoverage: [Slot] = []
 
     init(path: String, library: String, width: Int, height: Int, device: any MTLDevice) throws {
         guard let source = pt_ass_open(library, path, Int32(width), Int32(height)) else {
@@ -55,10 +62,12 @@ private final class ASSLayer {
             if image.w > 0, image.h > 0, image.bitmap != nil { masks.append(image) }
         }
         let sizes = masks.map { SIMD2($0.w, $0.h) }
-        let upload = changed != 1 || sizes != dimensions || atlas == nil
+        let repacking = sizes != dimensions
+        let upload = changed != 1 || repacking || atlas == nil
+        if repacking { previousCoverage.removeAll(keepingCapacity: true) }
         dimensions = sizes
         quads.removeAll(keepingCapacity: true)
-        guard !masks.isEmpty else { return }
+        guard !masks.isEmpty else { previousCoverage.removeAll(keepingCapacity: true); return }
         let side = 4096
         var x = 0, y = 0, row = 0
         var slots = [(Int, Int)]()
@@ -72,7 +81,9 @@ private final class ASSLayer {
         }
         let required = y + row
         guard required <= side else { throw RenderFailure.resource("Subtitle coverage exceeds the per-layer texture budget.") }
-        if atlas?.height ?? 0 < required {
+        let growing = atlas?.height ?? 0 < required
+        if growing {
+            previousCoverage.removeAll(keepingCapacity: true)
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: side,
                 height: min(side, max(required * 2, 128)), mipmapped: false)
             descriptor.storageMode = .shared
@@ -85,21 +96,36 @@ private final class ASSLayer {
             let (left, top) = slots[index]
             let n = w * h
             let region = MTLRegionMake2D(left, top, w, h)
-            if upload, let bitmap = mask.bitmap {
-                if mask.stride == mask.w {
-                    atlas.replace(region: region, mipmapLevel: 0, withBytes: bitmap, bytesPerRow: w)
-                } else {
-                    if staging.count < n { staging = [UInt8](repeating: 0, count: n) }
-                    staging.withUnsafeMutableBytes { bytes in
+            if (upload || growing), let bitmap = mask.bitmap {
+                let position = SIMD4(Int32(left), Int32(top), mask.w, mask.h)
+                while previousCoverage.count <= index {
+                    previousCoverage.append(Slot(rect: .zero, bytes: []))
+                }
+                let stride = Int(mask.stride)
+                var identical = previousCoverage[index].rect == position
+                if identical {
+                    identical = previousCoverage[index].bytes.withUnsafeBytes { buffer in
+                        guard let old = buffer.baseAddress else { return false }
+                        if stride == w { return memcmp(old, bitmap, n) == 0 }
+                        return (0..<h).allSatisfy { memcmp(old + $0 * w, bitmap + $0 * stride, w) == 0 }
+                    }
+                }
+                if !identical {
+                    if previousCoverage[index].rect != position {
+                        previousCoverage[index] = Slot(rect: position, bytes: [UInt8](repeating: 0, count: n))
+                    }
+                    previousCoverage[index].bytes.withUnsafeMutableBytes { bytes in
                         guard let dst = bytes.baseAddress else { return }
-                        for line in 0..<h {
-                            memcpy(dst + w * line, bitmap + Int(mask.stride) * line, w)
+                        if stride == w {
+                            memcpy(dst, bitmap, n)
+                        } else {
+                            for line in 0..<h { memcpy(dst + w * line, bitmap + stride * line, w) }
                         }
                         atlas.replace(region: region, mipmapLevel: 0, withBytes: dst, bytesPerRow: w)
                     }
+                    uploaded += n
                 }
             }
-            if upload { uploaded += n }
             let c = mask.color
             let color = SIMD4<Float>(Float((c >> 24) & 255), Float((c >> 16) & 255),
                                      Float((c >> 8) & 255), Float(255 - (c & 255))) / 255
@@ -132,7 +158,19 @@ public final class MetalCompositor {
     private let queue: any MTLCommandQueue
     private let pipeline: any MTLRenderPipelineState
     private let layers: [Source]
-    private let signals: [String: Composition.Signal]
+    private var signals: [String: Composition.Signal]
+    private var automationRoutes: [String: [Composition.Route]]?
+
+    // Preview calls this on its render thread between frames. The export recipe
+    // uses the same signal values and route evaluator.
+    public func setAutomation(_ patch: Composition.AutomationPatch) {
+        signals = Dictionary(patch.signals.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        automationRoutes = patch.routes
+    }
+
+    private func routes(for layer: Composition.Layer) -> [Composition.Route]? {
+        automationRoutes.map { $0[layer.kind.rawValue] ?? [] }
+    }
     private let blank: any MTLTexture
     private let artworkBytes: Int
 
@@ -212,7 +250,7 @@ public final class MetalCompositor {
         metrics.assetAndAtlasBytes = artworkBytes
     }
 
-    public func render(time: Int64, into target: any MTLTexture, drawable: (any MTLDrawable)? = nil) throws {
+    public func render(time: Int64, into target: any MTLTexture, drawable: (any MTLDrawable)? = nil, intensity: Double? = nil) throws {
         guard let command = queue.makeCommandBuffer() else {
             throw RenderFailure.resource("Could not start a Metal command buffer.")
         }
@@ -231,20 +269,22 @@ public final class MetalCompositor {
         }
         encoder.setRenderPipelineState(pipeline)
         let t = Float(time) / 1_000_000
+        let level = intensity ?? composition.automationIntensity ?? 1
+        let width = Float(target.width)
         for (layer, source) in zip(composition.layers, layers) {
             switch source {
             case .image(let texture):
-                draw([quad(layer, time: time, texture: texture)], texture: texture, mode: 0, time: t, encoder: encoder)
+                draw([quad(layer, time: time, intensity: level, texture: texture)], texture: texture, mode: 0, time: t, width: width, encoder: encoder)
             case .ass(let track):
                 if let atlas = track.atlas, !track.quads.isEmpty {
                     let items = layer.values == nil && layer.curves == nil && layer.routes == nil && layer.rect == nil
-                        && layer.color == nil ? track.quads : transformCoverage(track.quads, layer: layer, time: time)
-                    draw(items, texture: atlas, mode: 1, time: t, encoder: encoder)
+                        && layer.color == nil && (routes(for: layer)?.isEmpty ?? true) ? track.quads : transformCoverage(track.quads, layer: layer, time: time, intensity: level)
+                    draw(items, texture: atlas, mode: 1, time: t, width: width, encoder: encoder)
                 }
             case .solid:
-                draw([quad(layer, time: time)], texture: blank, mode: 2, time: t, encoder: encoder)
+                draw([quad(layer, time: time, intensity: level)], texture: blank, mode: 2, time: t, width: width, encoder: encoder)
             case .particles:
-                draw(particles(layer, time: time), texture: blank, mode: 2, time: t, encoder: encoder)
+                draw(particles(layer, time: time, intensity: level), texture: blank, mode: layer.values?["fall"] == nil ? 2 : 3, time: t, width: width, encoder: encoder)
             }
         }
         encoder.endEncoding()
@@ -262,37 +302,45 @@ public final class MetalCompositor {
         }
     }
 
-    private func draw(_ quads: [Quad], texture: any MTLTexture, mode: Float, time: Float,
+    private func draw(_ quads: [Quad], texture: any MTLTexture, mode: Float, time: Float, width: Float,
                       encoder: any MTLRenderCommandEncoder) {
-        var uniforms = SIMD4(Float(composition.width) / Float(composition.height), time, mode, 0)
+        var uniforms = SIMD4(Float(composition.width) / Float(composition.height), time, mode, width)
         encoder.setVertexBytes(&uniforms, length: MemoryLayout.size(ofValue: uniforms), index: 1)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout.size(ofValue: uniforms), index: 1)
         encoder.setFragmentTexture(texture, index: 0)
         quads.withUnsafeBufferPointer { data in
             guard let start = data.baseAddress else { return }
-            for index in stride(from: 0, to: data.count, by: 48) {
-                let count = min(48, data.count - index)
+            for index in stride(from: 0, to: data.count, by: 32) {
+                let count = min(32, data.count - index)
                 encoder.setVertexBytes(start + index, length: count * MemoryLayout<Quad>.stride, index: 0)
                 encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: count)
             }
         }
     }
 
-    private func quad(_ layer: Composition.Layer, time: Int64, texture: (any MTLTexture)? = nil) -> Quad {
+    private func quad(_ layer: Composition.Layer, time: Int64, intensity: Double, texture: (any MTLTexture)? = nil) -> Quad {
         func value(_ parameter: Composition.Parameter) -> Float {
-            let number = layer.value(parameter, at: time, signals: signals)
+            let number = layer.value(parameter, at: time, signals: signals, intensity: intensity, override: routes(for: layer))
             return number.isFinite ? Float(min(64, max(-64, number))) : 0
         }
         let geometry = layer.rect ?? [0, 0, 1, 1]
         var rect = SIMD4<Float>(Float(geometry[0]), Float(geometry[1]), Float(geometry[2]), Float(geometry[3]))
-        let scale = max(0.001, value(.scale))
-        rect.x += value(.x) - (scale - 1) * rect.z / 2
-        rect.y += value(.y) - (scale - 1) * rect.w / 2
+        let ambient = layer.ambient == true
+        let tick = Float(time) * 0.00006
+        let scale = value(.scale) * (ambient ? 1.035 + 0.006 * sin(tick / 55) : 1)
+        let dx = ambient ? -sin(tick / 49) * 5 / Float(composition.width) : 0
+        let dy = ambient ? -cos(tick / 61) * 5 / Float(composition.height) : 0
+        rect.x += value(.x) + dx - (scale - 1) * rect.z / 2
+        rect.y += value(.y) + dy - (scale - 1) * rect.w / 2
         rect.z *= scale
         rect.w *= scale
         let c = layer.color ?? [1, 1, 1, 1]
         var q = Quad(rect: rect, color: SIMD4(Float(c[0]), Float(c[1]), Float(c[2]), Float(c[3]) * value(.opacity)),
                      effects: SIMD4(value(.rotation), value(.glow), value(.distortion), value(.blur)))
+        let exposure = value(.exposure) + (ambient ? 0.014 * sin(tick / 60 * 2 * .pi / 4.2) : 0)
+        q.grading = SIMD4(exposure, value(.contrast), value(.saturation), value(.hue))
+        q.light = SIMD4(value(.light), value(.vignette), ambient ? 0.08 : 0, 0)
+        if let tint = layer.lightColor { q.tint = SIMD4(Float(tint[0]), Float(tint[1]), Float(tint[2]), 1) }
         if let texture {
             let input = Float(texture.width) / Float(texture.height)
             let output = rect.z * Float(composition.width) / (rect.w * Float(composition.height))
@@ -302,8 +350,8 @@ public final class MetalCompositor {
         return q
     }
 
-    private func transformCoverage(_ coverage: [Quad], layer: Composition.Layer, time: Int64) -> [Quad] {
-        let transform = quad(layer, time: time)
+    private func transformCoverage(_ coverage: [Quad], layer: Composition.Layer, time: Int64, intensity: Double) -> [Quad] {
+        let transform = quad(layer, time: time, intensity: intensity)
         let bounds = transform.rect
         let ratio = Float(composition.width) / Float(composition.height)
         let c = cos(transform.effects.x), s = sin(transform.effects.x)
@@ -316,27 +364,31 @@ public final class MetalCompositor {
             item.rect = SIMD4(bounds.x + bounds.z / 2 + (x * c - y * s) / ratio - width / 2,
                               bounds.y + bounds.w / 2 + x * s + y * c - height / 2, width, height)
             item.color *= transform.color
-            item.effects.x = transform.effects.x
+            item.effects = transform.effects
             return item
         }
     }
 
-    private func particles(_ layer: Composition.Layer, time: Int64) -> [Quad] {
-        let settings = quad(layer, time: time)
+    private func particles(_ layer: Composition.Layer, time: Int64, intensity: Double) -> [Quad] {
+        let settings = quad(layer, time: time, intensity: intensity)
         let seconds = Float(time) / 1_000_000
         var seed = composition.seed
         func random() -> Float {
             seed = 1_664_525 &* seed &+ 1_013_904_223
             return Float(seed >> 8) / 16_777_216
         }
-        let emission = layer.value(.emission, at: time, signals: signals)
+        let emission = layer.value(.emission, at: time, signals: signals, intensity: intensity, override: routes(for: layer))
         let count = emission.isFinite ? Int(max(0, min(2, emission)) * 48) : 0
+        let fall: Float = layer.values?["fall"] != nil
+            ? Float(layer.value(.fall, at: time, signals: signals, intensity: intensity, override: routes(for: layer))) : -1
         return (0..<count).map { _ in
             let x = random(), y = random()
             let size = 0.002 + 0.008 * random(), speed = 0.02 + 0.11 * random()
-            let rise = y - seconds * speed
+            let rise = y + seconds * speed * fall
             let phase = rise - floor(rise)
-            let rect = SIMD4(settings.rect.x + x * settings.rect.z, settings.rect.y + phase * settings.rect.w, size, size)
+            let drift = layer.values?["fall"] == nil ? 0 : sin(seconds * speed * 7 + y * 20) * 0.022
+            let rect = SIMD4(settings.rect.x + (x + drift) * settings.rect.z,
+                             settings.rect.y + phase * settings.rect.w, size, size)
             return Quad(rect: rect, color: settings.color, effects: settings.effects)
         }
     }

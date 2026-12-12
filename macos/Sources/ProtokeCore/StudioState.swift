@@ -69,6 +69,17 @@ public struct RenderSummary: Decodable, Sendable {
     public let error: String?
     public let state: String?
     public let performance: PerformanceSummary?
+    public let acousticSources: [AcousticSource]?
+    public let acousticWarnings: [String]?
+}
+
+public struct AcousticSource: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let role: String
+    public let origin: String
+    public let file: String
+    public let features: [String]
+    public let events: [String]
 }
 
 public struct PerformanceSummary: Decodable, Sendable {

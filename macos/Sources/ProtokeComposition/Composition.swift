@@ -11,6 +11,7 @@ public struct Composition: Codable, Sendable {
     public let layers: [Layer]
     public let signals: [Signal]?
     public let cues: [Cue]?
+    public let automationIntensity: Double?
 
     public struct Cue: Codable, Sendable {
         public let word: Int
@@ -52,13 +53,13 @@ public struct Composition: Codable, Sendable {
     }
 
     public enum Kind: String, Codable, Sendable { case image, video, text, visor, waveform, solid, particles }
-    public enum Parameter: String, Codable, Sendable { case x, y, scale, rotation, opacity, glow, distortion, blur, emission }
-    public enum Combine: String, Codable, Sendable { case add, multiply }
+    public enum Parameter: String, Codable, Sendable { case x, y, scale, rotation, opacity, glow, distortion, blur, emission, exposure, contrast, saturation, hue, vignette, light, fall }
+    public enum Combine: String, Codable, Sendable { case add, multiply, max, min, replace }
     public enum Stem: String, Codable, Sendable { case master, vocals, drums, bass, instrument }
 
     public struct Signal: Codable, Sendable {
         public let id: String
-        public let stem: Stem
+        public let stem: String
         public let stemID: String?
         public let feature: String
         public let values: [Point]
@@ -74,6 +75,14 @@ public struct Composition: Codable, Sendable {
         public let parameter: Parameter
         public let combine: Combine
         public let amount: Double
+        public let priority: Int?
+        public let automated: Bool?
+    }
+
+    public struct AutomationPatch: Decodable, Sendable {
+        public let signals: [Signal]
+        public let routes: [String: [Route]]
+        public let unavailable: [String]
     }
 
     public struct Layer: Codable, Sendable {
@@ -86,20 +95,42 @@ public struct Composition: Codable, Sendable {
         public let routes: [Route]?
         public let blend: String?
         public let mask: String?
+        public let ambient: Bool?
+        public let lightColor: [Double]?
 
-        public func value(_ parameter: Parameter, at time: Int64, signals: [String: Signal]) -> Double {
+        public func value(_ parameter: Parameter, at time: Int64, signals: [String: Signal], intensity: Double = 1, override: [Route]? = nil) -> Double {
             let name = parameter.rawValue
             let fallback = parameter == .scale || parameter == .opacity || parameter == .emission ? 1.0 : 0.0
             var value = curves?[name].flatMap { Composition.sample($0, at: time) } ?? values?[name] ?? fallback
-            for route in routes ?? [] where route.parameter == parameter {
+            for route in override ?? routes ?? [] where route.parameter == parameter {
                 guard let signal = signals[route.signal],
                       let sample = Composition.sample(signal.values, at: time) else { continue }
+                let effect = sample * route.amount
+                let mix = route.automated == true ? min(1.5, max(0, intensity)) : 1
+                let next: Double
                 switch route.combine {
-                case .add: value += sample * route.amount
-                case .multiply: value *= 1 + sample * route.amount
+                case .add: next = value + effect
+                case .multiply: next = value * (1 + effect)
+                case .max: next = max(value, effect)
+                case .min: next = min(value, effect)
+                case .replace: next = effect
                 }
+                value += (next - value) * mix
             }
-            return value
+            let limits: ClosedRange<Double> = switch parameter {
+            case .x, .y: -0.5...0.5
+            case .scale: 0.1...4
+            case .rotation: -3.15...3.15
+            case .opacity, .vignette, .light: 0...1
+            case .glow, .emission: 0...2
+            case .distortion: -6...6
+            case .blur: 0...12
+            case .exposure: -0.65...0.65
+            case .contrast, .saturation: -0.85...1.5
+            case .hue: -6.3...6.3
+            case .fall: -2...2
+            }
+            return min(limits.upperBound, max(limits.lowerBound, value.isFinite ? value : fallback))
         }
     }
 
@@ -142,6 +173,10 @@ public struct Composition: Codable, Sendable {
         for (index, layer) in layers.enumerated() {
             if let rect = layer.rect, rect.count != 4 || !rect.allSatisfy({ $0.isFinite && abs($0) <= 16 })
                 || rect[2] <= 0 || rect[3] <= 0 { throw Invalid.layer(index) }
+            if let accent = layer.lightColor, accent.count != 3 || !accent.allSatisfy({ (0...1).contains($0) }) {
+                throw Invalid.layer(index)
+            }
+            if (layer.routes?.count ?? 0) > 48 { throw Invalid.layer(index) }
             if let color = layer.color, color.count != 4 || !color.allSatisfy({ (0...1).contains($0) }) {
                 throw Invalid.layer(index)
             }

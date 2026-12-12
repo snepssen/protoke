@@ -95,7 +95,7 @@ struct StudioWindow: View {
                             Spacer()
                             Button("Done") { studio.sheet = nil }.keyboardShortcut(.cancelAction)
                         }
-                        NativeRenderPreview(proof: native)
+                        NativeRenderPreview(studio: studio, proof: native)
                     }
                     .padding()
                     .frame(minWidth: 560, idealWidth: 760, minHeight: 390, idealHeight: 500)
@@ -240,6 +240,10 @@ struct StudioWindow: View {
                     .disabled(!studio.canEditFiles || !studio.ffmpeg || studio.fileIssueCount > 0)
             case .look:
                 if studio.canEditFiles {
+                    if studio.settings["automationPreset"]?.text != "off" {
+                        Button("Prepare Without Lyrics") { Task { await studio.prepare(recognise: false) } }
+                            .disabled(!studio.ffmpeg || studio.songs.isEmpty || studio.fileIssueCount > 0)
+                    }
                     Button("Recognise Lyrics") { Task { await studio.prepare() } }
                         .buttonStyle(.borderedProminent)
                         .disabled(!studio.ffmpeg || studio.songs.isEmpty || studio.fileIssueCount > 0)
