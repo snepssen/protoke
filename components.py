@@ -8,6 +8,7 @@ its result is already present and skips it, so pressing the button again only
 repairs what is missing. Nothing is downloaded without that explicit choice.
 """
 
+import importlib
 import os
 import platform
 import subprocess
@@ -17,6 +18,8 @@ import time
 
 import bootstrap
 import ipa_model
+import platform_support
+from separate import uvr
 from transcribe import hub, mlx_parakeet, onnx_parakeet
 from workshop import programs
 
@@ -25,7 +28,7 @@ ESPEAK = programs.Program(
     {"brew": "espeak-ng", "apt": "espeak-ng", "dnf": "espeak-ng", "pacman": "espeak-ng"},
     version_args=("--version",))
 
-SPEECH, ACOUSTIC = "speech", "acoustic"
+SPEECH, ACOUSTIC, SEPARATION = "speech", "acoustic", "separation"
 _LOCK = threading.Lock()
 _JOBS = {}
 
@@ -79,7 +82,25 @@ def acoustic_status():
             "modelFolder": str(ipa_model.managed_root())}
 
 
-STATUS = {SPEECH: speech_status, ACOUSTIC: acoustic_status}
+def separation_folder():
+    return os.path.join(platform_support.cache_dir(), "models")
+
+
+def _separation_models_ready():
+    folder = separation_folder()
+    return all(os.path.isfile(os.path.join(folder, name)) for name in uvr.MODELS.values())
+
+
+def separation_status():
+    runtime = _python_has("audio_separator")
+    models = _separation_models_ready()
+    return {"ready": runtime and models, "runtime": runtime, "model": models,
+            "models": sorted(uvr.MODELS.values()), "modelFolder": separation_folder(),
+            "restartNeeded": runtime and os.path.realpath(sys.executable)
+            != os.path.realpath(bootstrap.venv_python())}
+
+
+STATUS = {SPEECH: speech_status, ACOUSTIC: acoustic_status, SEPARATION: separation_status}
 
 
 def _download_speech(log):
@@ -132,7 +153,35 @@ def setup_acoustic(log):
                            "Word timing from speech recognition remains available.")
 
 
-SETUP = {SPEECH: setup_speech, ACOUSTIC: setup_acoustic}
+def setup_separation(log):
+    if not _python_has("audio_separator"):
+        if not _python_has("onnx_asr"):
+            steps = bootstrap.engine_steps(separation=True)
+        else:
+            steps = [[bootstrap.venv_python(), "-m", "pip", "install", "audio-separator[cpu]", "audioread"]]
+        for argv in steps:
+            failure = bootstrap.run(argv, log)
+            if failure:
+                raise RuntimeError(failure)
+    else:
+        log("Separation runtime already installed")
+    if _separation_models_ready():
+        log("Separation models already downloaded")
+        return
+    folder = separation_folder()
+    os.makedirs(folder, exist_ok=True)
+    code = ("import sys; from audio_separator.separator import Separator; "
+            "s = Separator(model_file_dir=sys.argv[1]); "
+            "[s.download_model_files(name) for name in sys.argv[2:]]")
+    log("Downloading the separation models")
+    done = subprocess.run([bootstrap.venv_python(), "-c", code, folder, *uvr.MODELS.values()],
+                          capture_output=True, text=True, **programs.no_console())
+    if done.returncode or not _separation_models_ready():
+        detail = (done.stderr or done.stdout).strip().splitlines()
+        raise RuntimeError(detail[-1] if detail else "The separation model download failed.")
+
+
+SETUP = {SPEECH: setup_speech, ACOUSTIC: setup_acoustic, SEPARATION: setup_separation}
 
 
 def status(name):
@@ -158,6 +207,7 @@ def start(name):
     def work():
         try:
             SETUP[name](log)
+            importlib.invalidate_caches()  # newly installed packages become importable now
             log("Ready")
         except Exception as exc:  # noqa: BLE001 - shown to the person in Settings
             with _LOCK:

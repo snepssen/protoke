@@ -310,6 +310,10 @@ struct EngineSettings: View {
                 componentRow("acoustic", title: "Acoustic recognition",
                              ready: "Phoneme timing runs after every recognition.",
                              missing: "Installs eSpeak NG and the 318 MB phoneme model once.")
+                Divider()
+                componentRow("separation", title: "Vocal separation",
+                             ready: "Voices can be separated from the mix with Demucs or MDX-Net.",
+                             missing: "Installs the separation runtime (about 1 GB, including PyTorch) and its models once.")
                 Text("Downloaded parts are kept and reused offline. Pressing Set Up again only repairs what is missing.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -319,9 +323,6 @@ struct EngineSettings: View {
                 if !studio.ffmpeg, let hint = studio.defaults["ffmpegHint"]?.text {
                     Text(hint).textSelection(.enabled)
                 }
-            }
-            StudioCard(title: "Vocal separation") {
-                Text(studio.toolStatus("separators", fallback: "No separator installed · using the original mix"))
             }
             StudioCard(title: "Musical evidence cache") {
                 if let musicCache {
@@ -361,6 +362,8 @@ struct EngineSettings: View {
         } message: {
             Text(confirmSetup == "speech"
                  ? "Protoke installs its speech recognition runtime and downloads the pinned model from Hugging Face."
+                 : confirmSetup == "separation"
+                 ? "Protoke installs audio-separator with PyTorch (about 1 GB) and downloads the Demucs and MDX-Net models it does not already have."
                  : "Protoke installs eSpeak NG with your package manager and downloads the pinned 318 MB phoneme model from Hugging Face.")
         }
     }
@@ -387,8 +390,8 @@ struct EngineSettings: View {
             } else {
                 Text(state["ready"]?.flag == true ? ready : missing).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            if name == "speech", state["ready"]?.flag == true, state["restartNeeded"]?.flag == true {
-                Text("Restart Protoke to start using the installed speech recognition.")
+            if name != "acoustic", state["ready"]?.flag == true, state["restartNeeded"]?.flag == true {
+                Text("Restart Protoke to start using it.")
                     .font(.caption).foregroundStyle(.orange)
             }
         } else {
