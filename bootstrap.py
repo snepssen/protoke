@@ -55,10 +55,18 @@ def current_manager():
     return next((m for m in order if shutil.which(MANAGERS[m]["probe"])), None)
 
 
+def venv_root():
+    """`.venv` beside a checkout; inside a signed app bundle (read-only, and
+    replaced on update) the environment lives in the user's Protoke folder."""
+    if ".app" + os.sep + "Contents" + os.sep in HERE + os.sep:
+        return os.path.join(platform_support.config_dir(), "python")
+    return os.path.join(HERE, ".venv")
+
+
 def venv_python():
     folder = "Scripts" if platform_support.IS_WINDOWS else "bin"
     name = "python.exe" if platform_support.IS_WINDOWS else "python"
-    return os.path.join(HERE, ".venv", folder, name)
+    return os.path.join(venv_root(), folder, name)
 
 
 def engine_packages(separation=False):
@@ -95,10 +103,39 @@ def ffmpeg_command(manager):
     return MANAGERS[manager]["command"] + [FFMPEG_PACKAGES[manager]]
 
 
+# The speech runtimes (onnxruntime, MLX) publish wheels some months after a
+# Python release, so the environment is made with the newest Python they
+# support rather than whichever Python happens to run Protoke.
+SUPPORTED_PYTHONS = ("3.13", "3.12", "3.11", "3.10")
+
+
+def base_python():
+    if sys.version_info[:2] in {tuple(map(int, v.split("."))) for v in SUPPORTED_PYTHONS}:
+        return sys.executable
+    for version in SUPPORTED_PYTHONS:
+        found = _locate_python(version)
+        if found:
+            return found
+    return sys.executable
+
+
+def _supported(python):
+    probe = subprocess.run([python, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"],
+                           capture_output=True, text=True)
+    return probe.stdout.strip() in SUPPORTED_PYTHONS
+
+
+def _locate_python(version):
+    from workshop.programs import locate
+    return locate(f"python{version}")
+
+
 def engine_steps(separation=False):
     steps = []
     if not os.path.exists(venv_python()):
-        steps.append([sys.executable, "-m", "venv", os.path.join(HERE, ".venv")])
+        steps.append([base_python(), "-m", "venv", venv_root()])
+    elif not _supported(venv_python()):
+        steps.append([base_python(), "-m", "venv", "--clear", venv_root()])
     steps.append([venv_python(), "-m", "pip", "install", "--upgrade", "pip"])
     steps.append([venv_python(), "-m", "pip", "install", *engine_packages(separation)])
     return steps

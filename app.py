@@ -44,6 +44,7 @@ from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import audio_visuals
+import components
 import diagnostics
 import diagnostic_fixture
 import face_audio
@@ -2022,6 +2023,14 @@ class Handler(BaseHTTPRequestHandler):
     def studio_post(self, payload):
         try:
             action = self.path.rsplit("/", 1)[-1]
+            if action == "component-status":
+                self._send(200, {name: components.status(name) for name in components.SETUP})
+                return
+            if action == "component-setup":
+                if payload.get("confirmed") is not True:
+                    raise ValueError("Confirm the component setup first.")
+                self._send(200, components.start(str(payload.get("component"))))
+                return
             if action == "ipa-status":
                 self._send(200, ipa_model.status())
                 return

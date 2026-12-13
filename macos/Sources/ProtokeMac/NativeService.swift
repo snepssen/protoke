@@ -22,7 +22,8 @@ final class NativeService {
 
         let search = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] +
             (env["PATH"] ?? "").split(separator: ":").map(String.init)
-        let virtualEnvironments = [development, backend].compactMap { $0 }.map { $0 + "/.venv/bin/python" }
+        let support = files.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/protoke/python/bin/python").path
+        let virtualEnvironments = [development, backend].compactMap { $0 }.map { $0 + "/.venv/bin/python" } + [support]
         let candidates = [env["PROTOKE_PYTHON"]].compactMap { $0 } +
             virtualEnvironments + search.map { $0 + "/python3" }
         guard let python = candidates.first(where: { files.isExecutableFile(atPath: $0) }) else {
