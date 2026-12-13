@@ -70,12 +70,17 @@ struct ReviewView: View {
                 }
                 if studio.pending > 0 {
                     HStack {
-                        Text("\(studio.pending) \(studio.pending == 1 ? "word still needs" : "words still need") review")
+                        Text("\(studio.pending) \(studio.pending == 1 ? "word uses" : "words use") untimed display. Review is optional.")
                         Spacer()
                         Button("Continue Sync") {
                             if let next = studio.nextPending(after: -1) { Task { await studio.openTrack(next) } }
                         }
                     }
+                }
+                let unresolved = rows.compactMap { $0.performance?.unresolved }.reduce(0, +)
+                if unresolved > 0 {
+                    Text("\(unresolved) written placements are uncertain or absent. Export uses the available performance timings.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 if studio.unresolvedConflicts {
                     Label("Choose how to handle each existing video below.",
@@ -200,7 +205,7 @@ struct JobProgress: View {
             if job.running {
                 let position = Double(job.itemIndex) + min(1, max(0, job.progress))
                 ProgressView(value: position, total: Double(max(1, job.review.count))) {
-                    Text("\(job.stage.capitalized) · Song \(job.itemIndex + 1) of \(job.review.count) · \(job.current)")
+                    Text("\(stageName(job.stage)) · Song \(job.itemIndex + 1) of \(job.review.count) · \(job.current)")
                 }
             }
             if job.preparing == true {
@@ -210,22 +215,38 @@ struct JobProgress: View {
                             Text(row.name).lineLimit(1)
                             Spacer()
                             Text(row.state == "ready" ? "Ready" : row.state == "failedPrepare"
-                                 ? "Failed" : index == job.itemIndex ? job.stage.capitalized : "Queued")
+                                 ? "Failed" : index == job.itemIndex ? stageName(job.stage) : "Queued")
                         }
                         .font(.caption)
                     }
                 }
             }
             if !job.log.isEmpty {
-                ScrollView {
-                    Text(job.log.joined(separator: "\n"))
-                        .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                DisclosureGroup("Processing details") {
+                    ScrollView {
+                        Text(job.log.joined(separator: "\n"))
+                            .font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 160)
                 }
-                .frame(maxHeight: 160)
             }
         } else {
             ProgressView().controlSize(.small)
+        }
+    }
+
+    private func stageName(_ stage: String) -> String {
+        switch stage {
+        case "queued", "preparingAudio": "Preparing audio"
+        case "separating": "Isolating vocals"
+        case "transcribing": "Recognising vocals"
+        case "matching": "Matching lyrics"
+        case "articulation": "Analysing articulation"
+        case "reconstructing": "Reconstructing the performance"
+        case "refining": "Refining timing"
+        case "karaoke": "Preparing karaoke"
+        default: stage.capitalized
         }
     }
 }
@@ -233,6 +254,9 @@ struct JobProgress: View {
 struct EngineSettings: View {
     @Bindable var studio: StudioModel
     @State private var advanced = false
+    @State private var ipa: StudioSettings?
+    @State private var confirmModel = false
+    @State private var installingModel = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -263,6 +287,25 @@ struct EngineSettings: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            StudioCard(title: "Acoustic timing") {
+                if let ipa {
+                    if ipa["runtime"]?.flag == true {
+                        Text(ipa["installed"]?.flag == true ? "IPA speech model installed · Works offline"
+                             : "Optional speech model unavailable. Recognition still uses word timings.")
+                            .font(.callout).foregroundStyle(.secondary)
+                        Button(ipa["installed"]?.flag == true ? "Repair Speech Model…" : "Download Speech Model…") {
+                            confirmModel = true
+                        }
+                        .disabled(installingModel)
+                    } else {
+                        Text("Acoustic timing needs an ONNX-enabled build and eSpeak NG. Word timing is available.")
+                            .font(.callout).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Text("Checking local model…").foregroundStyle(.secondary)
+                }
+                if installingModel { ProgressView("Downloading and verifying the speech model") }
+            }
             StudioCard(title: "FFmpeg") {
                 Label(studio.ffmpeg ? "Available" : "Setup required",
                       systemImage: studio.ffmpeg ? "checkmark.circle" : "exclamationmark.triangle")
@@ -281,6 +324,23 @@ struct EngineSettings: View {
         }
         .padding(24).frame(width: 520)
         .disabled(!studio.canEditFiles && studio.working)
+        .task { await loadAcousticModel(install: false) }
+        .confirmationDialog("Download the speech model?", isPresented: $confirmModel, titleVisibility: .visible) {
+            Button("Download 318 MB from Hugging Face") { Task { await loadAcousticModel(install: true) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Protoke will verify the downloaded files and keep them available for offline use.")
+        }
+    }
+
+    private func loadAcousticModel(install: Bool) async {
+        guard let api = studio.api else { return }
+        installingModel = install
+        defer { installingModel = false }
+        await studio.report {
+            ipa = try await api.request(install ? "api/studio/ipa-install" : "api/studio/ipa-status",
+                                        install ? ["confirmed": .bool(true)] : [:])
+        }
     }
 
     private struct Engine: Decodable, Identifiable {

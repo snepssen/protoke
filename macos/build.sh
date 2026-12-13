@@ -14,8 +14,13 @@ if ! command -v swift >/dev/null 2>&1 || ! xcrun --find swift >/dev/null 2>&1; t
 fi
 
 export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$native/.build/clang-cache}"
-swift build --build-system native --package-path "$native" -c release --product ProtokeMac
-bin="$(swift build --build-system native --package-path "$native" -c release --show-bin-path)"
+build=(swift build --build-system native --package-path "$native" -c release)
+if [[ -n "${PROTOKE_SWIFT_SCRATCH:-}" ]]; then
+    build+=(--scratch-path "$PROTOKE_SWIFT_SCRATCH")
+fi
+"${build[@]}" --product ProtokeMac
+"${build[@]}" --product protokealign
+bin="$("${build[@]}" --show-bin-path)"
 mkdir -p "$native/dist"
 staging="$(mktemp -d "$native/dist/.build.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
@@ -23,6 +28,7 @@ contents="$staging/Protoke.app/Contents"
 backend="$contents/Resources/Backend"
 mkdir -p "$contents/MacOS" "$backend"
 cp "$bin/ProtokeMac" "$contents/MacOS/ProtokeMac"
+cp "$bin/protokealign" "$contents/MacOS/protokealign"
 cp "$native/Resources/Protoke.icns" "$contents/Resources/Protoke.icns"
 cp "$root"/*.py "$root/index.html" "$root/requirements.txt" "$root/LICENSE" "$backend/"
 for module in separate transcribe workshop; do

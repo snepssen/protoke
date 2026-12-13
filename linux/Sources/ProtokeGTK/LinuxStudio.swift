@@ -464,7 +464,7 @@ final class LinuxStudio {
     }
 
     func export() {
-        guard let api, let jobID, pending == 0, !exportIndices.isEmpty,
+        guard let api, let jobID, !exportIndices.isEmpty,
               exportIndices.allSatisfy({ !needsChoice($0) || choices[$0] != nil }) else { return }
         let output = Dictionary(uniqueKeysWithValues: exportIndices.compactMap { index in
             choices[index].map { (String(index), JSONValue.string($0)) }

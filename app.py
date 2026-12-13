@@ -19,6 +19,7 @@ Test: python3 app.py --render --audio a.wav --json t.json --cover c.jpg --out o.
 import argparse
 import contextlib
 import errno
+import hashlib
 import json
 import math
 import mimetypes
@@ -50,7 +51,10 @@ import face_render
 import lyrics_engine
 import lyrics_align
 import lyric_sync
+import ipa_model
+import karaoke_timing
 import party_motion
+import performance_timing
 import platform_support
 import render_usage
 import separate
@@ -111,7 +115,7 @@ SETTING_KEYS = (
     "facePlacement", "faceScale", "faceGlow", "faceMotion", "faceVocals",
     "faceStyle", "faceColumns", "faceBlink", "faceDials",
     "separateVocals", "separationQuality", "keepVocalStem", "faceExpression",
-    "reuseJson", "outputDir", "lyricsFile", "format",
+    "reuseJson", "outputDir", "lyricsFile", "format", "karaokePresentation",
 )
 
 
@@ -258,10 +262,10 @@ class NoTimedWords(RuntimeError):
     pass
 
 
-def run_transcription(job, item, settings):
+def run_transcription(job, item, settings, source=None, output=None):
     """Transcribe one track with the chosen engine, saving <audio>.words.json."""
     audio = item["audio"]
-    out_json = os.path.splitext(audio)[0] + ".words.json"
+    out_json = output or os.path.splitext(audio)[0] + ".words.json"
     engine_name = settings.get("engine") or transcribe.AUTOMATIC
     set_state(job, stage="transcribing")
 
@@ -281,7 +285,7 @@ def run_transcription(job, item, settings):
             log(job, message)
 
     words = transcribe.normalise_words(
-        engine.transcribe(audio, progress=report))
+        engine.transcribe(source or audio, progress=report))
     if not words:
         raise NoTimedWords(
             f"{engine.label} produced no word timings for "
@@ -529,11 +533,21 @@ def process_item(job, item, settings):
     return render_item(job, prepare_item(job, item, settings))
 
 
-def prepare_item(job, item, settings):
+def neutral_artwork(folder):
+    path = os.path.join(folder, "neutral.ppm")
+    with open(path, "wb") as handle:
+        handle.write(b"P6\n16 16\n255\n" + bytes((17, 22, 36)) * 256)
+    return path
+
+
+def prepare_item(job, item, settings, workspace=None):
     settings = normalise_settings({**DEFAULTS, **settings, **item.get("settings", {})})
     audio = item["audio"]
     companions = track_assets.resolve_track_assets(audio)
     cover = settings.get("cover") or companions["cover"]
+    default_cover = not cover and workspace is not None
+    if default_cover:
+        cover = neutral_artwork(workspace)
     if not cover:
         raise RuntimeError(
             "No companion artwork found. Add a PNG/JPG with the same track "
@@ -547,20 +561,52 @@ def prepare_item(job, item, settings):
     tracks = settings.get("_lyricTracks")
     track = lyrics_align.match_track(tracks, audio) if tracks else None
     lyric_path = item.get("lyrics") or (companions["lyrics"] if not track else None)
-    if lyric_path:
+    pasted = item.get("lyricsText")
+    if workspace and "lyricsText" not in item and not item.get("lyrics"):
+        written = performance_timing.read(performance_timing.sidecar(audio, ".written-lyrics.json"))
+        if written.get("audioSHA256") == performance_timing.identity(audio):
+            pasted = written.get("text")
+    if workspace and "lyricsText" in item:
+        lyric_sync.write_json(performance_timing.sidecar(audio, ".written-lyrics.json"),
+                              {"audioSHA256": performance_timing.identity(audio), "text": pasted})
+    if pasted:
+        track = {"title": "Pasted lyrics", "lines": pasted.splitlines()}
+        lyric_path = None
+    elif lyric_path:
         track = track_assets.parse_track_lyrics(lyric_path)
 
-    set_state(job, current=os.path.basename(audio), progress=0.0)
+    set_state(job, current=os.path.basename(audio), stage="preparingAudio", progress=0.0)
+    duration = audio_duration(audio)
+    if workspace and (not duration or not math.isfinite(duration) or duration <= 0):
+        raise ValueError("This song has no readable audio.")
+    if workspace:
+        stem = item.get("vocals") or companions["vocals"]
+        if stem:
+            stem_duration = audio_duration(stem)
+            if not stem_duration or abs(stem_duration - duration) > 0.075:
+                log(job, "The vocal stem has a different length. Using the original song instead.")
+                stem = None
+        if not stem:
+            stem = vocal_stem_for(job, audio, settings)
+        companions["vocals"] = stem
 
     # 1. transcript — reuse a .json next to the audio, then a previous
     # MacWhisper session on macOS, then transcribe fresh
     tjson = None
     if settings.get("reuseJson", True):
         existing = transcribe.existing_transcript(audio)
+        if existing and workspace:
+            try:
+                existing_words = lyrics_engine.load_words(existing)
+                if not existing_words or any(not 0 <= w["start"] < w["end"] <= duration + 0.075 for w in existing_words):
+                    raise ValueError("Word times do not match the song duration.")
+            except (ValueError, KeyError, TypeError, OSError):
+                log(job, "The transcript beside the song does not match its audio clock.")
+                existing = None
         if existing:
             log(job, f"Using existing transcript: {os.path.basename(existing)}")
             tjson = existing
-        else:
+        elif not workspace:
             try:
                 words = transcribe.macwhisper.words_from_database(audio)
             except Exception:
@@ -571,21 +617,37 @@ def prepare_item(job, item, settings):
                 log(job, f"Reusing earlier MacWhisper transcription "
                          f"({len(words)} words from history)")
     if not tjson:
+        cached_asr = None
+        if workspace:
+            raw_dir = os.path.join(platform_support.cache_dir(), "recognition", "asr")
+            os.makedirs(raw_dir, exist_ok=True)
+            engine = transcribe.resolve(settings.get("engine") or transcribe.AUTOMATIC).name
+            key = hashlib.sha256(json.dumps([performance_timing.identity(audio),
+                                            performance_timing.identity(companions["vocals"]) if companions["vocals"] else None,
+                                            engine, settings.get("mwCmd")]).encode()).hexdigest()
+            cached_asr = os.path.join(raw_dir, key + ".json")
         try:
-            tjson = run_transcription(job, item, settings)
+            if cached_asr and settings.get("reuseJson", True) and os.path.isfile(cached_asr):
+                tjson = cached_asr
+                log(job, "Reusing recognition for the same recording and engine.")
+            else:
+                tjson = run_transcription(job, item, settings, source=companions["vocals"] if workspace else None,
+                                          output=cached_asr)
         except NoTimedWords:
             if track:
                 log(job, "No timed words from ASR. The lyric sheet is available for manual sync.")
             else:
-                tjson = os.path.splitext(audio)[0] + ".words.json"
+                tjson = cached_asr or os.path.splitext(audio)[0] + ".words.json"
                 lyric_sync.write_json(tjson, [])
                 log(job, "No timed words from ASR. Preparing a lyric-free video.")
-    set_state(job, progress=0.35)
+    set_state(job, stage="matching", progress=0.35)
+    raw_words = lyrics_engine.load_words(tjson) if tjson else []
+    raw_transcript = tjson
 
     # 1b. correct the words against the reference lyric sheet, if provided
     if track:
         clean_lines = track_assets.clean_reference_lines(track["lines"])
-        trans_words = lyrics_engine.load_words(tjson) if tjson else []
+        trans_words = raw_words
         data, st = lyrics_align.corrected_json(trans_words, clean_lines)
         tjson = os.path.splitext(audio)[0] + ".corrected.json"
         reference = [line["words"] for line in data["lines"]]
@@ -600,19 +662,47 @@ def prepare_item(job, item, settings):
         log(job, "WARNING: no companion lyric file found — using raw "
                  "transcription")
 
-    if not settings.get("cover"):
+    if not settings.get("cover") and not default_cover:
         log(job, f"Using companion artwork: {os.path.basename(cover)}")
 
-    duration = audio_duration(audio)
     if track:
         duration = duration or max((word["end"] for word in trans_words), default=0.0)
         draft = lyric_sync.Draft(os.path.splitext(audio)[0] + ".sync.json", reference, duration)
     else:
         draft = None
-    return {"audio": audio, "cover": cover, "name": name, "out_dir": out_dir,
+    result = {"audio": audio, "cover": cover, "name": name, "out_dir": out_dir,
             "out_path": out_path, "companions": companions, "settings": settings,
             "transcript": tjson, "draft": draft, "duration": duration,
-            "reference": source if track else None, "colour_seed": secrets.randbits(32)}
+            "reference": source if track else None, "colour_seed": secrets.randbits(32),
+            "rawTranscript": raw_transcript, "defaultCover": default_cover}
+    if workspace:
+        baseline = draft.resolved()[0] if draft else raw_words
+        text = "\n".join(clean_lines) if track else "\n".join(
+            " ".join(w["text"] for w in line["words"]) for line in lyrics_engine.group_lines(raw_words))
+        generated, edits = performance_timing.recognise(
+            audio, companions["vocals"], raw_words, text, baseline, duration,
+            lambda stage: set_state(job, stage=stage, progress={
+                "articulation": 0.45, "reconstructing": 0.72, "refining": 0.78, "karaoke": 0.85}[stage]),
+            lambda message: log(job, message),
+            lambda fraction: set_state(job, stage="articulation", progress=0.45 + 0.25 * max(0, min(1, fraction))))
+        result["performance"] = generated
+        overlay = karaoke_timing.read_overlay(audio)
+        published_legacy = False
+        if draft and overlay:
+            baseline_words, baseline_lines = draft.resolved()
+            published_legacy = karaoke_timing.project_timeline(baseline_words, baseline_lines, overlay, duration)[0] is not baseline_words
+        saved = performance_timing.preferences(audio)
+        if saved.get("presentation") in performance_timing.MODES:
+            settings["karaokePresentation"] = saved["presentation"]
+        if generated.get("lines") and not (draft and (draft.edits or published_legacy)):
+            result["performanceDraft"] = lyric_sync.Draft(edits, generated["lines"], duration)
+            asr, _ = performance_timing.project({}, raw_words, raw_words, duration)
+            if asr:
+                asr_edits = performance_timing.sidecar(audio, ".observation.sync.json")
+                result["observationDraft"] = lyric_sync.Draft(asr_edits, asr, duration)
+            result["transcript"] = os.path.join(workspace, "performed.json")
+            use_timing_source(result, saved.get("source", "performance"))
+    return result
 
 
 def render_item(job, prepared):
@@ -629,7 +719,9 @@ def render_item(job, prepared):
     # 2. subtitles
     set_state(job, stage="styling")
     ass_path = os.path.join(out_dir, name + profile["suffix"] + ".ass")
-    nwords, nlines, used_mode = style_lyrics(tjson, ass_path, settings, prepared["colour_seed"])
+    words, lines = lyrics_engine.load_transcript(tjson)
+    timeline = project_presentation(prepared, words, lines)
+    nwords, nlines, used_mode = style_lyrics(tjson, ass_path, settings, prepared["colour_seed"], timeline=timeline)
     smart_note = " (Smart)" if settings.get("smartSize") else ""
     log(job, f"Styled {nwords} words into {nlines} lyric lines "
              f"— {used_mode} size{smart_note} · "
@@ -666,7 +758,7 @@ def render_item(job, prepared):
                  preset=settings.get("preset", "medium"),
                  format_name=format_name, settings=settings,
                  face_path=face_path, analysis=prepared.get("analysis"),
-                 lyric_words=lyrics_engine.load_transcript(tjson)[0],
+                 lyric_words=timeline[0],
                  vocal_stem=companions.get("vocals"), motion_seed=prepared["colour_seed"])
     try:
         usage_store().record(settings, effects)
@@ -677,7 +769,7 @@ def render_item(job, prepared):
     return out_path
 
 
-def style_lyrics(tjson, ass_path, settings, seed):
+def style_lyrics(tjson, ass_path, settings, seed, timeline=None):
     return lyrics_engine.transcript_to_ass(
         tjson, ass_path,
         colors={"accent": settings["accent"], "active": settings["active"],
@@ -687,7 +779,7 @@ def style_lyrics(tjson, ass_path, settings, seed):
         spacing=settings["spacing"], smart=settings["smartSize"],
         gap_break=settings["lineGap"], line_count=settings["lineCount"],
         lyric_position=settings["lyricPosition"], video_format=settings["format"],
-        waveform=settings["waveform"])
+        waveform=settings["waveform"], timeline=timeline)
 
 
 def face_tempo(job, audio, settings):
@@ -884,8 +976,13 @@ def studio_inputs(payload):
             raise ValueError("Select each supported audio file once.")
         seen.add(audio)
         item = {"audio": audio, "settings": {"face": bool(entry.get("face"))}}
+        if entry.get("lyricsText") is not None:
+            text = entry["lyricsText"]
+            if not isinstance(text, str) or len(text) > 16000:
+                raise ValueError("Paste up to 16,000 characters of written lyrics.")
+            item["lyricsText"] = text.strip()
         for field, extensions in (("lyrics", track_assets.LYRIC_EXTS),
-                                  ("cover", track_assets.IMAGE_EXTS)):
+                                  ("cover", track_assets.IMAGE_EXTS), ("vocals", track_assets.AUDIO_EXTS)):
             file = entry.get(field)
             if file:
                 if (not isinstance(file, str) or not file.lower().endswith(extensions)
@@ -894,9 +991,17 @@ def studio_inputs(payload):
                 if field == "cover":
                     item["settings"]["cover"] = file
                 else:
-                    item["lyrics"] = file
+                    item[field] = file
         items.append(item)
     return items
+
+
+def studio_assets(audio):
+    assets = track_assets.resolve_track_assets(audio)
+    paste = performance_timing.read(performance_timing.sidecar(audio, ".written-lyrics.json"))
+    if paste.get("text") and os.path.isfile(audio) and paste.get("audioSHA256") == performance_timing.identity(audio):
+        assets["lyricsText"] = paste["text"]
+    return assets
 
 
 def studio_summary(prepared):
@@ -906,7 +1011,7 @@ def studio_summary(prepared):
     plain = sum(value is None for value in draft.edits.values()) if draft else 0
     remaining = sum(str(index) not in draft.edits for index in draft.editable) if draft else 0
     return {"name": prepared["name"], "output": prepared["out_path"],
-            "cover": os.path.basename(prepared["cover"]),
+            "cover": "Neutral background" if prepared.get("defaultCover") else os.path.basename(prepared["cover"]),
             "lyrics": prepared["reference"], "duration": prepared["duration"],
             "format": settings["format"], "font": settings["font"],
             "size": settings["sizeMode"], "smartSize": settings["smartSize"],
@@ -917,29 +1022,26 @@ def studio_summary(prepared):
             "mode": "extreme" if settings["visualMode"] == "party" and settings["extremeMode"]
             else settings["visualMode"], "waveform": settings["waveform"],
             "face": bool(settings.get("face")), "vocals": bool(prepared["companions"].get("vocals")),
-            "remaining": remaining, "timed": timed, "plain": plain}
+            "remaining": remaining, "timed": timed, "plain": plain,
+            "performance": prepared.get("performance", {}).get("summary")}
 
 
 def prepare_studio_track(job, item, settings, folder):
-    prepared = prepare_item(job, item, settings)
+    prepared = prepare_item(job, item, settings, workspace=folder)
     mix_path = os.path.join(folder, "mix.wav")
-    set_state(job, stage="analysing", progress=0.45)
+    set_state(job, stage="karaoke", progress=0.90)
     audio_visuals.decode_wav(prepared["audio"], mix_path, FFMPEG)
     prepared["mix"] = mix_path
     prepared["folder"] = folder
     prepared["artwork"] = prepare_cover(prepared["cover"], folder, settings["format"])
     draft = prepared["draft"]
-    if prepared["settings"]["separateVocals"] and not prepared["companions"].get("vocals"):
-        stem = vocal_stem_for(job, prepared["audio"], prepared["settings"])
-        if stem:
-            prepared["companions"]["vocals"] = stem
     vocal_path = None
     if draft or prepared["settings"]["waveform"] != "off":
         vocal_path = preview_vocal(job, prepared["companions"].get("vocals"), folder)
     if vocal_path:
         prepared["vocalPreview"] = vocal_path
         prepared["vocalWave"] = audio_visuals.analyse(vocal_path, spectrum=False).waveform
-    set_state(job, stage="analysing", progress=0.65)
+    set_state(job, stage="karaoke", progress=0.96)
     prepared["analysis"] = analyse_track(mix_path, prepared["settings"], vocal_path)
     prepared["duration"] = prepared["analysis"].duration
     if draft:
@@ -1059,25 +1161,55 @@ def studio_prepare(job, settings, indices=None):
               progress=1.0, preparing=False, errors=errors)
 
 
+def project_presentation(prepared, words, lines):
+    overlay = karaoke_timing.read_overlay(prepared["audio"])
+    if overlay:
+        projected = karaoke_timing.project_timeline(words, lines, overlay, prepared["duration"])
+        if projected[0] is not words or not prepared.get("generatedTimeline"):
+            return projected
+    if prepared.get("performance"):
+        return performance_timing.presentation(words, lines, prepared["settings"].get("karaokePresentation") or "adaptive")
+    return words, lines
+
+
+def use_timing_source(prepared, source):
+    observed = source == "observation" and "observationDraft" in prepared
+    prepared["draft"] = prepared["observationDraft" if observed else "performanceDraft"]
+    prepared["timingSource"] = "observation" if observed else "performance"
+    prepared["generatedTimeline"] = not observed
+
+
 def studio_track(prepared, selected=None):
     draft, settings = prepared["draft"], prepared["settings"]
     if draft:
         words, lines = draft.resolved()
     else:
         words, lines = lyrics_engine.load_transcript(prepared["transcript"])
+    source_words = words
+    overlay = karaoke_timing.read_overlay(prepared["audio"])
+    words, lines = project_presentation(prepared, words, lines)
     numbers = {id(word): index for index, word in enumerate(words)}
     layout, _, active_size, inactive_size, gap = lyrics_engine.display_layout(
         words, lines, size_mode=settings["sizeMode"], spacing=settings["spacing"],
         smart=settings["smartSize"], gap_break=settings["lineGap"], video_format=settings["format"])
     baseline = lyrics_engine.reading_baseline(
         video_formats.get_video_format(settings["format"]), active_size, settings["waveform"])
-    return {"words": words, "lines": [[numbers[id(word)] for word in line["words"]]
+    return {"words": words, "sourceWords": source_words if words is not source_words else None,
+            "karaokeMode": overlay["mode"] if overlay and not prepared.get("generatedTimeline") else
+            settings.get("karaokePresentation") or ("adaptive" if prepared.get("performance") else "word"),
+            "analysisReport": prepared.get("performance", {}).get("report"),
+            "rawTranscript": prepared.get("rawTranscript"),
+            "generatedTimeline": prepared.get("generatedTimeline", False),
+            "canCompareSource": "observationDraft" in prepared,
+            "timingSource": prepared.get("timingSource"),
+            "lines": [[numbers[id(word)] for word in line["words"]]
                                       for line in layout],
             "lyricWindows": audio_visuals.lyric_windows(words),
             "equaliserColours": audio_visuals.equaliser_palette(settings),
             "focus": draft.focus(selected) if draft else None,
             "pendingWord": draft.pending() if draft else None, "canEditWords": draft is not None,
             "summary": studio_summary(prepared), "vocalPreview": bool(prepared.get("vocalPreview")),
+            "vocalSource": prepared["companions"].get("vocals"),
             "activeSize": active_size, "inactiveSize": inactive_size, "gap": gap, "baseline": baseline,
             "settings": {key: settings.get(key) for key in SETTING_KEYS}}
 
@@ -1094,6 +1226,9 @@ def cut_media(source, target, start, duration):
 def studio_clip(prepared, words, lines, position):
     """Render a short, low-resolution proof without changing saved timings."""
     settings = prepared["settings"]
+    audio = prepared.get("audio")
+    if audio:
+        words, lines = project_presentation(prepared, words, lines)
     duration = prepared["duration"]
     start = min(max(0.0, position - 1.0), max(0.0, duration - 4.0))
     length = min(4.0, duration - start)
@@ -1117,6 +1252,12 @@ def studio_clip(prepared, words, lines, position):
         visible_words = [dict(word, start=max(0.0, word["start"] - start),
                               end=min(length, word["end"] - start))
                          for word in words if word["end"] > start and word["start"] < start + length]
+        for word in visible_words:
+            if "acousticPhones" in word:
+                word["acousticPhones"] = [dict(phone, start=max(0.0, phone["start"] - start),
+                                               end=min(length, phone["end"] - start))
+                                           for phone in word["acousticPhones"]
+                                           if phone["end"] > start and phone["start"] < start + length]
         face = None
         if settings["face"]:
             lyric_sync.write_json(transcript, {"lines": [{"words": visible_words}]})
@@ -1194,8 +1335,6 @@ def studio_render_plan(job, payload):
             continue
         if state == "failedRender" and not failed_only:
             continue
-        if item["draft"] and item["draft"].pending() is not None:
-            raise ValueError("Review each queued word before rendering.")
         choice = choices.get(str(index), "protect" if protected else "replace")
         if choice not in ("protect", "replace", "keep", "skip"):
             raise ValueError("Unknown export conflict choice.")
@@ -1379,6 +1518,14 @@ class Handler(BaseHTTPRequestHandler):
     def studio_post(self, payload):
         try:
             action = self.path.rsplit("/", 1)[-1]
+            if action == "ipa-status":
+                self._send(200, ipa_model.status())
+                return
+            if action == "ipa-install":
+                if payload.get("confirmed") is not True:
+                    raise ValueError("Confirm the speech-model download first.")
+                self._send(200, ipa_model.install())
+                return
             if action in ("prepare", "look-clip") and not FFMPEG:
                 raise ValueError("Install FFmpeg with subtitle support first.")
             if action == "look-clip":
@@ -1418,6 +1565,24 @@ class Handler(BaseHTTPRequestHandler):
                     info = {"jobId": job["id"]}
                 elif running:
                     raise ValueError("This queue is still running.")
+                elif action == "presentation":
+                    mode = payload.get("mode")
+                    track = job["_prepared"].get(payload.get("track"))
+                    if track is None or mode not in performance_timing.MODES:
+                        raise ValueError("Choose a karaoke presentation for this song.")
+                    performance_timing.save_preferences(track["audio"], presentation=mode)
+                    track["settings"]["karaokePresentation"] = mode
+                    info = studio_track(track, payload.get("word"))
+                elif action == "timing-source":
+                    source = payload.get("source")
+                    index = payload.get("track")
+                    track = job["_prepared"].get(index)
+                    if track is None or "observationDraft" not in track or source not in ("performance", "observation"):
+                        raise ValueError("There is no alternate timeline for this song.")
+                    performance_timing.save_preferences(track["audio"], source=source)
+                    use_timing_source(track, source)
+                    info = studio_track(track)
+                    job["review"][index] = {**info["summary"], "state": job["review"][index]["state"]}
                 elif action == "retry-prepare":
                     requested = payload.get("track")
                     indices = [index for index, row in enumerate(job["review"])
@@ -1499,8 +1664,6 @@ class Handler(BaseHTTPRequestHandler):
         audio = item["audio"]
         companions = track_assets.resolve_track_assets(audio)
         cover = settings.get("cover") or companions["cover"]
-        if not cover:
-            raise ValueError("Choose artwork for the preview song.")
         if settings.get("extremeMode") and payload.get("previewStrobe") is not True:
             settings["extremeMode"] = False
         length = audio_duration(audio) or 0
@@ -1509,6 +1672,7 @@ class Handler(BaseHTTPRequestHandler):
         position = min(max(0, float(payload.get("position", 0))), max(0, length - 4))
         folder = tempfile.TemporaryDirectory(prefix="protoke-look-")
         try:
+            cover = cover or neutral_artwork(folder.name)
             mix = os.path.join(folder.name, "mix.wav")
             cut_media(audio, mix, position, min(length - position, 4))
             analysis = analyse_track(mix, settings)
@@ -1569,10 +1733,7 @@ class Handler(BaseHTTPRequestHandler):
 
         elif self.path == "/api/assets":
             files = payload.get("files") or []
-            self._send(200, {
-                "items": [track_assets.resolve_track_assets(path)
-                          for path in files]
-            })
+            self._send(200, {"items": [studio_assets(path) for path in files if isinstance(path, str)]})
 
         elif self.path.startswith("/api/studio/"):
             self.studio_post(payload)

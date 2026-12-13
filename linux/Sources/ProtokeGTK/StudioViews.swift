@@ -256,7 +256,7 @@ extension LinuxStudio {
         }
         if !exportIndices.isEmpty {
             let count = exportIndices.filter { choices[$0] != "skip" }.count
-            let ready = pending == 0 && exportIndices.allSatisfy { !needsChoice($0) || choices[$0] != nil }
+            let ready = exportIndices.allSatisfy { !needsChoice($0) || choices[$0] != nil }
             let title = count == 0 ? "Skip Conflicts" : "Export \(count) \(count == 1 ? "Video" : "Videos")"
             append(footer, button(title, primary: true, enabled: ready && !busy) { [weak self] in self?.export() })
         } else {

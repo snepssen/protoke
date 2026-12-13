@@ -131,6 +131,7 @@ class Draft:
         for key, times in edits.items():
             if times is None:
                 words[int(key)]["timing_reliable"] = False
+                words[int(key)]["manualUntimed"] = True
             else:
                 words[int(key)].update(start=times[0], end=times[1],
                                        timing_reliable=True, manual=True)

@@ -73,11 +73,15 @@ toolchain. To rebuild with dependencies already installed, run:
 ./macos/build.sh --open
 ```
 
-The Mac studio covers file selection, video styling, manual lyric timing and
-export. It uses a portable Swift package for the studio API and timing model,
-and starts the existing Python and FFmpeg engine on a private loopback port.
-The app bundle includes the engine source and uses the Python interpreter and
-FFmpeg installation on your Mac.
+The Mac studio covers file selection, video styling, lyric recognition and
+export. Add a song, optionally include written lyrics or artwork, then select
+**Recognise Lyrics** in Files. Sync opens with a playable timeline. Review
+and manual changes are optional before exporting. The Studio uses the existing
+Python and FFmpeg engine on a private loopback port.
+
+[Recognition, optional local acoustic model and export workflow](docs/recognise-lyrics.md).
+An ONNX-enabled developer build uses `PROTOKE_ONNX_PACKAGE` as described in
+[native acoustic model setup](docs/phonetic-enhancement.md).
 
 ### Windows
 

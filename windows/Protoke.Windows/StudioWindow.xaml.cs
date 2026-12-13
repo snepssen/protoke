@@ -361,11 +361,11 @@ public partial class StudioWindow : Window
             .OfType<ReviewRow>().ToArray() ?? [];
         ReviewRows.ItemsSource = rows;
         var pending = job?.Pending ?? 0;
-        ReviewHint.Text = pending > 0 ? $"Review {pending} pending word(s) before export."
+        ReviewHint.Text = pending > 0 ? $"{pending} word(s) use untimed display. Review is optional."
             : "Check the output paths and choose how to handle any existing videos.";
         ExportReady.Visibility = Visible(rows.Any(row => row.Summary.State == "ready"));
         RetryExports.Visibility = Visible(rows.Any(row => row.Summary.State == "failedRender"));
-        ExportReady.IsEnabled = RetryExports.IsEnabled = pending == 0;
+        ExportReady.IsEnabled = RetryExports.IsEnabled = true;
         RetryPrep.Visibility = Visible(rows.Any(row => row.Summary.State is "queued" or "failedPrepare"));
     }
 

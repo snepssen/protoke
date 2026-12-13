@@ -29,10 +29,15 @@ final class NativeService {
             throw StudioAPI.Failure.request("Python 3.10 or later is required. Run setup.sh from the Protoke folder.")
         }
 
+        var environment = env.merging(["PATH": search.joined(separator: ":")]) { _, new in new }
+        if let cli = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("protokealign"),
+           files.isExecutableFile(atPath: cli.path) {
+            environment["PROTOKE_PHONETIC_CLI"] = cli.path
+        }
         let service = try await StudioService.launch(
             backend: URL(fileURLWithPath: backend, isDirectory: true),
             python: URL(fileURLWithPath: python),
-            environment: env.merging(["PATH": search.joined(separator: ":")]) { _, new in new }
+            environment: environment
         )
         self.service = service
         return service.api

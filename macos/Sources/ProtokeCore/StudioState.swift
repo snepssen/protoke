@@ -4,16 +4,20 @@ public struct Song: Decodable, Identifiable, Sendable {
     public let audio: String
     public var cover: String?
     public var lyrics: String?
-    public let vocals: String?
+    public var vocals: String?
+    public let alternatives: [String: [String]]?
+    public var lyricsText: String?
     public var face: Bool = false
     public var id: String { audio }
     public var name: String { URL(fileURLWithPath: audio).deletingPathExtension().lastPathComponent }
 
-    private enum CodingKeys: String, CodingKey { case audio, cover, lyrics, vocals }
+    private enum CodingKeys: String, CodingKey { case audio, cover, lyrics, vocals, alternatives, lyricsText }
 
     public var input: JSONValue {
         .object(["audio": .string(audio), "cover": cover.map(JSONValue.string) ?? .null,
-                 "lyrics": lyrics.map(JSONValue.string) ?? .null, "face": .bool(face)])
+                 "lyrics": lyrics.map(JSONValue.string) ?? .null, "vocals": vocals.map(JSONValue.string) ?? .null,
+                 "lyricsText": lyricsText.map(JSONValue.string) ?? .null,
+                 "face": .bool(face)])
     }
 }
 
@@ -64,6 +68,17 @@ public struct RenderSummary: Decodable, Sendable {
     public let plain: Int?
     public let error: String?
     public let state: String?
+    public let performance: PerformanceSummary?
+}
+
+public struct PerformanceSummary: Decodable, Sendable {
+    public let analysis: String
+    public let unresolved: Int
+    public let provisional: Int
+    public let added: Int?
+    public let repeated: Int?
+    public let fragments: Int?
+    public let syllables: Int?
 }
 
 public struct LyricWord: Decodable, Sendable {
@@ -72,6 +87,20 @@ public struct LyricWord: Decodable, Sendable {
     public let end: Double
     public let timing_reliable: Bool?
     public let manual: Bool?
+    public let manualUntimed: Bool?
+    public let karaokeUnits: [KaraokeUnit]?
+    public let occurrenceID: String?
+    public let kind: String?
+    public let timingStatus: String?
+    public let presentation: String?
+}
+
+public struct KaraokeUnit: Decodable, Sendable {
+    public let start: Double
+    public let end: Double
+    public let prefix: String
+    public let active: String
+    public let suffix: String
 }
 
 public struct WordFocus: Decodable, Sendable {
@@ -128,12 +157,20 @@ public struct TimingDraft: Equatable, Sendable {
 
 public struct Track: Decodable, Sendable {
     public let words: [LyricWord]
+    public let sourceWords: [LyricWord]?
+    public let karaokeMode: String?
+    public let generatedTimeline: Bool?
+    public let rawTranscript: String?
+    public let analysisReport: String?
+    public let canCompareSource: Bool?
+    public let timingSource: String?
     public let lines: [[Int]]
     public let focus: WordFocus?
     public let pendingWord: Int?
     public let canEditWords: Bool?
     public let summary: RenderSummary
     public let vocalPreview: Bool
+    public let vocalSource: String?
     public let settings: StudioSettings
     public let activeSize: Double
     public let inactiveSize: Double
