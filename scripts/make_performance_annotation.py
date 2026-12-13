@@ -13,6 +13,7 @@ Usage: make_performance_annotation.py --master WAV --lead WAV --backing WAV
        [--lyrics FILE] --start S --duration S --output DIR [--prefill]
 """
 import argparse
+import base64
 import json
 from pathlib import Path
 import sys
@@ -57,8 +58,8 @@ Mark doubtful boundaries in Uncertainty instead of guessing silently.</p>
 <script>
 const $=id=>document.getElementById(id), canvas=$('wave'), ctx=canvas.getContext('2d');
 const players={}; for(const s of ['master','lead','backing']){const p=players[s]=new Audio();p.preload='auto';
- if(location.protocol==='file:')p.src=task.files[s];  // opened from disk: seeking works directly
- else fetch(task.files[s]).then(r=>r.blob()).then(b=>p.src=URL.createObjectURL(b));}  // served: play from memory so seeking never depends on the server
+ p.src=task.audio?task.audio[s]:task.files[s];  // embedded audio needs no file access, so double-clicking the page works in every browser
+ p.onerror=()=>{$('status').textContent=`Could not load the ${s} audio.`};}
 let current='master', until=null;
 const P=()=>players[current];
 $('origin').textContent=`${task.name} · excerpt ${task.start.toFixed(2)}–${(task.start+task.duration).toFixed(2)} s of the song`;
@@ -67,7 +68,7 @@ function now(){return P().currentTime}
 function switchTo(s){const t=now(),playing=!P().paused;P().pause();current=s;P().currentTime=t;P().playbackRate=+$('speed').value;if(playing)P().play();}
 $('source').onchange=e=>switchTo(e.target.value);
 $('speed').onchange=e=>{for(const p of Object.values(players))p.playbackRate=+e.target.value};
-$('play').onclick=()=>{until=null;P().paused?P().play():P().pause()};
+$('play').onclick=e=>{e.currentTarget.blur();until=null;if(P().paused)P().play().catch(err=>$('status').textContent='Playback failed: '+err.message);else P().pause()};
 function paint(){ctx.fillStyle='#172e36';ctx.fillRect(0,0,1100,120);
  const draw=(peaks,mid,colour)=>{ctx.strokeStyle=colour;ctx.beginPath();peaks.forEach((v,i)=>{const x=i*1100/peaks.length;ctx.moveTo(x,mid-v*28);ctx.lineTo(x,mid+v*28)});ctx.stroke()};
  draw(task.peaks.lead,32,'#7edacf');draw(task.peaks.backing,90,'#c7a6ff');
@@ -91,8 +92,8 @@ function addRow(d={}){const tr=$('rows').insertRow();tr._d=d;
  function changed(){tr._d.edited=true;state()}
  function state(){tr.className=ok.checked?'':'unconfirmed';const off=kind.value==='omitted';start.disabled=end.disabled=off;progress()}
  for(const i of [kind,source,text,start,end,unc])i.addEventListener('input',changed);ok.onchange=state;
- const play=el('button',{textContent:'▶',title:'Play this row',onclick:()=>{if(start.value&&end.value){P().currentTime=Math.max(0,+start.value-.15);until=+end.value+.1;P().play()}}});
- const ctx2=el('button',{textContent:'⟲',title:'Play with 1.5 s context',onclick:()=>{if(start.value){P().currentTime=Math.max(0,+start.value-1.5);until=(+end.value||+start.value)+1.5;P().play()}}});
+ const play=el('button',{textContent:'▶',title:'Play this row',onclick:()=>{if(start.value&&end.value){P().currentTime=Math.max(0,+start.value-.15);until=+end.value+.1;P().play().catch(err=>$('status').textContent='Playback failed: '+err.message)}}});
+ const ctx2=el('button',{textContent:'⟲',title:'Play with 1.5 s context',onclick:()=>{if(start.value){P().currentTime=Math.max(0,+start.value-1.5);until=(+end.value||+start.value)+1.5;P().play().catch(err=>$('status').textContent='Playback failed: '+err.message)}}});
  const del=el('button',{textContent:'✕',title:'Remove row',onclick:()=>{tr.remove();progress()}});
  [ok,kind,source,text,tcell(start),tcell(end),unc].forEach(x=>tr.insertCell().append(x));tr.insertCell().append(play,ctx2,del);
  tr._get=()=>({confirmed:ok.checked,kind:kind.value,source:source.value,text:text.value.trim(),start:start.value===''?null:+start.value,
@@ -158,6 +159,7 @@ def main():
             "masterRate": sf.info(str(args.master)).samplerate,
             "sources": {s: {"path": str(getattr(args, s))} for s in ("master", "lead", "backing")},
             "files": {s: f"{s}.wav" for s in files},
+            "audio": {s: "data:audio/wav;base64," + base64.b64encode(files[s].read_bytes()).decode() for s in files},
             "lyrics": args.lyrics.read_text() if args.lyrics else "",
             "peaks": {"lead": peaks["lead"], "backing": peaks["backing"]},
             "prefill": prefill(files, args.ffmpeg) if args.prefill else [],
