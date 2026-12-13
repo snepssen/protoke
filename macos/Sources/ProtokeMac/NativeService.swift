@@ -38,6 +38,10 @@ final class NativeService {
            files.isExecutableFile(atPath: cli.path) {
             environment["PROTOKE_RENDER_CLI"] = cli.path
         }
+        if let cli = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("protoke-render"),
+           files.isExecutableFile(atPath: cli.path) {
+            environment["PROTOKE_PORTABLE_RENDER"] = cli.path
+        }
         let service = try await StudioService.launch(
             backend: URL(fileURLWithPath: backend, isDirectory: true),
             python: URL(fileURLWithPath: python),

@@ -26,3 +26,7 @@ system. FFmpeg stays available for compatibility export and portable encoding.
 From the package's `App` directory, run `protoke-render --list-devices` or
 `protoke-render.exe --list-devices` to see adapters. A software GPU adapter
 requires an explicit `PROTOKE_GPU_SOFTWARE=1` for correctness testing.
+
+## Troubleshooting and moving projects
+
+Use **Diagnostics** to inspect graphics, encoder trials and the most recent local failure. The built-in checks use generated media. Save and review the ZIP before attaching it to a support report. Use **Save Portable Project** from a prepared song and **Add Folder** to reopen a portable project. See the repository's [support guide](../docs/support.md), [portable project guide](../docs/project-portability.md) and [hardware qualification procedure](../docs/hardware-qualification.md).

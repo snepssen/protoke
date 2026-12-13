@@ -158,7 +158,7 @@ def project(report, raw, baseline, duration):
     return [line["words"] for line in lyrics_engine.group_lines(timeline, max_chars=56, max_words=8)], summary
 
 
-def recognise(audio, stem, raw, lyrics, baseline, duration, stage, diagnostic, progress=lambda value: None):
+def recognise(audio, stem, raw, lyrics, baseline, duration, stage, diagnostic, progress=lambda value: None, *, portable=False):
     """Use a project snapshot plus a shared waveform posterior cache."""
     audio_sha = identity(audio)
     path = sidecar(audio, ".performance.json")
@@ -168,13 +168,17 @@ def recognise(audio, stem, raw, lyrics, baseline, duration, stage, diagnostic, p
     espeak = shutil.which("espeak-ng")
     model = ipa_model.discover() if command and espeak else None
     content = {"lyrics": lyrics, "transcript": raw, "baseline": baseline}
-    key = hashlib.sha256(json.dumps([ANALYSIS_VERSION, audio_sha, identity(stem) if stem else None, content,
-                                    ipa_model.REVISION if model else None], sort_keys=True).encode()).hexdigest()
+    inputs = [ANALYSIS_VERSION, audio_sha, identity(stem) if stem else None, content]
+    signature = hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+    key = hashlib.sha256(json.dumps([*inputs, ipa_model.REVISION if model else None],
+                                    sort_keys=True).encode()).hexdigest()
     if saved.get("version") in (1, PROJECT_VERSION) and saved.get("audioSHA256") == audio_sha and saved.get("lines"):
         deferred = model and lyrics.strip() and not saved.get("report")
         matching = saved.get("version") == PROJECT_VERSION and saved.get("key") == key and not deferred
         edited = correction.is_file() and lyric_sync.Draft(correction, saved["lines"], duration).edits
-        if matching or edited:
+        portable_match = (portable and saved.get("version") == PROJECT_VERSION
+                          and saved.get("inputSignature") == signature)
+        if matching or edited or portable_match:
             diagnostic("Reusing the saved performance.")
             return saved, correction
     report = {}
@@ -217,7 +221,7 @@ def recognise(audio, stem, raw, lyrics, baseline, duration, stage, diagnostic, p
     if not lines:
         return dict(summary=summary), correction
     value = {"version": PROJECT_VERSION, "audioSHA256": audio_sha, "key": key, "lines": lines,
-             "summary": summary, "report": report_path}
+             "summary": summary, "report": report_path, "inputSignature": signature}
     lyric_sync.write_json(path, value)
     return value, correction
 

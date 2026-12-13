@@ -120,6 +120,7 @@ jobs:
             test -n "$VK_ICD_FILENAMES"
             export XDG_RUNTIME_DIR="$RUNNER_TEMP"
             python scripts/check_portable_rendering.py --cli "$runner" --out "$RUNNER_TEMP/protoke-vulkan-correctness" --allow-software
+            python scripts/check_production_rendering.py --cli "$runner" --out "$RUNNER_TEMP/protoke-production-conformance" --allow-software
           fi
           echo "PROTOKE_PORTABLE_BINARY=$runner" >> "$GITHUB_ENV"
           echo "RUSTUP_TOOLCHAIN=1.91.1" >> "$GITHUB_ENV"

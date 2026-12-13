@@ -10,6 +10,7 @@
     <DockPanel Margin="24">
         <StackPanel DockPanel.Dock="Top">
             <DockPanel Margin="0,0,0,12">
+                <Button Content="Diagnostics…" Click="ShowDiagnostics" DockPanel.Dock="Right" Margin="4,0,0,0"/>
                 <Button x:Name="StatsButton" Content="Stats" Click="OpenStats" DockPanel.Dock="Right" Margin="0"/>
                 <TextBlock Text="Protoke" FontSize="26" FontWeight="SemiBold"/>
             </DockPanel>
@@ -404,10 +405,21 @@
                                 <ComboBoxItem Content="0.5×"/>
                                 <ComboBoxItem Content="1×"/>
                             </ComboBox>
+                            <Button x:Name="LiveButton" Content="Live Preview" Click="ToggleLivePreview"/>
                             <Button x:Name="ProofButton" Content="Render Preview…" Click="RenderProof"/>
                             <Button Content="Edit Modulation…" Click="EditModulation"/>
+                            <Button Content="Music Preset…" Click="ChangeMusicPreset"/>
+                            <Button Content="Save Portable Project…" Click="SavePortableProject"/>
                             <TextBlock x:Name="AudioSource" VerticalAlignment="Center" TextWrapping="Wrap"/>
                         </WrapPanel>
+                        <StackPanel x:Name="LivePanel" Visibility="Collapsed" Margin="0,0,0,9">
+                            <Image x:Name="LiveImage" MaxHeight="350" Stretch="Uniform" SizeChanged="LiveSizeChanged"/>
+                            <DockPanel>
+                                <TextBlock Text="Preview intensity" DockPanel.Dock="Left" Margin="0,0,8,0"/>
+                                <TextBlock x:Name="LiveStatus" DockPanel.Dock="Right" Margin="8,0,0,0"/>
+                                <Slider x:Name="LiveIntensity" Minimum="0" Maximum="1.5" ValueChanged="LiveIntensityChanged"/>
+                            </DockPanel>
+                        </StackPanel>
                         <local:TimingCanvas x:Name="Timeline" Height="150" AutomationProperties.Name="Audio and word timeline"/>
                         <DockPanel Margin="0,8,0,5">
                             <TextBlock x:Name="CursorReadout" Text="0.000 s" Width="80" DockPanel.Dock="Right" TextAlignment="Right"/>

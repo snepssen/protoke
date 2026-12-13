@@ -6,6 +6,38 @@ namespace Protoke.Windows;
 
 public partial class StudioWindow
 {
+    private async void ChangeMusicPreset(object sender, RoutedEventArgs e)
+    {
+        await RunAsync(async () =>
+        {
+            if (jobId is null || track is null || defaults?.AutomationPresets is not { Length: > 0 } presets)
+                return;
+            var state = await Api.RequestAsync<JsonObject>("api/studio/automation-state", new { jobId, track = trackIndex });
+            var dialog = new Window
+            {
+                Title = "Music Preset", Owner = this, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Width = 330, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize
+            };
+            var form = new StackPanel { Margin = new Thickness(18) };
+            var selector = new ComboBox { ItemsSource = presets, SelectedItem = state["automationPreset"]?.GetValue<string>() };
+            form.Children.Add(new Label { Content = "Preset", Target = selector });
+            form.Children.Add(selector);
+            var apply = new Button { Content = "Apply", IsDefault = true, Margin = new Thickness(0, 12, 0, 0) };
+            apply.Click += (_, _) => { dialog.DialogResult = true; };
+            form.Children.Add(apply);
+            dialog.Content = form;
+            if (dialog.ShowDialog() != true || selector.SelectedItem is not string preset)
+                return;
+            await Api.RequestAsync<JsonObject>("api/studio/automation-switch", new { jobId, track = trackIndex, preset });
+            if (liveRenderer is not null)
+            {
+                CloseLivePreview();
+                await OpenLivePreviewAsync();
+            }
+            Notice.Text = "Music preset applied to preview and export.";
+        });
+    }
+
     private async void EditModulation(object sender, RoutedEventArgs e)
     {
         await RunAsync(async () =>
@@ -77,8 +109,11 @@ public partial class StudioWindow
             if (dialog.ShowDialog() != true) return;
             command["automationRoutes"] = routes;
             command["automationIntensity"] = intensity.Value;
-            await Api.RequestAsync<JsonObject>("api/studio/" + (save ? "automation-save" : "automation"), command);
-            Notice.Text = save ? "Modulation saved with the song." : "Modulation applied to the next preview and export.";
+            var result = await Api.RequestAsync<JsonObject>("api/studio/" + (save ? "automation-save" : "automation"), command);
+            if (liveRenderer is not null) SetLiveAutomation(result["patch"], intensity.Value);
+            var unavailable = result["patch"]?["unavailable"]?.AsArray().Select(value => value?.GetValue<string>()).ToArray();
+            Notice.Text = unavailable?.Length > 0 ? "Unavailable routes: " + string.Join(", ", unavailable) :
+                save ? "Modulation saved with the song." : "Modulation applied to preview and export.";
         });
     }
 }

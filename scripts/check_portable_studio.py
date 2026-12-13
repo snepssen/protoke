@@ -76,6 +76,29 @@ def check(args, folder):
         assert any(w["text"] == "żółć" and not w.get("timing_reliable", True) for w in words), words
         recipe = ci_check.api(ready, "api/studio/gpu-preview", command)["composition"]
         assert {item["stemID"] for item in recipe["signals"]} == {"bass","drums","voice"}, recipe
+        live = ci_check.api(ready, "api/studio/portable-preview", command)
+        assert Path(live["recipe"]).is_file() and live["intensity"] == .66, live
+        cinema = ci_check.api(ready, "api/studio/automation-switch", {**command, "preset": "cinematic"})
+        assert cinema["settings"]["automationPreset"] == "cinematic"
+        assert cinema["settings"]["automationRoutes"] is None
+        cinema_recipe = ci_check.api(ready, "api/studio/gpu-preview", command)["composition"]
+        assert cinema_recipe["layers"][0]["ambient"]
+        ci_check.api(ready, "api/studio/automation-switch", {**command, "preset": "electronic"})
+        ci_check.api(ready, "api/studio/automation", {**command, "automationRoutes": state["automationRoutes"]})
+        saved = args.out / "Portable fixture – ż"
+        ci_check.api(ready, "api/studio/project-save", {**command, "destination": str(saved), "includeEvidence": True})
+        portable = json.loads((saved / "Protoke.project.json").read_bytes())
+        assert portable["mode"] == "portable" and not any(row["external"] for row in portable["assets"].values())
+        moved = folder / "Imported – ę"
+        shutil.copytree(saved, moved)
+        ref = ci_check.api(ready, "api/expand", {"kind": "audioFolder", "path": str(moved)})["paths"]
+        assert len(ref) == 1
+        reopened = ci_check.api(ready, "api/studio/prepare", {"tracks": [{"audio": ref[0]}]})["jobId"]
+        ci_check.result(ready, reopened, {"review"})
+        restored = ci_check.api(ready, f"api/studio/{reopened}/0/track")
+        assert restored["words"] == words, restored["words"]
+        reopened_state = ci_check.api(ready, "api/studio/automation-state", {"jobId": reopened, "track": 0})
+        assert reopened_state["automationIntensity"] == .66, reopened_state
         ci_check.api(ready, "api/studio/clip", command)
         visible = Path(next(folder.rglob("preview.mp4")))
         shutil.copy2(visible, args.out / "portable-preview.mp4")
@@ -118,9 +141,19 @@ def check(args, folder):
             assert not list(retry_folder.glob("*.mp4")) and not list(retry_folder.glob(".protoke-gpu-*"))
             ci_check.api(ready, "api/studio/render", {"jobId":retry,"renderer":"native","protectOutputs":True})
             ci_check.result(ready, retry, {"done"})
+        diagnostics = ci_check.api(ready, "api/diagnostics")
+        assert diagnostics["report"]["version"] == 1 and str(folder) not in diagnostics["reportJSON"]
+        bundle = args.out / "support.zip"
+        ci_check.api(ready, "api/diagnostics/save", {"snapshot": diagnostics["snapshot"], "path": str(bundle)})
+        from zipfile import ZipFile
+        with ZipFile(bundle) as archive:
+            assert archive.read("diagnostic.json").decode() == diagnostics["reportJSON"]
+        accepted = ci_check.api(ready, "api/diagnostics/fixture", {})["report"]["fixture"]
+        assert set(accepted.values()) == {"passed"}, accepted
         report = {"backend":backend,"audioSeconds":float(media["audio"]["duration"]),
                   "videoSeconds":float(media["video"]["duration"]),"frames":300,"renderLog":status["log"],
                   "restoredRoute":state["automationRoutes"][0],"restoredIntensity":state["automationIntensity"],
+                  "manifestRoundTrip":True,"diagnosticFixture":accepted,
                   "cancelAndCleanupSeconds":cancellation,
                   "sources":list(sources.values()),"legacyFallback":unsupported["fallback"]}
         (args.out / "portable-studio.json").write_text(json.dumps(report,indent=2))

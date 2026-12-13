@@ -18,6 +18,13 @@ struct ProtokeApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(after: .help) {
+                Button("Diagnostics…") { studio.sheet = .diagnostics }.disabled(studio.api == nil)
+            }
+            CommandGroup(after: .saveItem) {
+                Button("Save Portable Project…") { Task { await studio.savePortableProject() } }
+                    .disabled(studio.track == nil || studio.job?.running == true)
+            }
             CommandGroup(after: .appSettings) {
                 Button("Render Settings…") { studio.sheet = .settings }
                     .keyboardShortcut(",", modifiers: .command)
@@ -86,6 +93,7 @@ struct StudioWindow: View {
             switch sheet {
             case .settings: EngineSettings(studio: studio)
             case .stats: StatisticsView(studio: studio)
+            case .diagnostics: SupportView(studio: studio)
             case .face: FaceSettings(studio: studio)
             case .preview:
                 if let native = studio.gpuProof {
@@ -95,7 +103,7 @@ struct StudioWindow: View {
                             Spacer()
                             Button("Done") { studio.sheet = nil }.keyboardShortcut(.cancelAction)
                         }
-                        NativeRenderPreview(studio: studio, proof: native)
+                        NativeRenderPreview(studio: studio, proof: native).id(ObjectIdentifier(native))
                     }
                     .padding()
                     .frame(minWidth: 560, idealWidth: 760, minHeight: 390, idealHeight: 500)

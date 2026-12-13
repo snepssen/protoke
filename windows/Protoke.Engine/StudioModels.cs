@@ -27,6 +27,7 @@ public sealed record StudioDefaults(
     string Accent, string Active, string Inactive, string LyricPalette, int Bpm, string PartyEffect,
     bool SeparateVocals, EngineOption[] Engines, Dictionary<string, string> MotionOptions, MotionSettings MotionDefaults)
 {
+    public string[]? AutomationPresets { get; init; }
     public string? FaceColor { get; init; }
     public string? FacePlacement { get; init; }
     public string? FaceStyle { get; init; }

@@ -1,6 +1,7 @@
 mod ass;
 mod composition;
 mod gpu;
+mod preview;
 mod tiles;
 
 use anyhow::{Context, Result, bail, ensure};
@@ -29,11 +30,12 @@ fn run() -> Result<()> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--allow-software" => software = true,
-            "--list-devices" | "--probe-json" => {
+            "--list-devices" | "--probe-json" | "--preview-session" | "--gpu-timing" => {
                 opts.insert(arg, String::new());
             }
             "--adapter" | "--metrics" | "--output" | "--frame-time" | "--start-frame"
-            | "--frames" | "--state" | "--profile-visor" | "--tile-epoch" => {
+            | "--frames" | "--state" | "--profile-visor" | "--tile-epoch" | "--coverage"
+            | "--tile-slots" => {
                 let value = args
                     .next()
                     .with_context(|| format!("{arg} needs a value."))?;
@@ -68,7 +70,9 @@ fn run() -> Result<()> {
             "{}",
             json!({"contract":1,"backend":"webgpu","ready":ready.is_some() && coverage,
             "renderer":ready,"devices":devices.reports(),"problem":problem,
-            "offscreen":ready.is_some(),"textCoverage":coverage,"interactiveSurface":false,"livePatch":false,"directEncoding":false,
+            "offscreen":ready.is_some(),"textCoverage":coverage,"interactiveSurface":false,"persistentPreview":ready.is_some() && coverage,
+            "previewPresentation":"bounded-bgra-readback","livePatch":ready.is_some() && coverage,"directEncoding":false,
+            "coverageTransports":["atlas","tiles"],
             "transport":"bgra-pipe","recipeVersions":[1],
             "layers":["image","text","visor","waveform","solid","particles"],
             "unavailable":["video","mask","frame-warp","vhs","extreme-strobe"],
@@ -138,8 +142,38 @@ fn run() -> Result<()> {
         None => false,
         _ => bail!("Portable video frames use --output - (BGRA). Send the stream to your encoder."),
     };
+    let env_coverage = std::env::var("PROTOKE_VISOR_COVERAGE").ok();
+    let tile_settings = match opts
+        .get("--coverage")
+        .or(env_coverage.as_ref())
+        .map(String::as_str)
+    {
+        None | Some("atlas") => None,
+        Some("tiles") => Some((
+            opts.get("--tile-epoch")
+                .map(|v| v.parse())
+                .transpose()?
+                .unwrap_or(60),
+            opts.get("--tile-slots")
+                .map(|v| v.parse())
+                .transpose()?
+                .unwrap_or(65_279),
+        )),
+        Some(other) => bail!("Unknown coverage transport {other}. Choose atlas or tiles."),
+    };
     let began = Instant::now();
-    let mut render = Renderer::new(scene, base, &Devices::new(), adapter, software)?;
+    let mut render = Renderer::new(
+        scene,
+        base,
+        &Devices::new(),
+        adapter,
+        software,
+        tile_settings,
+        opts.contains_key("--gpu-timing"),
+    )?;
+    if opts.contains_key("--preview-session") {
+        return preview::serve(render);
+    }
     let load_seconds = began.elapsed().as_secs_f64();
     let began = Instant::now();
     let mut stdout = io::stdout().lock();

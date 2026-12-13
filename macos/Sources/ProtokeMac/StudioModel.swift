@@ -27,7 +27,7 @@ enum StudioStep: Int, CaseIterable {
 }
 
 enum StudioSheet: String, Identifiable {
-    case settings, stats, face, preview
+    case settings, stats, face, preview, diagnostics
     var id: String { rawValue }
 }
 
@@ -440,6 +440,12 @@ final class StudioModel {
         job = try await api.request("api/status/\(batchID)")
     }
 
+    func recordPreviewFailure() async {
+        guard let api else { return }
+        let _: StudioSettings? = try? await api.request("api/diagnostics/event",
+            ["code": .string("PREVIEW.RENDER_FAILED")])
+    }
+
     func preview() async {
         guard let api, let batchID, var command = trackCommand(), !working else { return }
         pause()
@@ -460,6 +466,7 @@ final class StudioModel {
                 do {
                     let recipe: NativePreviewRecipe = try await api.request("api/studio/gpu-preview", command)
                     if let native = try RenderProof(recipe) {
+                        proof = nil
                         gpuProof = native
                         sheet = .preview
                         return
@@ -467,9 +474,19 @@ final class StudioModel {
                     proofFallback = recipe.fallback
                 } catch {
                     proofFallback = "Using rendered preview. \(error.localizedDescription)"
+                    await recordPreviewFailure()
                 }
             }
-            let _: StudioSettings = try await api.request("api/studio/clip", command)
+            command["portableFallback"] = .bool(proofFallback != nil)
+            do {
+                let _: StudioSettings = try await api.request("api/studio/clip", command)
+            } catch {
+                if let reason = proofFallback {
+                    throw StudioAPI.Failure.request(reason + " The rendered proof could not open this look. Retry Render Preview to initialise a fresh device.")
+                }
+                throw error
+            }
+            gpuProof = nil
             proof = AVPlayer(url: api.media(batchID, trackIndex, "preview", version: UUID().uuidString))
             sheet = .preview
             proof?.play()

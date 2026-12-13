@@ -110,6 +110,7 @@ public partial class StudioWindow
         PlayButton.IsEnabled = active && audioReady;
         PlayButton.Content = playing ? "Pause" : "Play";
         ProofButton.IsEnabled = active;
+        LiveButton.IsEnabled = active;
         AuditionButton.IsEnabled = active && audioReady && track?.Focus != null;
         PreviousWord.IsEnabled = active && track?.Focus is { Index: > 0 } && track.CanEditWords == true;
         NextUnreviewed.Visibility = Visible(track?.PendingWord is not null && track.PendingWord != track.Focus?.Index);
@@ -246,6 +247,7 @@ public partial class StudioWindow
         if (audioReady)
             player.Position = TimeSpan.FromSeconds(position);
         UpdatePosition(position);
+        QueueLiveFrame(position, supersede: true);
         if (center) Timeline.CenterOn(position);
     }
 
@@ -256,6 +258,7 @@ public partial class StudioWindow
         Playhead.Value = position;
         CursorReadout.Text = Seconds(position) + " s";
         updatingPosition = false;
+        if (playing) QueueLiveFrame(position);
     }
 
     private void ChangeZoom(object sender, SelectionChangedEventArgs e)
@@ -313,11 +316,13 @@ public partial class StudioWindow
         player.Pause();
         playing = false;
         playbackClock.Stop();
+        QueueLiveFrame(player.Position.TotalSeconds, supersede: true);
         UpdateSyncButtons();
     }
 
     private void CloseAudio()
     {
+        CloseLivePreview();
         PausePlayback();
         audioReady = false;
         player.Close();

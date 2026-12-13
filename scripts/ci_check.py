@@ -74,7 +74,7 @@ def offline_environment(scratch):
     env.update(PYTHONPATH=str(ROOT / "scripts/ci/offline"), HF_HUB_OFFLINE="1",
                TRANSFORMERS_OFFLINE="1", PROTOKE_PYTHON=sys.executable, TMPDIR=str(scratch),
                TMP=str(scratch), TEMP=str(scratch), XDG_CONFIG_HOME=str(scratch / "config"),
-               XDG_CACHE_HOME=str(scratch / "cache"))
+               XDG_CACHE_HOME=str(scratch / "cache"), PROTOKE_DIAGNOSTICS_ROOT=str(scratch / "diagnostics"))
     return env
 
 

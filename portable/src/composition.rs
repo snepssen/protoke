@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use unicode_segmentation::UnicodeSegmentation;
 
-#[derive(Clone, Copy, Deserialize, Serialize, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Deserialize, Serialize, Debug, Eq, PartialEq, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
     Image,
@@ -69,7 +69,7 @@ impl Parameter {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Combine {
     Add,
@@ -79,7 +79,7 @@ enum Combine {
     Replace,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Route {
     signal: String,
     parameter: Parameter,
@@ -89,7 +89,7 @@ pub struct Route {
     automated: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Point {
     time: i64,
     value: f64,
@@ -108,7 +108,7 @@ fn sample(points: &[Point], time: i64) -> f64 {
     a.value + (b.value - a.value) * (time - a.time) as f64 / (b.time - a.time) as f64
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Signal {
     id: String,
     values: Vec<Point>,
@@ -152,6 +152,12 @@ impl Cue {
         }
         Some(text)
     }
+}
+
+#[derive(Deserialize)]
+pub struct AutomationPatch {
+    signals: Vec<Signal>,
+    routes: HashMap<Kind, Vec<Route>>,
 }
 
 #[derive(Deserialize)]
@@ -277,7 +283,10 @@ impl Layer {
             || self.color.is_some()
             || self.values.is_some()
             || self.curves.is_some()
-            || self.routes.is_some()
+            || self
+                .routes
+                .as_ref()
+                .is_some_and(|routes| !routes.is_empty())
     }
 
     pub fn falling(&self) -> bool {
@@ -367,6 +376,64 @@ impl Composition {
                     && cue.active().is_some(),
                 "Invalid lyric cue, time or UTF-8 grapheme boundary."
             );
+        }
+        Ok(())
+    }
+
+    pub fn apply_patch(&mut self, patch: AutomationPatch) -> Result<()> {
+        let baseline_ids: HashSet<_> = self
+            .layers
+            .iter()
+            .flat_map(|layer| layer.routes.iter().flatten())
+            .filter(|route| !route.automated)
+            .map(|route| route.signal.as_str())
+            .collect();
+        let latest_ids: HashSet<_> = patch
+            .signals
+            .iter()
+            .map(|signal| signal.id.as_str())
+            .collect();
+        let mut signals: Vec<_> = self
+            .signals
+            .iter()
+            .flatten()
+            .filter(|signal| {
+                baseline_ids.contains(signal.id.as_str())
+                    && !latest_ids.contains(signal.id.as_str())
+            })
+            .cloned()
+            .collect();
+        signals.extend(patch.signals);
+        let mut previous = Vec::with_capacity(self.layers.len());
+        for layer in &mut self.layers {
+            let mut routes: Vec<_> = layer
+                .routes
+                .iter()
+                .flatten()
+                .filter(|route| !route.automated)
+                .cloned()
+                .collect();
+            routes.extend(
+                patch
+                    .routes
+                    .get(&layer.kind)
+                    .into_iter()
+                    .flatten()
+                    .cloned()
+                    .map(|mut route| {
+                        route.automated = true;
+                        route
+                    }),
+            );
+            previous.push(std::mem::replace(&mut layer.routes, Some(routes)));
+        }
+        let old_signals = self.signals.replace(signals);
+        if let Err(error) = self.validate() {
+            self.signals = old_signals;
+            for (layer, routes) in self.layers.iter_mut().zip(previous) {
+                layer.routes = routes;
+            }
+            return Err(error);
         }
         Ok(())
     }

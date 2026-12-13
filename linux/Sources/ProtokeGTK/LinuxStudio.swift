@@ -44,6 +44,17 @@ final class LinuxStudio {
     var playback: SyncPlayback?
     var playbackRate = 1.0
     var timeline: SyncTimeline?
+    var liveRenderer: PreviewRenderer?
+    var liveFrame: PreviewFrame?
+    var liveAspect = 16.0 / 9
+    var liveIntensity = 1.0
+    var liveSoftware = false
+    var liveRevision = 0
+    var liveSequence = 0
+    var liveDropped = 0
+    var livePending = false
+    var liveOpening = false
+    var livePatch: JSONValue?
     var cursor = 0.0
     var timelineCentre = 0.0
     var timelineSpan = max(1, UserDefaults.standard.object(forKey: "timelineSpan") as? Double ?? 6) {
@@ -92,6 +103,7 @@ final class LinuxStudio {
         let toolbar = gtk_header_bar_new()!
         gtk_header_bar_set_title_widget(gtkOpaque(toolbar), heading("Protoke", style: "title"))
         gtk_header_bar_pack_end(gtkOpaque(toolbar), statsButton)
+        gtk_header_bar_pack_end(gtkOpaque(toolbar), button("Diagnostics…") { [weak self] in self?.showDiagnostics() })
         onSignal(statsButton, "clicked") { [weak self] in
             if let self, let api { StatsPanel(studio: self, api: api).present() }
         }
@@ -373,6 +385,7 @@ final class LinuxStudio {
 
     func openTrack(_ index: Int) {
         guard let api, let jobID else { return }
+        closeLivePreview()
         playback = nil
         track = nil
         timing = nil

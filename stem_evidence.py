@@ -100,7 +100,10 @@ def manifest_rows(master, digest):
         if not isinstance(role, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,47}", role) or role == "master":
             raise ValueError(f"Invalid role for {stem_id} in {sidecar.name}.")
         ids.add(stem_id)
-        rows.append((stem_id, role, path, offset, "classified", True))
+        origin = row.get("origin")
+        if origin not in ("classified", "stem-forge", "discovered", "supplied", "separated"):
+            origin = "classified"
+        rows.append((stem_id, role, path, offset, origin, True))
     return rows
 
 
@@ -190,7 +193,27 @@ def discovered_rows(master, digest, warnings):
     return rows
 
 
-def sources(audio, mode, ffprobe, *, vocal=None, separated=None):
+def project_rows(declared):
+    rows = []
+    ids = {"master"}
+    for row in declared:
+        ident = row.get("id")
+        path = Path(row["path"])
+        role = row.get("role")
+        offset = row.get("offsetUs", 0)
+        origin = row.get("origin", "classified")
+        if (not isinstance(ident, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", ident)
+                or ident in ids or not isinstance(role, str) or role == "master"
+                or not re.fullmatch(r"[a-z][a-z0-9-]{0,47}", role) or type(offset) is not int
+                or abs(offset) > 600_000_000 or origin not in ("classified", "stem-forge", "discovered", "supplied", "separated")
+                or path.suffix.casefold() not in AUDIO or identity(path) != row.get("sha256")):
+            raise ValueError("A declared project stem has invalid timing or content.")
+        ids.add(ident)
+        rows.append((ident, role, path, offset, origin, True))
+    return rows
+
+
+def sources(audio, mode, ffprobe, *, vocal=None, separated=None, declared_sources=None):
     master = Path(audio).resolve()
     digest = identity(master)
     reference = probe(master, ffprobe)
@@ -199,7 +222,7 @@ def sources(audio, mode, ffprobe, *, vocal=None, separated=None):
                "origin": "master", "offsetUs": 0, **reference}]
     rows = []
     if mode != "master":
-        declared = manifest_rows(master, digest)
+        declared = project_rows(declared_sources) if declared_sources is not None else manifest_rows(master, digest)
         if declared is None:
             declared = stem_forge_rows(master, digest, warnings)
         rows = declared if declared is not None else discovered_rows(master, digest, warnings)

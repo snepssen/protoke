@@ -9,7 +9,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 
+import party_motion
 import video_effects
 import visual_automation
 
@@ -80,27 +82,89 @@ SOFTWARE_ENCODER = ("-vf", "scale=out_color_matrix=bt709,format=yuv420p", "-c:v"
                     "-preset", "veryfast", "-b:v", "12000000")
 
 
-@lru_cache(maxsize=8)
-def probe_encoder(ffmpeg, codec="h264"):
-    """Request real hardware on two frames before advertising a FFmpeg encoder."""
-    choices = []
+def hardware_candidates(codec):
     if sys.platform == "win32":
-        choices.append(([], ["-c:v", f"{codec}_mf", "-hw_encoding", "1", "-pix_fmt", "nv12"]))
+        yield f"{codec}_mf", [], ["-hw_encoding", "1", "-pix_fmt", "nv12"], "nv12"
     if sys.platform.startswith("linux"):
-        for device in sorted(Path("/dev/dri").glob("renderD*")):
-            choices.append((["-vaapi_device", str(device)],
-                            ["-vf", "format=nv12,hwupload", "-c:v", f"{codec}_vaapi"]))
+        nodes = sorted(Path("/dev/dri").glob("renderD*"))
+        if not nodes:
+            yield f"{codec}_vaapi", None, [], "nv12"
+        for node in nodes:
+            yield f"{codec}_vaapi", ["-vaapi_device", str(node)], ["-vf", "format=nv12,hwupload"], "nv12"
     if sys.platform.startswith("linux") or sys.platform == "win32":
-        choices.append(([], ["-c:v", f"{codec}_nvenc", "-pix_fmt", "yuv420p"]))
-    for device, options in choices:
-        try:
-            run = subprocess.run([ffmpeg, "-v", "error", *device, "-f", "lavfi", "-i", "color=s=128x128:r=30",
-                                  "-frames:v", "2", *options, "-f", "null", "-"],
-                                 capture_output=True, timeout=5)
-            if run.returncode == 0:
-                return options[options.index("-c:v") + 1], device, options
-        except (OSError, subprocess.SubprocessError):
-            continue
+        yield f"{codec}_nvenc", [], ["-pix_fmt", "yuv420p"], "yuv420p"
+
+
+@lru_cache(maxsize=4)
+def listed_encoders(ffmpeg):
+    if not ffmpeg:
+        return set()
+    try:
+        proc = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True,
+                              text=True, timeout=5, check=True)
+        return {parts[1] for line in proc.stdout.splitlines()
+                if len(parts := line.split()) >= 2 and parts[0].startswith("V") and len(parts[0]) == 6}
+    except (OSError, subprocess.SubprocessError):
+        return set()
+
+
+@lru_cache(maxsize=32)
+def encoder_trials(ffmpeg, ffprobe, codec, width, height, fps):
+    results = []
+    if not ffmpeg or not ffprobe:
+        return results
+    for name, setup, options, pixel in hardware_candidates(codec):
+        state = "not-listed"
+        if name in listed_encoders(ffmpeg):
+            state = "no-device" if setup is None else "initialisation-failed"
+            if setup is not None:
+                try:
+                    with tempfile.TemporaryDirectory(prefix="protoke-encoder-trial-") as directory:
+                        video = Path(directory) / "probe.mp4"
+                        # Probe the same BGRA input and conversion as the app.
+                        raw = bytes(width * height * 8)
+                        subprocess.run([ffmpeg, "-v", "error", *setup, "-f", "rawvideo", "-pix_fmt", "bgra",
+                                        "-s", f"{width}x{height}", "-r", str(fps), "-i", "pipe:0",
+                                        *options, "-c:v", name, "-frames:v", "2", str(video)],
+                                       input=raw, capture_output=True, timeout=8, check=True)
+                        state = "file-unverified"
+                        trial = subprocess.run([ffprobe, "-v", "error", "-select_streams", "v:0", "-count_frames",
+                                                "-show_entries", "stream=codec_name,width,height,nb_read_frames",
+                                                "-of", "json", str(video)], timeout=4, check=True, capture_output=True)
+                        streams = json.loads(trial.stdout).get("streams", [])
+                        if len(streams) == 1 and streams[0].get("nb_read_frames") == "2" and (
+                                streams[0].get("codec_name"), streams[0].get("width"), streams[0].get("height")
+                                ) == (codec, width, height):
+                            state = "valid-file"
+                except subprocess.TimeoutExpired:
+                    state = "timed-out"
+                except (OSError, subprocess.SubprocessError, ValueError):
+                    pass
+        results.append(({"encoder": name, "state": state, "pixelFormat": pixel,
+                         "width": width, "height": height, "fps": fps}, setup, ["-c:v", name, *options]))
+    return results
+
+
+def encoder_capabilities(ffmpeg, ffprobe):
+    return [result for codec in ("h264", "hevc")
+            for result, _, _ in encoder_trials(ffmpeg, ffprobe, codec, 128, 128, 30)]
+
+
+_ENCODER_FAILED = set()
+
+
+def mark_encoder_failed(name, width, height, fps):
+    if len(_ENCODER_FAILED) >= 32:
+        _ENCODER_FAILED.clear()
+    _ENCODER_FAILED.add((name, width, height, fps))
+
+
+def probe_encoder(ffmpeg, codec="h264", width=128, height=128, fps=30, *, ffprobe=None):
+    """Choose a device only after generating and decoding a two-frame trial."""
+    for result, setup, flags in encoder_trials(ffmpeg, ffprobe, codec, width, height, fps):
+        name = result["encoder"]
+        if result["state"] == "valid-file" and (name, width, height, fps) not in _ENCODER_FAILED:
+            return name, setup, flags
     return None
 
 
@@ -109,8 +173,14 @@ def incompatible(settings, duration):
         return report.get("problem") or "Native GPU rendering is unavailable on this system."
     if settings.get("visualMode", "ambient") == "party":
         controls = settings.get("motionControls")
-        if settings.get("extremeMode") or not controls or controls.get("frame"):
-            return "Selected frame warps or Extreme Strobe require Compatibility."
+        if settings.get("extremeMode"):
+            return "Extreme Strobe requires Compatibility."
+        if not controls or controls.get("frame"):
+            selected = settings.get("partyEffect", "shuffle")
+            label = party_motion.EFFECT_LABELS.get(selected, "Frame warping")
+            if selected == "shuffle":
+                return "Shuffle with frame motion requires Compatibility."
+            return f"{label} requires Compatibility."
     if not duration or not 0 < duration <= 43_200:
         return "The audio duration is outside the native renderer’s range."
     return None

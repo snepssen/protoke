@@ -37,12 +37,15 @@ import threading
 import time
 import uuid
 import webbrowser
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from socketserver import TCPServer
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import audio_visuals
+import diagnostics
+import diagnostic_fixture
 import face_audio
 import face_expression
 import face_matrix
@@ -57,6 +60,7 @@ import karaoke_timing
 import party_motion
 import performance_timing
 import platform_support
+import portable_project
 import render_composition
 import render_usage
 import separate
@@ -207,6 +211,8 @@ def usage_store():
 
 JOBS = {}        # job_id -> state dict
 JOBS_LOCK = threading.Lock()
+PROJECT_IMPORTS = {}
+PROJECT_IMPORTS_LOCK = threading.Lock()
 SERVER_TOKEN = secrets.token_urlsafe(32)
 MAX_REQUEST_BYTES = 1_000_000
 
@@ -215,6 +221,44 @@ MAX_REQUEST_BYTES = 1_000_000
 
 FFMPEG = platform_support.find_ffmpeg()
 FFPROBE = platform_support.find_ffprobe(FFMPEG)
+DIAGNOSTICS = None
+DIAGNOSTIC_FIXTURE_LOCK = threading.Lock()
+DIAGNOSTIC_FIXTURE_RESULT = None
+
+
+def support_event(code, **details):
+    if DIAGNOSTICS is not None:
+        DIAGNOSTICS.event(code, **details)
+
+
+def diagnostic_snapshot():
+    model = ipa_model.status()
+    dependencies = diagnostics.dependency_info(FFMPEG, model["installed"], model["revision"]).copy()
+    dependencies["hardwareEncoders"] = render_composition.encoder_capabilities(FFMPEG, FFPROBE)
+    dependencies["recognition"] = [{"engine": engine["name"], "available": engine["available"],
+                                    "model": transcribe.cache_identity(engine["name"])["model"]}
+                                   for engine in transcribe.probe()]
+    dependencies["separation"] = [{"engine": engine["name"], "available": engine["available"]}
+                                  for engine in separate.probe()]
+    return DIAGNOSTICS.snapshot(render_composition.capabilities(), dependencies, DIAGNOSTIC_FIXTURE_RESULT)
+
+
+@contextlib.contextmanager
+def diagnostic_session():
+    global DIAGNOSTICS
+    try:
+        DIAGNOSTICS = diagnostics.Session(diagnostics.session_directory())
+    except OSError:
+        pass
+    try:
+        yield
+    finally:
+        if DIAGNOSTICS is not None:
+            try:
+                DIAGNOSTICS.close()
+            except OSError:
+                pass
+            DIAGNOSTICS = None
 
 
 # ------------------------------------------------------------------ helpers
@@ -232,6 +276,16 @@ def set_state(job, **kw):
         job.update(kw)
     if report := job.get("_report"):
         report({"state": kw})
+
+
+class RenderProcessFailure(RuntimeError):
+    def __init__(self, code, message):
+        super().__init__(f"{code} · {message}")
+        self.code = code
+
+
+class ExportRetryRequired(RuntimeError):
+    pass
 
 
 class RenderStopped(Exception):
@@ -392,6 +446,8 @@ def render_video(job, audio, cover, ass_path, out_path, preset="medium",
                                         dur, profile, face_path, equaliser_asset, words=lyric_words,
                                         settings=settings, evidence=evidence, analysis=analysis)
                     return effects
+                except ExportRetryRequired:
+                    raise
                 except (RuntimeError, OSError) as exc:
                     check_render_stop(job)
                     fallback = str(exc)
@@ -406,6 +462,8 @@ def render_video(job, audio, cover, ass_path, out_path, preset="medium",
             party_commands, motion_map, effects = prepare_party(
                 job, audio, settings, directory, profile, dur, analysis,
                 motion_seed=motion_seed)
+        support_event("RENDER.COMPATIBILITY", renderer="compatibility", encoder="libx264",
+                      dimensions=(profile["width"], profile["height"], 60))
         encode_video(job, audio, prepared_cover, ass_path, out_path, duration=dur,
                      preset=preset, profile=profile, settings=settings,
                      face_path=face_path, party_commands=party_commands,
@@ -429,6 +487,8 @@ def render_native_video(job, audio, cover, lyrics, destination, duration, profil
             render_portable_video(job, cli, scene, document, audio, muxed, duration, backend=backend)
         else:
             video = os.path.join(folder, "video.mp4")
+            support_event("RENDER.STARTED", renderer="metal", encoder="h264_videotoolbox",
+                          dimensions=(document["width"], document["height"], 60))
             log(job, "Rendering with Metal and the H.264 hardware encoder…")
             try:
                 run_encoder(job, [cli, scene, "--output", video, "--bitrate", "12000000"], duration,
@@ -456,9 +516,13 @@ def render_portable_video(job, cli, scene, document, audio, destination, duratio
         rate = document["frameRate"]["denominator"] / document["frameRate"]["numerator"]
         source += ["--start-frame", str(frame), "--frames", str(frames)]
         audio_slice = {"start": frame * rate, "length": frames * rate}
-    device = render_composition.probe_encoder(FFMPEG) if preview is None else None
+    rate = document["frameRate"]
+    dimensions = (document["width"], document["height"], round(rate["numerator"] / rate["denominator"]))
+    device = render_composition.probe_encoder(FFMPEG, "h264", *dimensions, ffprobe=FFPROBE) if preview is None else None
     if device:
         name, setup, options = device
+        began = time.monotonic()
+        support_event("RENDER.STARTED", renderer=backend, encoder=name, dimensions=dimensions)
         log(job, f"Rendering with {compositor} and FFmpeg {name} via a bounded BGRA readback pipe…")
         command = render_composition.frame_pipe_command(FFMPEG, document, audio, destination,
                                                        [*options, "-b:v", "12000000"])
@@ -468,7 +532,14 @@ def render_portable_video(job, cli, scene, document, audio, destination, duratio
             return
         except RuntimeError as error:
             check_render_stop(job)
+            if isinstance(error, RenderProcessFailure) and error.code.startswith("RENDER."):
+                raise
+            render_composition.mark_encoder_failed(name, *dimensions)
+            if time.monotonic() - began > 10:
+                raise ExportRetryRequired(f"{error} Retry this export to use software encoding.") from error
+            support_event("ENCODE.FALLBACK", renderer=backend, encoder="libx264", cause="ENCODE.FAILED")
             log(job, f"Retrying with software video encoding. {error}")
+    support_event("RENDER.STARTED", renderer=backend, encoder="libx264", dimensions=dimensions)
     log(job, f"Rendering with {compositor} and FFmpeg software H.264 via a bounded BGRA readback pipe…")
     software = render_composition.SOFTWARE_ENCODER
     if preview is not None:
@@ -688,8 +759,20 @@ def monitor_encoder(job, proc, duration, failed_tool, raw, diagnostics):
         size = diagnostics.seek(0, os.SEEK_END)
         diagnostics.seek(max(0, size - 1600))
         source_error = diagnostics.read().decode("utf-8", errors="replace").strip()
-        reason = source_error or "".join(err_lines)[-800:]
-        raise RuntimeError(f"{failed_tool} failed. {reason}")
+        encoder_error = "".join(err_lines)[-800:].strip()
+        reason = source_error or encoder_error
+        failure = reason.casefold()
+        graphics = bool(source_error) or failed_tool == "Native rendering"
+        code = ("RENDER.DEVICE_LOST" if any(word in failure for word in ("device lost", "device removed", "device hung"))
+                else "RENDER.SHADER" if "shader" in failure
+                else "RENDER.MEMORY" if "out of memory" in failure
+                else "RENDER.FAILED" if graphics else "ENCODE.FAILED")
+        # A terminated renderer after an encoder failure can report a broken
+        # pipe. Keep the encoder as the cause in that case.
+        if proc.returncode != 0 and encoder_error and "broken pipe" in failure:
+            code, reason = "ENCODE.FAILED", encoder_error
+        support_event(code)
+        raise RenderProcessFailure(code, f"{failed_tool} failed. {reason}")
 
 
 def process_item(job, item, settings):
@@ -721,8 +804,8 @@ def visual_preferences(audio):
     return {}
 
 
-def prepare_evidence(job, audio, settings, vocal=None):
-    tracks, warnings = stem_evidence.sources(audio, settings["stemMode"], FFPROBE, vocal=vocal)
+def prepare_evidence(job, audio, settings, vocal=None, declared_sources=None):
+    tracks, warnings = stem_evidence.sources(audio, settings["stemMode"], FFPROBE, vocal=vocal, declared_sources=declared_sources)
     if settings["stemMode"] in ("two-stem", "multi-stem"):
         targets = {"vocals", "accompaniment"} if settings["stemMode"] == "two-stem" else {
             "vocals", "drums", "bass", "instrument"}
@@ -732,7 +815,7 @@ def prepare_evidence(job, audio, settings, vocal=None):
                     audio, settings["stemMode"], evidence_cache(), lambda _, message: log(job, message))
                 log(job, "Reusing separated musical stems." if cached else "Prepared musical stems.")
                 tracks, warnings = stem_evidence.sources(audio, settings["stemMode"], FFPROBE,
-                                                         vocal=vocal, separated=separated)
+                                                         vocal=vocal, separated=separated, declared_sources=declared_sources)
             except (separate.SeparationUnavailable, ImportError, OSError) as exc:
                 warnings.append(f"Using available audio sources. {exc}")
     for warning in warnings:
@@ -751,7 +834,9 @@ def prepare_evidence(job, audio, settings, vocal=None):
 def prepare_item(job, item, settings, workspace=None):
     audio = item["audio"]
     restored = visual_preferences(audio) if workspace and not settings.get("_visualOverride") else {}
-    settings = normalise_settings({**DEFAULTS, **settings, **restored, **item.get("settings", {})})
+    settings = normalise_settings({**DEFAULTS, **settings,
+                                  **(item.get("_projectSettings", {}) if not settings.get("_visualOverride") else {}),
+                                  **restored, **item.get("settings", {})})
     if item.get("recognise") is not None:
         settings["lyricFree"] = not item["recognise"]
     companions = track_assets.resolve_track_assets(audio)
@@ -793,7 +878,9 @@ def prepare_item(job, item, settings, workspace=None):
     evidence = None
     prepared_vocal = None
     if automation_active(settings):
-        evidence, prepared_vocal = prepare_evidence(job, audio, settings, vocal=item.get("vocals"))
+        evidence, prepared_vocal = prepare_evidence(job, audio, settings,
+                                                    vocal=None if item.get("_projectStems") else item.get("vocals"),
+                                                    declared_sources=item.get("_projectStems"))
     if workspace:
         # A validated collection may deliberately omit an ambiguous or offset vocal.
         # Legacy companion discovery must not reintroduce it into the word clock.
@@ -846,7 +933,8 @@ def prepare_item(job, item, settings, workspace=None):
             engine = transcribe.resolve(settings.get("engine") or transcribe.AUTOMATIC).name
             key = hashlib.sha256(json.dumps([performance_timing.identity(audio),
                                             performance_timing.identity(companions["vocals"]) if companions["vocals"] else None,
-                                            engine, settings.get("mwCmd")]).encode()).hexdigest()
+                                            transcribe.cache_identity(engine, settings.get("mwCmd"))],
+                                           sort_keys=True).encode()).hexdigest()
             cached_asr = os.path.join(raw_dir, key + ".json")
         try:
             if cached_asr and settings.get("reuseJson", True) and os.path.isfile(cached_asr):
@@ -895,7 +983,7 @@ def prepare_item(job, item, settings, workspace=None):
     result = {"audio": audio, "cover": cover, "name": name, "out_dir": out_dir,
             "out_path": out_path, "companions": companions, "settings": settings,
             "transcript": tjson, "draft": draft, "duration": duration,
-            "reference": source if track else None, "colour_seed": secrets.randbits(32),
+            "reference": source if track else None, "lyrics": lyric_path, "colour_seed": secrets.randbits(32),
             "rawTranscript": raw_transcript, "defaultCover": default_cover, "evidence": evidence}
     if workspace and not settings["lyricFree"]:
         baseline = draft.resolved()[0] if draft else raw_words
@@ -906,7 +994,8 @@ def prepare_item(job, item, settings, workspace=None):
             lambda stage: set_state(job, stage=stage, progress={
                 "articulation": 0.45, "reconstructing": 0.72, "refining": 0.78, "karaoke": 0.85}[stage]),
             lambda message: log(job, message),
-            lambda fraction: set_state(job, stage="articulation", progress=0.45 + 0.25 * max(0, min(1, fraction))))
+            lambda fraction: set_state(job, stage="articulation", progress=0.45 + 0.25 * max(0, min(1, fraction))),
+            portable=bool(item.get("_project")))
         result["performance"] = generated
         overlay = karaoke_timing.read_overlay(audio)
         published_legacy = False
@@ -1225,6 +1314,23 @@ def studio_inputs(payload):
         if not isinstance(entry, dict):
             raise ValueError("Each song requires its own file selection.")
         audio = entry.get("audio")
+        project = entry.get("project")
+        if not project and isinstance(audio, str):
+            with PROJECT_IMPORTS_LOCK:
+                project = PROJECT_IMPORTS.get(os.path.realpath(audio))
+        if not project and isinstance(audio, str):
+            nearby = Path(audio).parent / portable_project.MANIFEST
+            if nearby.is_file():
+                document = portable_project.read(nearby)
+                expected = portable_project.location(nearby, document["assets"]["master"], document["mode"])
+                if expected == Path(audio).resolve():
+                    project = nearby
+        restored, project_stems = {}, None
+        if project:
+            assets, restored, project_stems = portable_project.open_track(project)
+            entry = {"face": bool(restored.get("face")), **assets,
+                     **{key: value for key, value in entry.items() if value is not None}, "audio": assets["master"]}
+            audio = entry["audio"]
         if not isinstance(audio, str) or not os.path.isfile(audio):
             raise ValueError("An audio file from the queue is no longer available.")
         audio = os.path.realpath(audio)
@@ -1232,6 +1338,9 @@ def studio_inputs(payload):
             raise ValueError("Select each supported audio file once.")
         seen.add(audio)
         item = {"audio": audio, "settings": {"face": bool(entry.get("face"))}}
+        if project:
+            item.update(_project=True, _projectSettings={k: v for k, v in restored.items() if k in DEFAULTS or k in SETTING_KEYS},
+                        _projectStems=project_stems)
         if isinstance(payload.get("recognise"), bool):
             item["recognise"] = payload["recognise"]
         if entry.get("lyricsText") is not None:
@@ -1256,6 +1365,17 @@ def studio_inputs(payload):
 
 def studio_assets(audio):
     assets = track_assets.resolve_track_assets(audio)
+    if os.path.isfile(audio):
+        with PROJECT_IMPORTS_LOCK:
+            manifest = PROJECT_IMPORTS.get(os.path.realpath(audio))
+        nearby = Path(audio).parent / portable_project.MANIFEST
+        if not manifest and nearby.is_file():
+            manifest = nearby
+        if manifest:
+            rows, settings, _ = portable_project.open_track(manifest)
+            if os.path.realpath(rows["master"]) == os.path.realpath(audio):
+                assets.update({key: value for key, value in rows.items() if key != "master"})
+                assets["face"] = bool(settings.get("face"))
     paste = performance_timing.read(performance_timing.sidecar(audio, ".written-lyrics.json"))
     if paste.get("text") and os.path.isfile(audio) and paste.get("audioSHA256") == performance_timing.identity(audio):
         assets["lyricsText"] = paste["text"]
@@ -1417,6 +1537,7 @@ def studio_prepare(job, settings, indices=None):
             stopped = True
             break
         except Exception as exc:
+            support_event("PREPARE.FAILED")
             log(job, f"ERROR ({os.path.basename(item['audio'])}): {exc}")
             track_state(job, index, "failedPrepare", error=str(exc))
     errors = [item["error"] for item in job["review"] if item and item.get("error")]
@@ -1487,12 +1608,20 @@ def cut_media(source, target, start, duration):
         raise RuntimeError("Could not read the selected audio excerpt.")
 
 
-def studio_gpu_preview(prepared, words, lines, position, renderer):
+def studio_gpu_preview(prepared, words, lines, position, renderer, *, portable=False):
     settings = prepared["settings"]
     if renderer == "compatibility":
         return {"fallback": "Compatibility preview selected."}
     if reason := render_composition.incompatible(settings, prepared["duration"]):
         return {"fallback": reason}
+    cli = render_composition.portable_executable() if portable else None
+    if portable:
+        if not cli:
+            return {"fallback": "The portable preview renderer is unavailable. Use Render Preview for a proof."}
+        probe = render_composition.renderer_probe(cli, "webgpu", os.environ.get("PROTOKE_GPU_ADAPTER"),
+                                                   os.environ.get("PROTOKE_GPU_SOFTWARE"))
+        if not probe.get("persistentPreview"):
+            return {"fallback": probe.get("problem") or "This installation cannot open a live preview."}
     folder = tempfile.mkdtemp(prefix="gpu-preview-", dir=prepared["folder"])
     try:
         job = {"log": []}
@@ -1538,14 +1667,24 @@ def studio_gpu_preview(prepared, words, lines, position, renderer):
     prepared["_native_preview"] = folder
     if old_folder:
         shutil.rmtree(old_folder, ignore_errors=True)
+    support_event("PREVIEW.OPENED", renderer="webgpu" if portable else render_composition.selected_renderer()[0])
+    if portable:
+        composition = os.path.join(folder, "composition.json")
+        lyric_sync.write_json(composition, result)
+        return {"recipe": composition, "executable": cli, "duration": result["duration"],
+                "width": result["width"], "height": result["height"],
+                "intensity": result.get("automationIntensity", 1),
+                "software": (probe.get("renderer") or {}).get("software") is True}
     return {"composition": result, "audio": audio, "position": position}
 
 
-def studio_clip(prepared, words, lines, position):
+def studio_clip(prepared, words, lines, position, *, portable_fallback=False):
     """Render a short, low-resolution proof without changing saved timings."""
     settings = prepared["settings"]
     audio = prepared.get("audio")
-    if audio and settings.get("renderer") != "compatibility" and render_composition.selected_renderer()[0] == "webgpu":
+    if audio and settings.get("renderer") != "compatibility" and (
+            render_composition.selected_renderer()[0] == "webgpu"
+            or portable_fallback and render_composition.portable_executable()):
         proof = studio_gpu_preview(prepared, words, lines, position, renderer=settings.get("renderer"))
         if "composition" in proof:
             return studio_portable_clip(prepared, proof)
@@ -1645,6 +1784,7 @@ def studio_render(job, plan):
             job["_output_policy"] = policy
             output = render_item(job, prepared)
             results.append(output)
+            support_event("ENCODE.COMPLETED")
             track_state(job, index, "exported", output=output, error=None)
             set_state(job, results=list(results))
         except RenderStopped:
@@ -1656,9 +1796,11 @@ def studio_render(job, plan):
                 track_state(job, index, "ready")
                 stopped = True
                 break
+            support_event("RENDER.FAILED")
             log(job, f"ERROR ({prepared['name']}): {exc}")
             track_state(job, index, "failedRender", error=str(exc))
     if stopped:
+        support_event("ENCODE.CANCELLED")
         log(job, "Render stopped. Completed videos were kept.")
     errors = [item["error"] for item in job["review"] if item and item.get("error")]
     set_state(job, stage="finished", progress=1.0, results=results, errors=errors,
@@ -1693,7 +1835,17 @@ def studio_render_plan(job, payload):
 # ------------------------------------------------------------------ file pickers
 
 def scan_audio_folder(folder):
-    """All supported audio files below a chosen folder."""
+    """Import a project master or scan a normal media directory."""
+    manifest = Path(folder) / portable_project.MANIFEST
+    if manifest.is_file():
+        assets, _, _ = portable_project.open_track(manifest)
+        with PROJECT_IMPORTS_LOCK:
+            PROJECT_IMPORTS[os.path.realpath(assets["master"])] = str(manifest.resolve())
+            if len(PROJECT_IMPORTS) > 64:
+                PROJECT_IMPORTS.pop(next(iter(PROJECT_IMPORTS)))
+        if DIAGNOSTICS is not None:
+            DIAGNOSTICS.remember_project(manifest)
+        return [assets["master"]]
     return track_assets.scan_audio_tree(folder)
 
 
@@ -1755,6 +1907,11 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, usage_store().snapshot())
                 except (OSError, sqlite3.Error) as exc:
                     self._send(500, {"error": f"Could not read render statistics: {exc}"})
+            elif parsed.path == "/api/diagnostics":
+                if DIAGNOSTICS is None:
+                    self._send(503, {"error": "The local diagnostics folder is unavailable."})
+                else:
+                    self._send(200, diagnostic_snapshot())
             elif parsed.path == "/api/render-capabilities":
                 self._send(200, render_composition.capabilities())
             elif parsed.path == "/api/defaults":
@@ -1763,6 +1920,7 @@ class Handler(BaseHTTPRequestHandler):
                     "formats": video_formats.VIDEO_FORMATS,
                     "motionDefaults": MOTION_DEFAULTS,
                     "motionOptions": party_motion.EFFECT_LABELS,
+                    "automationPresets": visual_automation.PRESETS,
                     "engines": transcribe.probe(),
                     "separators": separate.probe(),
                     "facePlacements": list(face_render.PLACEMENTS),
@@ -1907,6 +2065,7 @@ class Handler(BaseHTTPRequestHandler):
             info = None
             clip = None
             gpu_preview = False
+            project_options = None
             discard = None
             worker = None
             with JOBS_LOCK:
@@ -1960,6 +2119,24 @@ class Handler(BaseHTTPRequestHandler):
                                                   {"version": 1, "masterSHA256": stem_evidence.identity(track["audio"]),
                                                    "settings": {key: settings.get(key) for key in AUTOMATION_KEYS}})
                         info = {"settings": {key: settings[key] for key in AUTOMATION_KEYS}, "patch": patch}
+                elif action == "automation-switch":
+                    track = job["_prepared"].get(payload.get("track"))
+                    name = payload.get("preset")
+                    if track is None or name not in visual_automation.PRESETS:
+                        raise ValueError("Choose a prepared song and a musical preset.")
+                    if name != "off" and not track.get("evidence"):
+                        raise ValueError("Prepare musical evidence for this song in Look first.")
+                    track["settings"].update(automationPreset=name, automationRoutes=None)
+                    info = {"settings": {key: track["settings"][key] for key in AUTOMATION_KEYS}}
+                elif action == "project-save":
+                    project_track = job["_prepared"].get(payload.get("track"))
+                    if project_track is None:
+                        raise ValueError("Choose a prepared song.")
+                    destination = payload.get("destination")
+                    if not isinstance(destination, str) or not destination:
+                        raise ValueError("Choose a new project folder.")
+                    project_options = (destination, project_track, {
+                        k: v for k, v in project_track["settings"].items() if k in DEFAULTS or k in SETTING_KEYS})
                 elif action == "presentation":
                     mode = payload.get("mode")
                     track = job["_prepared"].get(payload.get("track"))
@@ -2032,7 +2209,7 @@ class Handler(BaseHTTPRequestHandler):
                         info = studio_track(prepared, word if payload.get("keepSelection") is True else None)
                         job["review"][index] = {**info["summary"],
                                                 "state": job["review"][index]["state"]}
-                elif action in ("clip", "gpu-preview"):
+                elif action in ("clip", "gpu-preview", "portable-preview"):
                     prepared = job["_prepared"].get(payload.get("track"))
                     position = payload.get("position")
                     if (not prepared or not isinstance(position, (int, float))
@@ -2048,14 +2225,22 @@ class Handler(BaseHTTPRequestHandler):
                     if payload.get("automationIntensity") is not None:
                         prepared["settings"]["automationIntensity"] = visual_automation.number(payload["automationIntensity"], 1, 0, 1.5)
                     clip = (prepared, words, lines, position)
-                    gpu_preview = action == "gpu-preview"
+                    gpu_preview = action != "clip"
                 else:
                     raise ValueError("Unknown studio action.")
-            if clip is not None:
+            if project_options is not None:
+                project_file = portable_project.create(*project_options,
+                    packed=payload.get("referenceMedia") is not True,
+                    include_evidence=payload.get("includeEvidence") is True, ffprobe=FFPROBE)
+                if DIAGNOSTICS is not None:
+                    DIAGNOSTICS.remember_project(project_file)
+                info = {"manifest": str(project_file)}
+            elif clip is not None:
                 if gpu_preview:
-                    info = studio_gpu_preview(*clip, renderer=payload.get("renderer"))
+                    info = studio_gpu_preview(*clip, renderer=payload.get("renderer"),
+                                              portable=action == "portable-preview")
                 else:
-                    prepared["clip"] = studio_clip(*clip)
+                    prepared["clip"] = studio_clip(*clip, portable_fallback=payload.get("portableFallback") is True)
                     info = {"preview": True}
             elif discard is not None:
                 discard.cleanup()
@@ -2110,6 +2295,44 @@ class Handler(BaseHTTPRequestHandler):
             JOBS[jid] = {"id": jid, "status": "preview", "_prepared": {0: prepared}, "_folder": folder}
         return jid
 
+    def diagnostic_post(self, payload):
+        global DIAGNOSTIC_FIXTURE_RESULT
+        if DIAGNOSTICS is None:
+            self._send(503, {"error": "The local diagnostics folder is unavailable."})
+            return
+        try:
+            if self.path == "/api/diagnostics/save":
+                path = payload.get("path")
+                if not isinstance(path, str) or not path:
+                    raise ValueError("Choose where to save the diagnostic bundle.")
+                DIAGNOSTICS.save(payload.get("snapshot"), path,
+                    description=payload.get("description") if payload.get("confirmedDescription") is True
+                    and isinstance(payload.get("description"), dict) else None)
+                self._send(200, {"saved": True})
+            elif self.path == "/api/diagnostics/recover":
+                folder = DIAGNOSTICS.recent_project()
+                self._send(200, {"paths": scan_audio_folder(folder) if folder else []})
+            elif self.path == "/api/diagnostics/event" and payload.get("code") == "PREVIEW.RENDER_FAILED":
+                render_composition.renderer_probe.cache_clear()
+                support_event("PREVIEW.RENDER_FAILED")
+                self._send(200, {"recorded": True})
+            elif self.path == "/api/diagnostics/fixture":
+                if not DIAGNOSTIC_FIXTURE_LOCK.acquire(blocking=False):
+                    self._send(409, {"error": "The built-in checks are already running."})
+                    return
+                try:
+                    backend, cli = render_composition.selected_renderer()
+                    DIAGNOSTIC_FIXTURE_RESULT = diagnostic_fixture.run(cli, backend, FFMPEG, FFPROBE)
+                    if "failed" in DIAGNOSTIC_FIXTURE_RESULT.values():
+                        support_event("FIXTURE.FAILED")
+                finally:
+                    DIAGNOSTIC_FIXTURE_LOCK.release()
+                self._send(200, diagnostic_snapshot())
+            else:
+                self._send(404, {"error": "Unknown diagnostics operation."})
+        except (ValueError, OSError) as exc:
+            self._send(400, {"error": str(exc)})
+
     def do_POST(self):
         if not self._require_auth():
             return
@@ -2131,7 +2354,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, {"error": "request body must be an object"})
             return
 
-        if self.path == "/api/pick":
+        if self.path.startswith("/api/diagnostics/"):
+            self.diagnostic_post(payload)
+        elif self.path == "/api/pick":
             try:
                 self._send(200, {"paths": pick(payload.get("kind", "audio"))})
             except platform_support.PickerUnavailable as e:
@@ -2142,7 +2367,11 @@ class Handler(BaseHTTPRequestHandler):
 
         elif self.path == "/api/assets":
             files = payload.get("files") or []
-            self._send(200, {"items": [studio_assets(path) for path in files if isinstance(path, str)]})
+            try:
+                self._send(200, {"items": [studio_assets(path) for path in files if isinstance(path, str)]})
+            except (ValueError, OSError) as exc:
+                support_event("PROJECT.INVALID")
+                self._send(400, {"error": str(exc)})
 
         elif self.path.startswith("/api/studio/"):
             self.studio_post(payload)
@@ -2231,7 +2460,12 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, {"paths": [],
                                      "error": "That path is not a folder."})
                     return
-                found = scan_audio_folder(raw)
+                try:
+                    found = scan_audio_folder(raw)
+                except (ValueError, OSError) as exc:
+                    support_event("PROJECT.INVALID")
+                    self._send(200, {"paths": [], "error": str(exc)})
+                    return
                 self._send(200, {
                     "paths": found,
                     "error": "" if found
@@ -2286,6 +2520,11 @@ class LoopbackStudioServer(ThreadingHTTPServer):
 
 
 def serve(window=True):
+    with diagnostic_session():
+        run_browser_server(window)
+
+
+def run_browser_server(window):
     srv = LoopbackStudioServer(("127.0.0.1", PORT), Handler)
     url = f"http://127.0.0.1:{PORT}/?token={SERVER_TOKEN}"
     print(f"Protoke running on http://127.0.0.1:{PORT}  (Ctrl+C to quit)")
@@ -2311,7 +2550,7 @@ def serve(window=True):
 
 def serve_native(ready_path):
     """Run the same studio API for the native application's lifetime."""
-    with LoopbackStudioServer(("127.0.0.1", 0), Handler) as server:
+    with diagnostic_session(), LoopbackStudioServer(("127.0.0.1", 0), Handler) as server:
         lyric_sync.write_json(ready_path, {
             "url": f"http://127.0.0.1:{server.server_port}",
             "token": SERVER_TOKEN,

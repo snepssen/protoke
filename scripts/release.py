@@ -48,7 +48,7 @@ def name(target):
     return f"Protoke-{version()}-{target}.{ext}"
 
 
-def copy_backend(dest):
+def copy_backend(dest, variant=None):
     dest.mkdir()
     for path in sorted(ROOT.glob("*.py")):
         shutil.copy2(path, dest / path.name)
@@ -59,6 +59,8 @@ def copy_backend(dest):
         directory.mkdir()
         for source in sorted((ROOT / module).glob("*.py")):
             shutil.copy2(source, directory / source.name)
+    if variant:
+        write_json(dest / "build-info.json", {"version": version(), "commit": get_revision(), "variant": variant})
 
 
 def write_text(path, data):
@@ -132,7 +134,7 @@ def bundle_portable_renderer(stage):
 
 
 def windows(stage):
-    copy_backend(stage / "Backend")
+    copy_backend(stage / "Backend", "windows-x64")
     run("dotnet", "publish", ROOT / "windows/Protoke.Windows/Protoke.Windows.csproj",
         "-c", "Release", "-r", "win-x64", "--self-contained", "false",
         "-p:Version=" + version(), "-o", stage / "App")
@@ -159,7 +161,7 @@ def linux(stage):
     (stage / "App").mkdir()
     shutil.copy2(bin_path, stage / "App/ProtokeGTK")
     bundle_portable_renderer(stage)
-    copy_backend(stage / "Backend")
+    copy_backend(stage / "Backend", "linux-" + platform.machine())
     write_text(stage / "Run-Protoke.sh", """#!/bin/sh
 set -eu
 here="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -174,7 +176,11 @@ exec "$here/App/ProtokeGTK" "$@"
 def shell_notices(stage, target, signature, tools):
     shutil.copy2(ROOT / "LICENSE", stage / "LICENSE")
     shutil.copy2(ROOT / "release/THIRD-PARTY-NOTICES.md", stage / "THIRD-PARTY-NOTICES.md")
-    shutil.copy2(ROOT / "release/GETTING-STARTED.md", stage / "GETTING-STARTED.md")
+    guide = (ROOT / "release/GETTING-STARTED.md").read_text(encoding="utf-8")
+    write_text(stage / "GETTING-STARTED.md", guide.replace("../docs/", "docs/"))
+    (stage / "docs").mkdir()
+    for document in ("support.md", "project-portability.md", "hardware-qualification.md"):
+        shutil.copy2(ROOT / "docs" / document, stage / "docs" / document)
     bundled = [{"type": "library", "name": "Protoke Python render service", "version": version(),
                 "licenses": [{"license": {"id": "MIT"}}]}]
     if target.startswith("linux"):

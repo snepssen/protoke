@@ -17,9 +17,14 @@ final class RenderProof {
     let compositor: MetalCompositor
     let player: AVPlayer
     let position: Double
+    private static var testFailure = ProcessInfo.processInfo.environment["PROTOKE_TEST_PREVIEW_FAILURE"] == "1"
 
     init?(_ recipe: NativePreviewRecipe) throws {
         guard let composition = recipe.composition, let audio = recipe.audio else { return nil }
+        if Self.testFailure {
+            Self.testFailure = false
+            throw RenderFailure.unavailable("Injected preview initialisation failure.")
+        }
         let url = URL(fileURLWithPath: audio)
         compositor = try MetalCompositor(composition: composition, baseURL: url.deletingLastPathComponent())
         player = AVPlayer(url: url)
@@ -67,6 +72,7 @@ struct NativeRenderPreview: View {
             }
             if let issue {
                 Text(issue).font(.caption).foregroundStyle(.orange).textSelection(.enabled)
+                Button("Retry Live Preview") { Task { await studio.preview() } }
             }
             HStack {
                 Button {
@@ -93,6 +99,9 @@ struct NativeRenderPreview: View {
         }
         .popover(isPresented: $showAutomation, arrowEdge: .trailing) {
             AutomationEditor(studio: studio, position: cursor)
+        }
+        .onChange(of: issue) { _, value in
+            if value != nil { Task { await studio.recordPreviewFailure() } }
         }
         .onChange(of: speed) { _, value in if playing { proof.player.rate = value } }
         .onAppear {

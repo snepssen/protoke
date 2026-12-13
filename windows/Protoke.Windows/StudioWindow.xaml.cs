@@ -128,6 +128,7 @@ public partial class StudioWindow : Window
             PausePlayback();
             if (stage == Stage.Sync)
                 await PersistWordAsync(advance: false, untimed: false, onlyIfChanged: true);
+            if (stage == Stage.Sync) CloseLivePreview();
             stage = destination;
             if (destination == Stage.Review) PopulateReview();
         });

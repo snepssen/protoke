@@ -52,6 +52,33 @@ def resolve(name=AUTOMATIC):
     return usable[0]
 
 
+def cache_identity(engine, command=None):
+    """Fingerprint machine-local automatic output, separate from authored transcripts."""
+    import importlib.metadata
+    import platform
+    from . import hub, mlx_parakeet, onnx_parakeet, whisper_engine
+
+    providers = {
+        MlxParakeetEngine.name: (mlx_parakeet.DEFAULT_MODEL, "parakeet-mlx", "mlx"),
+        OnnxParakeetEngine.name: (onnx_parakeet.DEFAULT_MODEL, "onnx-asr", "onnxruntime"),
+        FasterWhisperEngine.name: (whisper_engine.DEFAULT_MODEL, "faster-whisper", "ctranslate2"),
+    }
+    model, *packages = providers.get(engine, (None,))
+    if engine == OnnxParakeetEngine.name:
+        model = hub.REVISIONS.get(onnx_parakeet._repo(model), model)
+    elif engine == MlxParakeetEngine.name:
+        model = hub.REVISIONS.get(model, model)
+    installed = {}
+    for package in packages:
+        try:
+            installed[package] = importlib.metadata.version(package)
+        except importlib.metadata.PackageNotFoundError:
+            installed[package] = None
+    return {"contract": 1, "engine": engine, "model": model, "runtime": installed,
+            "platform": platform.system(), "architecture": platform.machine(),
+            "command": command if engine == MacWhisperEngine.name else None}
+
+
 def create(name=AUTOMATIC, **options):
     """Instantiate an engine, raising EngineUnavailable with a usable reason."""
     engine = resolve(name)

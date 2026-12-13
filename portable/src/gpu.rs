@@ -1,6 +1,7 @@
 use crate::{
     ass,
     composition::{Composition, Kind, Quad},
+    tiles,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -103,6 +104,15 @@ impl Devices {
         id: Option<usize>,
         software: bool,
     ) -> Result<(Device, Queue, AdapterReport)> {
+        self.choose_with_timing(id, software, false)
+    }
+
+    fn choose_with_timing(
+        &self,
+        id: Option<usize>,
+        software: bool,
+        timing: bool,
+    ) -> Result<(Device, Queue, AdapterReport)> {
         let reports = self.reports();
         if let Some(request) = id {
             ensure!(
@@ -118,15 +128,22 @@ impl Devices {
             {
                 continue;
             }
+            let adapter = &self.adapters[report.id];
+            let features = if timing {
+                adapter.features() & Features::TIMESTAMP_QUERY
+            } else {
+                Features::empty()
+            };
             let request = DeviceDescriptor {
                 label: Some("Protoke"),
+                required_features: features,
                 required_limits: Limits {
                     max_texture_dimension_2d: SIDE,
                     ..Limits::downlevel_defaults()
                 },
                 ..Default::default()
             };
-            match pollster::block_on(self.adapters[report.id].request_device(&request)) {
+            match pollster::block_on(adapter.request_device(&request)) {
                 Ok((device, queue)) => return Ok((device, queue, report)),
                 Err(err) => failure = Some(err.to_string()),
             }
@@ -329,6 +346,7 @@ struct Atlas {
 struct Coverage {
     ass: ass::Ass,
     atlas: Atlas,
+    tiles: Option<tiles::Decoder>,
 }
 
 impl Coverage {
@@ -337,9 +355,13 @@ impl Coverage {
         gpu: &Gpu,
         time: i64,
         dimensions: (u32, u32),
-        budget: &mut u64,
+        metrics: &mut Metrics,
+        commands: &mut CommandEncoder,
+        queries: Option<&QuerySet>,
     ) -> Result<u64> {
+        let began = Instant::now();
         let (changed, masks) = self.ass.frame(time)?;
+        metrics.raster_seconds += began.elapsed().as_secs_f64();
         let atlas = &mut self.atlas;
         if changed == 0 && atlas.texture.is_some() {
             return Ok(0);
@@ -373,10 +395,10 @@ impl Coverage {
             let height = (2 * required).clamp(128, SIDE);
             let extra = u64::from(SIDE * (height - old_height));
             ensure!(
-                *budget + extra <= MAX_TEXTURE_BYTES,
+                metrics.asset_and_atlas_bytes + extra <= MAX_TEXTURE_BYTES,
                 "Composition textures exceed 256 MiB."
             );
-            *budget += extra;
+            metrics.asset_and_atlas_bytes += extra;
             atlas.texture = Some(gpu.texture("Coverage", SIDE, height, TextureFormat::R8Unorm));
         }
         let upload = grow || changed != 1 || sizes != atlas.sizes;
@@ -385,11 +407,33 @@ impl Coverage {
         let Some(texture) = &atlas.texture else {
             return Ok(0);
         };
+        let mut raw = upload;
         let mut bytes = 0;
+        if let Some(decoder) = &mut self.tiles
+            && upload
+        {
+            if let Some(result) = decoder.reconstruct(
+                &masks,
+                &slots,
+                &texture.texture,
+                &gpu.queue,
+                commands,
+                queries,
+            ) {
+                raw = false;
+                bytes = result.bytes;
+                metrics.tile_upload_bytes += result.bytes;
+                metrics.tile_dictionary_upload_bytes += result.dictionary_bytes;
+                metrics.tile_preparation_seconds += result.preparation_seconds;
+                metrics.tile_dictionary_seconds += result.dictionary_seconds;
+            } else {
+                metrics.tile_atlas_fallbacks += 1;
+            }
+        }
         let (width, height) = (dimensions.0 as f32, dimensions.1 as f32);
         for (mask, (x, y)) in masks.iter().zip(slots) {
             let (w, h) = (mask.width(), mask.height());
-            if upload {
+            if raw {
                 atlas.scratch.clear();
                 atlas.scratch.reserve((w * h) as usize);
                 for line in 0..h {
@@ -447,8 +491,51 @@ pub struct Metrics {
     pub asset_and_atlas_bytes: u64,
     pub app_readback_bytes: u64,
     pub coverage_seconds: f64,
+    pub raster_seconds: f64,
+    pub tile_preparation_seconds: f64,
+    pub tile_dictionary_seconds: f64,
+    pub tile_upload_bytes: u64,
+    pub tile_dictionary_upload_bytes: u64,
+    pub tile_resource_bytes: u64,
+    pub tile_atlas_fallbacks: u64,
+    pub gpu_reconstruct_seconds: Option<f64>,
+    pub gpu_sampling_and_blend_seconds: Option<f64>,
     pub submit_and_readback_seconds: f64,
     pub pipe_write_seconds: f64,
+}
+
+struct Timing {
+    query: QuerySet,
+    resolve: Buffer,
+    readback: Buffer,
+}
+
+impl Timing {
+    fn new(device: &Device) -> Self {
+        let buffer = |label, usage| {
+            device.create_buffer(&BufferDescriptor {
+                label: Some(label),
+                size: 32,
+                usage,
+                mapped_at_creation: false,
+            })
+        };
+        Self {
+            query: device.create_query_set(&QuerySetDescriptor {
+                label: Some("Coverage compute and composition timestamps"),
+                ty: QueryType::Timestamp,
+                count: 4,
+            }),
+            resolve: buffer(
+                "Timestamp results",
+                BufferUsages::QUERY_RESOLVE | BufferUsages::COPY_SRC,
+            ),
+            readback: buffer(
+                "Host timestamps",
+                BufferUsages::COPY_DST | BufferUsages::MAP_READ,
+            ),
+        }
+    }
 }
 
 pub struct Renderer {
@@ -465,6 +552,7 @@ pub struct Renderer {
     instances: Buffer,
     quads: Vec<Quad>,
     segments: Vec<std::ops::Range<u32>>,
+    timing: Option<Timing>,
 }
 
 impl Renderer {
@@ -474,9 +562,15 @@ impl Renderer {
         devices: &Devices,
         adapter: Option<usize>,
         software: bool,
+        tile_settings: Option<(u64, usize)>,
+        timing: bool,
     ) -> Result<Self> {
         scene.validate()?;
-        let (device, queue, report) = devices.choose(adapter, software)?;
+        let (device, queue, report) = devices.choose_with_timing(adapter, software, timing)?;
+        let timing = device
+            .features()
+            .contains(Features::TIMESTAMP_QUERY)
+            .then(|| Timing::new(&device));
         let gpu = Gpu::new(device, queue);
         gpu.error()?;
         let blank = gpu.texture("White", 1, 1, TextureFormat::R8Unorm);
@@ -484,6 +578,8 @@ impl Renderer {
         let mut cached = HashMap::<PathBuf, Arc<Sampled>>::new();
         let mut layers = Vec::new();
         let mut bytes = 0;
+        let mut tile_settings = tile_settings;
+        let mut tile_resource_bytes = 0;
         for layer in &scene.layers {
             let asset = || base.join(layer.asset.as_ref().unwrap());
             let source = match layer.kind {
@@ -522,6 +618,14 @@ impl Renderer {
                 Kind::Text | Kind::Visor | Kind::Waveform => Source::Ass(Box::new(Coverage {
                     ass: ass::open_track(&asset(), scene.width, scene.height)?,
                     atlas: Atlas::default(),
+                    tiles: if layer.kind == Kind::Visor {
+                        tile_settings.take().map(|(epoch, slots)| {
+                            tile_resource_bytes = tiles::GPU_BYTES;
+                            tiles::Decoder::new(&gpu.device, epoch, slots)
+                        })
+                    } else {
+                        None
+                    },
                 })),
                 Kind::Solid => Source::Solid,
                 Kind::Particles => Source::Particles,
@@ -547,24 +651,8 @@ impl Renderer {
                 binding,
             });
         }
-        let target = gpu.device.create_texture(&TextureDescriptor {
-            label: Some("Composition output"),
-            size: extent(scene.width, scene.height),
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: TextureDimension::D2,
-            format: OUTPUT,
-            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = target.create_view(&Default::default());
-        let stride = (scene.width * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
-        let readback = gpu.device.create_buffer(&BufferDescriptor {
-            label: Some("One frame readback"),
-            size: u64::from(stride * scene.height),
-            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let (target, view, readback, stride) =
+            Self::surface(&gpu.device, scene.width, scene.height);
         let instances = gpu.device.create_buffer(&BufferDescriptor {
             label: Some("Bounded quad list"),
             size: (MAX_QUADS * std::mem::size_of::<Quad>()) as u64,
@@ -586,10 +674,59 @@ impl Renderer {
             quads: Vec::new(),
             segments: Vec::new(),
             metrics: Metrics {
+                gpu_reconstruct_seconds: timing.as_ref().map(|_| 0.),
+                gpu_sampling_and_blend_seconds: timing.as_ref().map(|_| 0.),
                 asset_and_atlas_bytes: bytes,
+                tile_resource_bytes,
                 ..Default::default()
             },
+            timing,
         })
+    }
+
+    fn surface(device: &Device, width: u32, height: u32) -> (Texture, TextureView, Buffer, u32) {
+        let target = device.create_texture(&TextureDescriptor {
+            label: Some("Composition output"),
+            size: extent(width, height),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: OUTPUT,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&Default::default());
+        let stride = (width * 4).next_multiple_of(COPY_BYTES_PER_ROW_ALIGNMENT);
+        let readback = device.create_buffer(&BufferDescriptor {
+            label: Some("One frame readback"),
+            size: u64::from(stride * height),
+            usage: BufferUsages::MAP_READ | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        (target, view, readback, stride)
+    }
+
+    pub fn resize(&mut self, width: u32, height: u32) {
+        if (width, height) != (self.target.width(), self.target.height()) {
+            (self.target, self.view, self.readback, self.stride) =
+                Self::surface(&self.gpu.device, width, height);
+        }
+    }
+
+    pub fn duration(&self) -> i64 {
+        self.scene.duration
+    }
+
+    pub fn dimensions(&self) -> (u32, u32) {
+        (self.target.width(), self.target.height())
+    }
+
+    pub fn set_intensity(&mut self, value: f64) {
+        self.scene.automation_intensity = Some(value.clamp(0., 1.5));
+    }
+
+    pub fn apply_patch(&mut self, patch: crate::composition::AutomationPatch) -> Result<()> {
+        self.scene.apply_patch(patch)
     }
 
     pub fn frame(&mut self, now: i64, mut output: Option<&mut dyn Write>) -> Result<()> {
@@ -600,6 +737,14 @@ impl Renderer {
         self.quads.clear();
         self.segments.clear();
         let mut upload = 0;
+        let tile_upload_before = self.metrics.tile_upload_bytes;
+        let queries = self.timing.as_ref().map(|timing| &timing.query);
+        let mut commands = self
+            .gpu
+            .device
+            .create_command_encoder(&CommandEncoderDescriptor {
+                label: Some("Composition frame"),
+            });
         let started = Instant::now();
         for (i, layer) in self.layers.iter_mut().enumerate() {
             let from = self.quads.len();
@@ -618,7 +763,9 @@ impl Renderer {
                         &self.gpu,
                         now,
                         (width, height),
-                        &mut self.metrics.asset_and_atlas_bytes,
+                        &mut self.metrics,
+                        &mut commands,
+                        queries,
                     )?;
                     if doc.transforms_mask() {
                         let transform = self.scene.evaluate(i, now, mix, None).0;
@@ -659,15 +806,15 @@ impl Renderer {
             .queue
             .write_buffer(&self.instances, 0, bytemuck::cast_slice(&self.quads));
         let started = Instant::now();
-        let mut commands = self
-            .gpu
-            .device
-            .create_command_encoder(&CommandEncoderDescriptor {
-                label: Some("Composition frame"),
-            });
+
         {
             let mut pass = commands.begin_render_pass(&RenderPassDescriptor {
                 label: Some("Ordered composition"),
+                timestamp_writes: queries.map(|query_set| RenderPassTimestampWrites {
+                    query_set,
+                    beginning_of_pass_write_index: Some(2),
+                    end_of_pass_write_index: Some(3),
+                }),
                 color_attachments: &[Some(RenderPassColorAttachment {
                     view: &self.view,
                     depth_slice: None,
@@ -679,6 +826,19 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
+            let (w, h) = (self.target.width() as f32, self.target.height() as f32);
+            let scale = (w / width as f32).min(h / height as f32);
+            let (active_w, active_h) = (width as f32 * scale, height as f32 * scale);
+            if (self.target.width(), self.target.height()) != (width, height) {
+                pass.set_viewport(
+                    (w - active_w) / 2.,
+                    (h - active_h) / 2.,
+                    active_w,
+                    active_h,
+                    0.,
+                    1.,
+                );
+            }
             pass.set_pipeline(&self.gpu.pipeline);
             pass.set_vertex_buffer(0, self.instances.slice(..));
             for (layer, segment) in self.layers.iter().zip(&self.segments) {
@@ -695,6 +855,7 @@ impl Renderer {
                 pass.draw(0..4, segment.clone());
             }
         }
+        let (width, height) = self.dimensions();
         if output.is_some() {
             commands.copy_texture_to_buffer(
                 self.target.as_image_copy(),
@@ -709,7 +870,23 @@ impl Renderer {
                 extent(width, height),
             );
         }
+        let reconstruction = self.metrics.tile_upload_bytes > tile_upload_before;
+        let timings = self.timing.as_ref().map(|timing| {
+            let start = if reconstruction { 0 } else { 2 };
+            let bytes = u64::from(4 - start) * 8;
+            commands.resolve_query_set(&timing.query, start..4, &timing.resolve, 0);
+            commands.copy_buffer_to_buffer(&timing.resolve, 0, &timing.readback, 0, bytes);
+            let slice = timing.readback.slice(..bytes);
+            (slice, &timing.readback)
+        });
         let submission_index = self.gpu.queue.submit([commands.finish()]);
+        let timestamp_read = timings.map(|(slice, buffer)| {
+            let (send, receive) = mpsc::sync_channel(1);
+            slice.map_async(MapMode::Read, move |status| {
+                let _ = send.send(status);
+            });
+            (slice, buffer, receive)
+        });
         let poll = PollType::Wait {
             submission_index: Some(submission_index),
             timeout: Some(Duration::from_secs(30)),
@@ -740,6 +917,24 @@ impl Renderer {
         } else {
             self.gpu.device.poll(poll)?;
             self.metrics.submit_and_readback_seconds += started.elapsed().as_secs_f64();
+        }
+        if let Some((slice, buffer, receive)) = timestamp_read {
+            receive.recv_timeout(Duration::from_secs(30))??;
+            let data = slice.get_mapped_range();
+            let stamps: &[u64] = bytemuck::cast_slice(&data);
+            let scale = self.gpu.queue.get_timestamp_period() as f64 * 1e-9;
+            let delta = |i: usize| stamps[i + 1].saturating_sub(stamps[i]) as f64 * scale;
+            let render = if reconstruction { 2 } else { 0 };
+            *self
+                .metrics
+                .gpu_sampling_and_blend_seconds
+                .as_mut()
+                .unwrap() += delta(render);
+            if reconstruction {
+                *self.metrics.gpu_reconstruct_seconds.as_mut().unwrap() += delta(0);
+            }
+            drop(data);
+            buffer.unmap();
         }
         self.gpu.error()?;
         self.metrics.frame_count += 1;
