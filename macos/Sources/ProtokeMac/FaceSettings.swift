@@ -27,7 +27,8 @@ struct FaceSettings: View {
             ScrollView {
                 VStack(spacing: 12) {
                     StudioCard(title: "Expression & placement") {
-                        Picker("Expression", selection: Binding(get: { expression }, set: selectPreset)) {
+                        // An explicit setter closure avoids a Swift 6 IRGen crash.
+                        Picker("Expression", selection: Binding(get: { expression }, set: { selectPreset($0) })) {
                             ForEach(presets) { Text($0.label).tag($0.name) }
                         }
                         HStack {

@@ -13,4 +13,5 @@ permissions:
 
 jobs:
   sync:
-    uses: snepssen/site-core/.github/workflows/sync-pages.yml@main
+    if: github.ref == 'refs/heads/main'
+    uses: snepssen/site-core/.github/workflows/sync-pages.yml@e0b5bd496f0d2cee5f55bc5e8882158152441cc4

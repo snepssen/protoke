@@ -110,7 +110,7 @@ struct LookView: View {
             }
             StudioCard(title: "Lyric colours") {
                 Picker("Theme", selection: Binding(get: { studio.settings["lyricPalette"]?.text ?? "custom" },
-                                                   set: studio.selectPalette)) {
+                                                   set: { studio.selectPalette($0) })) {
                     ForEach(StudioPalette.names, id: \.self) { Text($0.capitalized).tag($0) }
                 }
                 HStack(spacing: 22) {
