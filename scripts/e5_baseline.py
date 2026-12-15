@@ -54,6 +54,7 @@ def run(systems_by_excerpt, refs, ids):
         for name, hyp in systems_by_excerpt[k].items():
             res = e5_score.score(hyp, refs[k])
             res["extras"] = extras(refs[k], res)
+            res["e4_fix"] = e4.score(hyp, refs[k])["fix"]  # historical E4 scoring mode (greedy, 0.5 s window)
             per.setdefault(name, []).append(res)
     out = {}
     for name, rows in per.items():
@@ -61,6 +62,7 @@ def run(systems_by_excerpt, refs, ids):
         for key in rows[0]["extras"]:
             t[key] = [sum(r["extras"][key][0] for r in rows), sum(r["extras"][key][1] for r in rows)]
         t["per_excerpt_word_fix_100"] = [r["word_fix_100"] for r in rows]
+        t["e4_fix_100"] = sum(r["e4_fix"] for r in rows)
         out[name] = t
     return out
 
@@ -69,7 +71,7 @@ def table(title, res):
     print(f"\n== {title}")
     print(f"{'system':34} {'P':>5} {'R':>5} {'exact':>5} {'sim':>4} {'disp':>4} {'miss':>4} {'dup':>4} {'ins':>4}"
           f" {'amb':>3} {'occF':>4} {'wF50':>4} {'wF100':>5} {'wF200':>5} {'bias':>5} {'on50':>4} {'onP95':>5}"
-          f" {'off50':>5} {'on>200':>6} {'added':>7} {'back':>6} {'part':>6} {'rep':>6}")
+          f" {'off50':>5} {'on>200':>6} {'E4fix':>5} {'added':>7} {'back':>6} {'part':>6} {'rep':>6}")
     for name, t in res.items():
         print(f"{name:34} {t['precision']:5.2f} {t['recall']:5.2f} {t['exact']:5} {t['similar']:4} {t['displaced']:4}"
               f" {t['missing']:4} {t['duplicate']:4} {t['insertion']:4} {t['ambiguous']:3} {t['occurrence_fix']:4}"
