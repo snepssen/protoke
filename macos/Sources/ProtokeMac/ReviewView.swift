@@ -242,6 +242,7 @@ struct JobProgress: View {
         case "separating": "Isolating vocals"
         case "transcribing": "Recognising vocals"
         case "matching": "Matching lyrics"
+        case "acoustic": "Listening to the performance"
         case "articulation": "Analysing articulation"
         case "reconstructing": "Reconstructing the performance"
         case "refining": "Refining timing"
@@ -308,8 +309,8 @@ struct EngineSettings: View {
                              missing: "Installs the speech recognition runtime and its pinned model once.")
                 Divider()
                 componentRow("acoustic", title: "Acoustic recognition",
-                             ready: "Phoneme timing runs after every recognition.",
-                             missing: "Installs eSpeak NG and the 318 MB phoneme model once.")
+                             ready: "Music-aware word timing, vocal activity and phoneme timing run after every recognition.",
+                             missing: "Installs eSpeak NG, the 318 MB phoneme model and the 588 MB music-lyrics model once.")
                 Divider()
                 componentRow("separation", title: "Vocal separation",
                              ready: "Voices can be separated from the mix with Demucs or MDX-Net.",
@@ -364,7 +365,7 @@ struct EngineSettings: View {
                  ? "Protoke installs its speech recognition runtime and downloads the pinned model from Hugging Face."
                  : confirmSetup == "separation"
                  ? "Protoke installs audio-separator with PyTorch (about 1 GB) and downloads the Demucs and MDX-Net models it does not already have."
-                 : "Protoke installs eSpeak NG with your package manager and downloads the pinned 318 MB phoneme model from Hugging Face.")
+                 : "Protoke installs eSpeak NG with your package manager and downloads the pinned 318 MB phoneme model and the 588 MB music-lyrics model (MIT licence) from Hugging Face.")
         }
     }
 

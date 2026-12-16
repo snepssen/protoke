@@ -129,7 +129,8 @@ public struct ActivityDetector: Codable, Sendable {
         }
         let seconds = Double(active.filter { $0 }.count) * c.hop
         let report = ActivityReport(detector: dry ? "fallback" : "model",
-                                    domain: accompaniment == nil ? "unknown (no vocal source)" : dry ? "dry" : "with accompaniment",
+                                    domain: accompanimentSwitch < -1e8 ? "not switched (single model)"
+                                        : accompaniment == nil ? "unknown (no vocal source)" : dry ? "dry" : "with accompaniment",
                                     accompanimentDB: accompaniment, activeSeconds: seconds, regions: Self.regions(active).count)
         return (active, probability, report)
     }

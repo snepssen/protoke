@@ -16,6 +16,7 @@ import sys
 import threading
 import time
 
+import acoustic_performance
 import bootstrap
 import ipa_model
 import platform_support
@@ -73,8 +74,10 @@ def acoustic_status():
     espeak = programs.locate("espeak-ng")
     manager = programs.current_manager()
     espeak_line = programs.install_line(ESPEAK, manager)
-    return {"ready": bool(model["installed"] and model["runtime"] and espeak),
+    music = acoustic_performance.status()
+    return {"ready": bool(model["installed"] and model["runtime"] and espeak and music["installed"]),
             "model": model["installed"], "analyser": model["runtime"],
+            "musicModel": music["installed"], "musicRevision": music["revision"], "musicFolder": music["folder"],
             "analyserBundled": bool(os.environ.get("PROTOKE_PHONETIC_CLI")),
             "espeak": espeak, "espeakInstallable": bool(
                 manager and ESPEAK.package_for(manager) and not programs.MANAGERS[manager]["needs_root"]),
@@ -148,6 +151,11 @@ def setup_acoustic(log):
         ipa_model.install()
     else:
         log("Phoneme model already downloaded")
+    if acoustic_performance.discover() is None:
+        log(f"Downloading and verifying the {acoustic_performance.SIZE_MB} MB music-lyrics model")
+        acoustic_performance.install(log)
+    else:
+        log("Music-lyrics model already downloaded")
     if not ipa_model.status()["runtime"]:
         raise RuntimeError("This Protoke build has no native acoustic analyser. "
                            "Word timing from speech recognition remains available.")

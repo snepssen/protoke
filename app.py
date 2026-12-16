@@ -60,6 +60,7 @@ import ipa_model
 import karaoke_timing
 import party_motion
 import performance_timing
+import acoustic_performance
 import platform_support
 import portable_project
 import render_composition
@@ -954,6 +955,24 @@ def prepare_item(job, item, settings, workspace=None):
     set_state(job, stage="matching", progress=0.35)
     raw_words = lyrics_engine.load_words(tjson) if tjson else []
     raw_transcript = tjson
+    asr_words = raw_words
+    acoustic = acoustic_path = None
+    if workspace:
+        # 1a. the native acoustic pass: music-model evidence fused with the recogniser's words, plus the
+        # lyric-independent performance timeline the director consumes. Cached; skipped if not set up.
+        lyric_text = "\n".join(track_assets.clean_reference_lines(track["lines"])) if track else ""
+        acoustic, acoustic_path = acoustic_performance.analyse(
+            audio, companions["vocals"], raw_words, lyric_text,
+            stage=lambda name: set_state(job, stage="acoustic", progress=0.36),
+            progress=lambda fraction: set_state(job, stage="acoustic", progress=0.36 + 0.08 * max(0, min(1, fraction))),
+            diagnostic=lambda line: None)
+        if acoustic:
+            log(job, "Acoustic performance: " + acoustic_performance.summary(acoustic))
+            fused = acoustic_performance.fused_words(acoustic)
+            if raw_words and fused:
+                raw_words = fused
+                tjson = os.path.join(workspace, "fused.json")
+                lyric_sync.write_json(tjson, fused)
 
     # 1b. correct the words against the reference lyric sheet, if provided
     if track:
@@ -985,7 +1004,8 @@ def prepare_item(job, item, settings, workspace=None):
             "out_path": out_path, "companions": companions, "settings": settings,
             "transcript": tjson, "draft": draft, "duration": duration,
             "reference": source if track else None, "lyrics": lyric_path, "colour_seed": secrets.randbits(32),
-            "rawTranscript": raw_transcript, "defaultCover": default_cover, "evidence": evidence}
+            "rawTranscript": raw_transcript, "defaultCover": default_cover, "evidence": evidence,
+            "acoustic": acoustic_path}
     if workspace and not settings["lyricFree"]:
         baseline = draft.resolved()[0] if draft else raw_words
         text = "\n".join(clean_lines) if track else "\n".join(
@@ -1008,7 +1028,7 @@ def prepare_item(job, item, settings, workspace=None):
             settings["karaokePresentation"] = saved["presentation"]
         if generated.get("lines") and not (draft and (draft.edits or published_legacy)):
             result["performanceDraft"] = lyric_sync.Draft(edits, generated["lines"], duration)
-            asr, _ = performance_timing.project({}, raw_words, raw_words, duration)
+            asr, _ = performance_timing.project({}, asr_words, asr_words, duration)
             if asr:
                 asr_edits = performance_timing.sidecar(audio, ".observation.sync.json")
                 result["observationDraft"] = lyric_sync.Draft(asr_edits, asr, duration)
