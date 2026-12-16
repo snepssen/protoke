@@ -171,7 +171,8 @@ def probe_encoder(ffmpeg, codec="h264", width=128, height=128, fps=30, *, ffprob
 def incompatible(settings, duration):
     if not (report := capabilities()).get("ready"):
         return report.get("problem") or "Native GPU rendering is unavailable on this system."
-    if settings.get("visualMode", "ambient") == "party":
+    # the automatic director replaces Party motion with its own scene plan, so Party's limits don't apply
+    if settings.get("visualMode", "ambient") == "party" and not settings.get("director"):
         controls = settings.get("motionControls")
         if settings.get("extremeMode"):
             return "Extreme Strobe requires Compatibility."

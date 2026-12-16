@@ -147,7 +147,7 @@ struct LookView: View {
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("Preview and export use the same arrangement. Flashes stay under three per second.")
+                Text("While on, the director replaces the background, Party motion and musical automation below. Preview and export use the same arrangement. Flashes stay under three per second.")
                     .font(.caption).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }

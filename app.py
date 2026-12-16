@@ -458,7 +458,7 @@ def render_video(job, audio, cover, ass_path, out_path, preset="medium",
             fallback = render_composition.incompatible(settings, dur)
             if not fallback:
                 try:
-                    if settings.get("visualMode") == "party" and analysis is None:
+                    if settings.get("visualMode") == "party" and analysis is None and not settings.get("director"):
                         pcm = os.path.join(directory, "mix.wav")
                         audio_visuals.decode_wav(audio, pcm, FFMPEG)
                         analysis = analyse_track(pcm, settings)

@@ -169,6 +169,14 @@ class DirectorTests(unittest.TestCase):
                                                direction=direction)
         self.assertEqual(legacy["layers"][0]["asset"], str(Path(cover.name).resolve()))
 
+    def test_party_limits_do_not_block_a_directed_export(self):
+        from unittest import mock
+        party = {"visualMode": "party", "partyEffect": "shuffle", "motionControls": {"frame": True}}
+        with mock.patch.object(render_composition, "capabilities", return_value={"ready": True}):
+            self.assertIn("Shuffle", render_composition.incompatible(party, 200))
+            self.assertIsNone(render_composition.incompatible({**party, "director": True}, 200))
+            self.assertIsNone(render_composition.incompatible({**party, "extremeMode": True, "director": True}, 200))
+
 
 if __name__ == "__main__":
     unittest.main()
