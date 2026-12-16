@@ -94,7 +94,7 @@ def main():
     full = render_composition.recipe(profile, duration, a.cover, a.lyrics_ass, settings=settings, direction=direction)
     t3 = time.time()
     clip = excerpt(full, a.start, a.length)
-    tag = f"{a.aesthetic}-{a.intensity}-{a.creativity}-s{a.seed}"
+    tag = f"{a.aesthetic}-{a.intensity}-{a.creativity}-s{a.seed}" + ("-reduced" if a.reduced_motion else "")
     (a.out / f"plan-{tag}.json").write_text(json.dumps(plan, indent=1))
     scene = a.out / f"composition-{tag}.json"
     scene.write_text(json.dumps(clip))

@@ -185,10 +185,15 @@ def _png(path, rgba):
     tmp.replace(path)
 
 
-def _grid(w, h):
+SPINNING = {"rings", "arcs", "rays", "rays-soft", "orbs", "petals", "shards"}
+
+
+def _grid(w, h, unit=None):
+    """Pixel grid centred on the image, in units of `unit` pixels (the frame height by default)."""
     import numpy as np
     y, x = np.mgrid[0:h, 0:w].astype(np.float32)
-    return (x - w / 2) / h, (y - h / 2) / h
+    unit = unit or h
+    return (x - w / 2) / unit, (y - h / 2) / unit
 
 
 def backdrop(palette, seed, w, h):
@@ -207,11 +212,14 @@ def backdrop(palette, seed, w, h):
     return np.concatenate([np.clip(img, 0, 1), np.ones((h, w, 1))], axis=2)
 
 
-def motif_image(kind, palette, seed, w, h):
-    """Transparent line or shape motif in the palette's light colours."""
+def motif_image(kind, palette, seed, w, h, unit=None):
+    """Transparent line or shape motif in the palette's light colours.
+
+    Spinning motifs are drawn on a square canvas as wide as the frame diagonal and faded to nothing
+    at its inscribed circle, so no image edge can enter the frame at any rotation."""
     import numpy as np
     rng = np.random.default_rng(seed)
-    x, y = _grid(w, h)
+    x, y = _grid(w, h, unit)
     r = np.sqrt(x * x + y * y)
     th = np.arctan2(y, x)
     line = lambda d, width: np.exp(-(d / width) ** 2)
@@ -264,6 +272,9 @@ def motif_image(kind, palette, seed, w, h):
             a = np.maximum(a, line(d, 0.004) * (np.abs(x * -math.sin(ang) + y * math.cos(ang)) < rng.uniform(0.1, 0.5)))
     else:
         a = np.zeros_like(x)
+    if kind in SPINNING and w == h:
+        radius = w / 2 / (unit or h)
+        a = a * np.clip((radius - r) / (0.12 * radius), 0, 1)
     colour = np.array(palette[3]) * 0.6 + np.array(palette[2]) * 0.4
     rgb = np.broadcast_to(colour, (h, w, 3))
     return np.concatenate([rgb, np.clip(a, 0, 1)[..., None]], axis=2)
@@ -343,7 +354,7 @@ def _scene_curve(scenes, value_of, duration, fade_default=0.8):
     return out
 
 
-def _camera(scenes, duration, travel, push, rotate, step=0.25, base=1.06):
+def _camera(scenes, duration, travel, push, rotate, step=0.25, base=1.06, aspect=16 / 9):
     """Per-scene camera motion sampled into x, y, scale and rotation curves."""
     xs, ys, ss, rs, ts = [], [], [], [], []
     t = 0.0
@@ -380,8 +391,12 @@ def _camera(scenes, duration, travel, push, rotate, step=0.25, base=1.06):
     # smooth scene changes in camera mode (0.6 s moving average) so there is no jump at boundaries
     def smooth(v, n=3):
         return [sum(v[max(0, i - n):i + n + 1]) / len(v[max(0, i - n):i + n + 1]) for i in range(len(v))]
-    return {"x": _simplify(ts, smooth(xs), 0.0005), "y": _simplify(ts, smooth(ys), 0.0005),
-            "scale": _simplify(ts, smooth(ss), 0.0005), "rotation": _simplify(ts, smooth(rs), 0.0005)}
+    xs, ys, ss, rs = smooth(xs), smooth(ys), smooth(ss), smooth(rs)
+    # never reveal the frame edge: zoom enough to cover the rotated, offset frame (long side of 16:9 or 9:16)
+    ss = [max(sc, abs(math.cos(r)) + aspect * abs(math.sin(r)) + 2 * max(abs(x), abs(y)) + 0.003)
+          for sc, r, x, y in zip(ss, rs, xs, ys)]
+    return {"x": _simplify(ts, xs, 0.0005), "y": _simplify(ts, ys, 0.0005),
+            "scale": _simplify(ts, ss, 0.0005), "rotation": _simplify(ts, rs, 0.0005)}
 
 
 def compile_plan(p, structure, *, cover=None, lyrics=None, face=None, equaliser=None, artwork=None,
@@ -428,7 +443,8 @@ def compile_plan(p, structure, *, cover=None, lyrics=None, face=None, equaliser=
     framed = p["background"] == "artwork"
     cam = _camera(scenes, duration, travel * (0.6 if framed else 1),
                   motion["push"] * (0.5 + depth) * (0 if ctl["reducedMotion"] else 1) * (0.4 if framed else 1),
-                  motion["rotate"] * depth * (0.5 if framed else 1), base=1.025 if framed else 1.06)
+                  motion["rotate"] * depth * (0.5 if framed else 1), base=1.025 if framed else 1.06,
+                  aspect=max(W, H) / min(W, H))
     exposure_amt = min(p["limits"]["maxExposureStep"], 0.08 * depth * motion["pulse"])
     bg_routes = [{"signal": s_pulse, "parameter": "exposure", "combine": "add", "amount": round(exposure_amt, 4)},
                  {"signal": s_energy, "parameter": "light", "combine": "add", "amount": round(0.12 * depth, 4)},
@@ -461,17 +477,24 @@ def compile_plan(p, structure, *, cover=None, lyrics=None, face=None, equaliser=
         for s in scenes:
             if s["motif"] != "none" and (s["motif"], s["palette"]) not in motifs:
                 motifs.append((s["motif"], s["palette"]))
+        D = int(math.ceil(math.hypot(W, H) / 2)) * 2
         for n, (motif, pal) in enumerate(motifs[:6 if level >= 2 else 2]):
-            path = asset(cache, "motif", [VERSION, motif, palettes[pal], p["seed"], W, H],
-                         lambda: motif_image(motif, palettes[pal], p["seed"] + n, W, H))
+            spins = motif in SPINNING
+            size = (D, D) if spins else (W, H)
+            path = asset(cache, "motif", [VERSION, 2, motif, palettes[pal], p["seed"], size, H],
+                         lambda: motif_image(motif, palettes[pal], p["seed"] + n, *size, unit=H))
             strength = 0.35 + 0.15 * level
             opacity = _scene_curve(scenes, lambda s: strength * (0.5 + 0.5 * s["depth"])
                                    if (s["motif"], s["palette"]) == (motif, pal) else 0.0, duration)
             spin = [{"time": 0, "value": 0.0},
                     {"time": int(duration * 1e6), "value": round((0.002 if ctl["reducedMotion"] else 0.012)
                                                                   * duration * (1 if n % 2 else -1) * (0.4 + depth), 4)}]
-            layers.append({"kind": "image", "asset": path, "curves": {"opacity": opacity, "rotation": spin},
-                           "values": {"scale": 1.15},
+            layer = {"kind": "image", "asset": path, "curves": {"opacity": opacity},
+                     "values": {"scale": 1.0 if spins else 1.15}}
+            if spins:
+                layer["curves"]["rotation"] = spin
+                layer["rect"] = [round((1 - D / W) / 2, 5), round((1 - D / H) / 2, 5), round(D / W, 5), round(D / H, 5)]
+            layers.append({**layer,
                            "routes": [{"signal": s_beat, "parameter": "scale", "combine": "add",
                                        "amount": round(0.035 * depth * motion["pulse"], 4)},
                                       {"signal": s_bass, "parameter": "glow", "combine": "add", "amount": round(0.6 * depth, 4)}]})

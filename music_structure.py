@@ -347,7 +347,7 @@ def build(evidence, timeline=None, pcm=None):
         channels["vocalActivity"] = np.round(np.interp(g, act_t, act_v), 3)
         methods["vocalActivity"] = "acoustic vocal events" if timeline else "vocal stem gated RMS"
     if timeline:
-        ch = timeline["channels"]
+        ch = timeline.get("channels") or {}
         f0 = np.asarray([v if v is not None else 0 for v in ch.get("f0", [])], dtype=float)
         if len(f0):
             tt = ch.get("origin", 0) + np.arange(len(f0)) * ch.get("hop", 0.01)
@@ -408,6 +408,8 @@ def analyse(evidence, timeline_path=None, ffmpeg=None, cache=None):
         except (OSError, ValueError):
             pass
     timeline = json.loads(Path(timeline_path).read_text(encoding="utf-8")) if tl_sig else None
+    if timeline is not None and not (isinstance(timeline.get("events"), list) and isinstance(timeline.get("channels"), dict)):
+        timeline = None  # not an acoustic performance timeline: analyse without it
     pcm = None
     if ffmpeg:
         try:

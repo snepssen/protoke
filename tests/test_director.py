@@ -119,6 +119,20 @@ class DirectorTests(unittest.TestCase):
                      and p["value"] >= pulse["values"][i + 1]["value"]]
             self.assertLessEqual(len(peaks) / 96.0, 3.0)
 
+    def test_camera_never_reveals_the_frame_edge(self):
+        import math
+        plan = director.plan(self.structure, seed=9, aesthetic="wild", intensity="maximum", has_artwork=False)
+        layers, _ = self.compile(plan)
+        cam = layers[0]["curves"]
+        def value(key, t):  # linear, as the renderers interpolate
+            pts = cam[key]
+            times = [p["time"] for p in pts]
+            return float(np.interp(t, times, [p["value"] for p in pts]))
+        for t in range(0, 96_000_000, 250_000):
+            rot, x, y, sc = (value(k, t) for k in ("rotation", "x", "y", "scale"))
+            needed = abs(math.cos(rot)) + 16 / 9 * abs(math.sin(rot)) + 2 * max(abs(x), abs(y))
+            self.assertGreaterEqual(sc + 0.001, needed, t)
+
     def test_reduced_motion_stills_the_camera(self):
         plan = director.plan(self.structure, seed=2, intensity="maximum", reduced_motion=True, has_artwork=False)
         self.assertTrue(all(s["camera"] == "still" for s in plan["scenes"]))
