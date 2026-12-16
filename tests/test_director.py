@@ -1,0 +1,160 @@
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import numpy as np
+
+import director
+import music_structure
+import render_composition
+import stem_evidence
+
+
+def synthetic_evidence(bpm=120.0, seconds=96.0, step_us=20_000):
+    """A kick on every beat, louder 16-64 s and 80-96 s, quiet otherwise."""
+    step = step_us / 1e6
+    n = int(seconds / step)
+    t = np.arange(n) * step
+    loud = ((t >= 16) & (t < 64)) | (t >= 80)
+    level = np.where(loud, 1.0, 0.25)
+    phase = (t * bpm / 60) % 1
+    kick = np.exp(-phase * 25) * level
+    features = {name: (0.05 + 0.3 * level).astype(np.float32) for name in stem_evidence.BANDS}
+    features.update(
+        rms=(0.05 + 0.4 * kick).astype(np.float32), bass=(0.02 + 0.5 * kick).astype(np.float32),
+        bassFlux=np.maximum(0, np.diff(kick, prepend=0)).astype(np.float32),
+        flux=np.maximum(0, np.diff(kick, prepend=0)).astype(np.float32),
+        trebleFlux=np.zeros(n, np.float32), centroid=(1500 + 1500 * level).astype(np.float32),
+        flatness=(0.2 + 0.1 * level).astype(np.float32), pitch=np.zeros(n, np.float32),
+        energy=level.astype(np.float32), intensity=level.astype(np.float32),
+        activity=level.astype(np.float32), density=(0.2 + 0.6 * level).astype(np.float32))
+    return {"stepUs": step_us, "durationUs": int(seconds * 1e6),
+            "sources": {"master": {"role": "master", "features": features, "signature": "synthetic"}}}
+
+
+class StructureTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.structure = music_structure.build(synthetic_evidence())
+
+    def test_tempo_and_beats(self):
+        self.assertAlmostEqual(self.structure["tempo"]["bpm"], 120, delta=3)
+        beats = [e for e in self.structure["events"] if e["kind"] == "beat"]
+        self.assertGreater(len(beats), 170)
+
+    def test_sections_cover_the_song_on_the_master_clock(self):
+        sections = self.structure["sections"]
+        self.assertEqual(sections[0]["start"], 0)
+        self.assertAlmostEqual(sections[-1]["end"], 96, delta=0.5)
+        for a, b in zip(sections, sections[1:]):
+            self.assertAlmostEqual(a["end"], b["start"], places=6)
+
+    def test_channels_share_one_grid(self):
+        lengths = {len(v) for v in self.structure["channels"].values()}
+        self.assertEqual(len(lengths), 1)
+        json.dumps(self.structure)
+
+
+class DirectorTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.structure = music_structure.build(synthetic_evidence())
+        cls.cache = tempfile.TemporaryDirectory()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.cache.cleanup()
+
+    def compile(self, plan):
+        return director.compile_plan(plan, self.structure, cache=self.cache.name, duration=96.0,
+                                     lyrics=None, acoustic=False)
+
+    def test_same_seed_reproduces_the_plan_and_recipe(self):
+        a = director.plan(self.structure, seed=7, has_artwork=False)
+        b = director.plan(self.structure, seed=7, has_artwork=False)
+        self.assertEqual(a, b)
+        self.assertEqual(self.compile(a), self.compile(b))
+
+    def test_new_seeds_give_different_arrangements(self):
+        plans = {json.dumps([(s["motif"], s["palette"]) for s in director.plan(
+            self.structure, seed=seed, creativity="high", has_artwork=False)["scenes"]]) for seed in range(1, 9)}
+        self.assertGreater(len(plans), 2)
+
+    def test_controls_change_different_things(self):
+        base = dict(seed=3, has_artwork=False)
+        low = director.plan(self.structure, intensity="low", **base)
+        high = director.plan(self.structure, intensity="maximum", **base)
+        self.assertEqual([s["motif"] for s in low["scenes"]], [s["motif"] for s in high["scenes"]])
+        amount = lambda p: max(abs(r["amount"]) for l in self.compile(p)[0] for r in l.get("routes", ()))
+        self.assertGreater(amount(high), 2 * amount(low))
+        plain = director.plan(self.structure, creativity="low", **base)
+        self.assertTrue(all(s["motif"] == "none" for s in plain["scenes"]))
+        simple = director.plan(self.structure, aesthetic="simple", **base)
+        wild = director.plan(self.structure, aesthetic="wild", **base)
+        self.assertNotEqual(simple["palette"], wild["palette"])
+
+    def test_recipe_respects_renderer_and_comfort_limits(self):
+        for aesthetic in director.AESTHETICS:
+            plan = director.plan(self.structure, aesthetic=aesthetic, intensity="maximum", creativity="maximum",
+                                 seed=5, has_artwork=False)
+            layers, signals = self.compile(plan)
+            self.assertLessEqual(len(layers), 64)
+            for layer in layers:
+                self.assertNotIn("mask", layer)
+                self.assertLessEqual(len(layer.get("routes", ())), 48)
+                for route in layer.get("routes", ()):
+                    if route["parameter"] == "exposure":
+                        self.assertLessEqual(route["amount"], plan["limits"]["maxExposureStep"])
+                for points in (layer.get("curves") or {}).values():
+                    times = [p["time"] for p in points]
+                    self.assertEqual(times, sorted(set(times)))
+                    self.assertTrue(all(abs(p["value"]) <= 64 for p in points))
+            for signal in signals:
+                times = [p["time"] for p in signal["values"]]
+                self.assertEqual(times, sorted(set(times)))
+            pulse = next(s for s in signals if s["id"] == "drive.pulse")
+            peaks = [p for i, p in enumerate(pulse["values"][1:-1], 1)
+                     if p["value"] > 0.5 and p["value"] >= pulse["values"][i - 1]["value"]
+                     and p["value"] >= pulse["values"][i + 1]["value"]]
+            self.assertLessEqual(len(peaks) / 96.0, 3.0)
+
+    def test_reduced_motion_stills_the_camera(self):
+        plan = director.plan(self.structure, seed=2, intensity="maximum", reduced_motion=True, has_artwork=False)
+        self.assertTrue(all(s["camera"] == "still" for s in plan["scenes"]))
+        self.assertEqual(plan["limits"]["cameraTravel"], 0.0)
+
+    def test_unlabelled_vocals_animate_a_glyph_not_text(self):
+        structure = json.loads(json.dumps(self.structure))
+        n = len(structure["channels"]["energy"])
+        structure["channels"]["unlabelledVocal"] = [1.0 if 400 < i < 600 else 0.0 for i in range(n)]
+        structure["channels"]["vocalActivity"] = structure["channels"]["unlabelledVocal"]
+        plan = director.plan(structure, seed=1, acoustic=True, has_artwork=False)
+        layers, _ = director.compile_plan(plan, structure, cache=self.cache.name, duration=96.0, acoustic=True)
+        glyph = [l for l in layers if any(r["signal"] == "vocal.unlabelled" for r in l.get("routes", ()))]
+        self.assertEqual(len(glyph), 1)
+        self.assertEqual(glyph[0]["kind"], "image")
+        self.assertFalse(any(l["kind"] == "text" for l in layers))
+
+    def test_themes_are_keyword_matches_only_at_higher_creativity(self):
+        words = [{"text": w} for w in ("Snow", "falls", "on", "the", "frozen", "street")]
+        self.assertEqual(director.plan(self.structure, words=words, creativity="moderate")["themes"], [])
+        themes = director.plan(self.structure, words=words, creativity="high")["themes"]
+        self.assertEqual(themes[0]["method"], "keyword match")
+        self.assertIn("snow", themes[0]["matched"])
+
+    def test_directed_recipe_is_used_only_when_enabled(self):
+        plan = director.plan(self.structure, seed=4, has_artwork=False)
+        direction = {"plan": plan, "structure": self.structure, "cache": self.cache.name}
+        profile = {"width": 1280, "height": 720}
+        on = render_composition.directed_recipe(profile, 96.0, None, None, None, None, direction)
+        self.assertEqual(on["seed"], 4)
+        self.assertTrue(on["signals"])
+        with tempfile.NamedTemporaryFile(suffix=".png") as cover:
+            legacy = render_composition.recipe(profile, 96.0, cover.name, None, settings={"director": False},
+                                               direction=direction)
+        self.assertEqual(legacy["layers"][0]["asset"], str(Path(cover.name).resolve()))
+
+
+if __name__ == "__main__":
+    unittest.main()

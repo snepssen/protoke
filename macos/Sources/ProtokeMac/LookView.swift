@@ -126,8 +126,37 @@ struct LookView: View {
         }
     }
 
+    private var direction: some View {
+        StudioCard(title: "Creative direction") {
+            Toggle("Direct the video automatically", isOn: studio.flag("director"))
+            if studio.settings["director"]?.flag == true {
+                picker("Intensity", key: "directorIntensity", choices: [
+                    ("low", "Low · steady, readable karaoke"), ("moderate", "Moderate · musical movement"),
+                    ("high", "High · energetic, stem-driven"), ("maximum", "Maximum · densely choreographed")])
+                picker("Creativity", key: "directorCreativity", choices: [
+                    ("low", "Low · lyrics over a stable picture"), ("moderate", "Moderate · shapes and transitions"),
+                    ("high", "High · evolving scenes and lyric themes"), ("maximum", "Maximum · experimental")])
+                picker("Aesthetic", key: "directorAesthetic", choices: [
+                    ("simple", "Simple"), ("elegant", "Elegant"), ("lovely", "Lovely"), ("wild", "Wild")])
+                Toggle("Reduced motion", isOn: studio.flag("directorReducedMotion"))
+                HStack(alignment: .firstTextBaseline) {
+                    Button("Auto") { Task { await studio.redirect() } }
+                        .help("Make a different arrangement from the same analysis")
+                        .disabled(studio.working)
+                    Text(studio.directorSummary ?? "The arrangement is kept with the song until you press Auto.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("Preview and export use the same arrangement. Flashes stay under three per second.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
     private var motion: some View {
         VStack(spacing: 15) {
+            direction
             StudioCard(title: "Musical automation") {
                 Picker("Preset", selection: Binding(get: { studio.settings["automationPreset"]?.text ?? "off" },
                                                       set: studio.selectAutomation)) {

@@ -61,6 +61,9 @@ import karaoke_timing
 import party_motion
 import performance_timing
 import acoustic_performance
+import artwork
+import director
+import music_structure
 import platform_support
 import portable_project
 import render_composition
@@ -119,6 +122,12 @@ DEFAULTS = {
     "acousticQuality": "standard",
     "stemMode": "automatic",
     "lyricFree": False,
+    "director": False,              # automatic creative direction (scene plan)
+    "directorIntensity": "moderate",
+    "directorCreativity": "moderate",
+    "directorAesthetic": "elegant",
+    "directorSeed": 0,              # 0: derived from the recording; Auto draws a new one
+    "directorReducedMotion": False,
     "format": "landscape",
 }
 
@@ -136,8 +145,10 @@ SETTING_KEYS = (
 )
 
 
+DIRECTOR_KEYS = ("director", "directorIntensity", "directorCreativity", "directorAesthetic",
+                 "directorSeed", "directorReducedMotion")
 AUTOMATION_KEYS = ("automationPreset", "automationIntensity", "automationRoutes",
-                   "acousticQuality", "stemMode", "lyricFree")
+                   "acousticQuality", "stemMode", "lyricFree") + DIRECTOR_KEYS
 SETTING_KEYS += AUTOMATION_KEYS
 
 
@@ -156,6 +167,14 @@ def normalise_settings(settings):
     if settings.get("acousticQuality") not in tuple(stem_evidence.QUALITIES):
         settings["acousticQuality"] = "standard"
     settings["automationIntensity"] = visual_automation.number(settings.get("automationIntensity"), 1, 0, 1.5)
+    settings["director"] = settings.get("director") is True
+    for key, choices in (("directorIntensity", tuple(director.INTENSITY)), ("directorCreativity", tuple(director.CREATIVITY)),
+                         ("directorAesthetic", director.AESTHETICS)):
+        if settings.get(key) not in choices:
+            settings[key] = DEFAULTS[key]
+    seed = settings.get("directorSeed")
+    settings["directorSeed"] = seed if isinstance(seed, int) and not isinstance(seed, bool) and 0 <= seed < 2 ** 31 else 0
+    settings["directorReducedMotion"] = settings.get("directorReducedMotion") is True
     routes = settings.get("automationRoutes")
     settings["automationRoutes"] = ([route for raw in routes[:48]
                                      if (route := visual_automation.sanitise(raw))]
@@ -404,7 +423,8 @@ def prepare_cover(cover, out_dir, format_name, profile=None):
 
 def render_video(job, audio, cover, ass_path, out_path, preset="medium",
                  format_name="landscape", settings=None, face_path=None, analysis=None,
-                 profile=None, lyric_words=(), vocal_stem=None, motion_seed=None, allow_native=True, evidence=None):
+                 profile=None, lyric_words=(), vocal_stem=None, motion_seed=None, allow_native=True, evidence=None,
+                 direction=None):
     if not FFMPEG:
         raise RuntimeError(
             "No ffmpeg with subtitle (libass) support was found. Install it "
@@ -446,7 +466,7 @@ def render_video(job, audio, cover, ass_path, out_path, preset="medium",
                         evidence, _ = prepare_evidence(job, audio, settings)
                     render_native_video(job, audio, prepared_cover, ass_path, out_path,
                                         dur, profile, face_path, equaliser_asset, words=lyric_words,
-                                        settings=settings, evidence=evidence, analysis=analysis)
+                                        settings=settings, evidence=evidence, analysis=analysis, direction=direction)
                     return effects
                 except ExportRetryRequired:
                     raise
@@ -474,14 +494,16 @@ def render_video(job, audio, cover, ass_path, out_path, preset="medium",
 
 
 def render_native_video(job, audio, cover, lyrics, destination, duration, profile,
-                        face=None, equaliser=None, *, words=(), settings=None, evidence=None, analysis=None):
+                        face=None, equaliser=None, *, words=(), settings=None, evidence=None, analysis=None,
+                        direction=None):
     backend, cli = render_composition.selected_renderer()
     if not cli:
         raise RuntimeError("The native rendering executable is unavailable.")
     with tempfile.TemporaryDirectory(prefix=".protoke-gpu-", dir=os.path.dirname(os.path.abspath(destination))) as folder:
         scene = os.path.join(folder, "composition.json")
         document = render_composition.recipe(profile, duration, cover, lyrics, face, equaliser, words=words,
-                                             settings=settings, evidence=evidence, analysis=analysis)
+                                             settings=settings, evidence=evidence, analysis=analysis,
+                                             direction=direction)
         lyric_sync.write_json(scene, document)
         muxed = os.path.join(folder, "export.mp4")
         set_state(job, stage="rendering")
@@ -789,7 +811,73 @@ def neutral_artwork(folder):
 
 
 def automation_active(settings):
-    return settings.get("automationPreset", "off") != "off" or bool(settings.get("automationRoutes"))
+    return (settings.get("automationPreset", "off") != "off" or bool(settings.get("automationRoutes"))
+            or settings.get("director") is True)
+
+
+def direction_for(job, prepared, settings):
+    """The scene plan for this song and these controls, reused from `<audio>.scene.json` when it matches.
+
+    Analysis (evidence, structure, artwork) is cached separately, so a new seed or other controls only
+    replan; nothing here reruns speech or acoustic inference."""
+    if not settings.get("director"):
+        return None
+    audio = prepared["audio"]
+    evidence = prepared.get("evidence")
+    if evidence is None:
+        evidence, _ = prepare_evidence(job, audio, settings)
+        prepared["evidence"] = evidence
+    structure = prepared.get("structure")
+    if structure is None:
+        structure = music_structure.analyse(evidence, prepared.get("acoustic"), FFMPEG)
+        prepared["structure"] = structure
+    art = prepared.get("artworkAnalysis")
+    if art is None and prepared.get("cover") and not prepared.get("defaultCover"):
+        try:
+            art = artwork.analyse(prepared["cover"], os.path.join(platform_support.cache_dir(), "artwork"),
+                                  FFMPEG, FFPROBE, acoustic_performance.command())
+        except (OSError, ValueError, subprocess.SubprocessError, KeyError, IndexError) as exc:
+            log(job, f"Artwork analysis unavailable; using the artwork as one layer. {exc}")
+            art = {}
+        prepared["artworkAnalysis"] = art
+    identity = performance_timing.identity(audio)
+    seed = settings.get("directorSeed") or int(identity[:8], 16) % 2 ** 31
+    controls = [settings.get(k) for k in ("directorIntensity", "directorCreativity", "directorAesthetic",
+                                          "directorReducedMotion", "format")]
+    acoustic = bool(prepared.get("acoustic"))
+    words = prepared["draft"].resolved()[0] if prepared.get("draft") else []
+    # the saved plan is reused while the song, controls, seed and inputs match, so a reopened project keeps
+    # its arrangement exactly even after the analysis code improves
+    key = hashlib.sha256(json.dumps([director.VERSION, round(structure.get("duration", 0), 2), controls,
+                                     seed, (art or {}).get("subject"), acoustic, sorted({w["text"].lower() for w in words})],
+                                    sort_keys=True, default=str).encode()).hexdigest()
+    sidecar = performance_timing.sidecar(audio, ".scene.json")
+    saved = performance_timing.read(sidecar)
+    if saved.get("version") == 1 and saved.get("masterSHA256") == identity and saved.get("key") == key:
+        plan = saved["plan"]
+    else:
+        profile = video_formats.get_video_format(settings["format"])
+        plan = director.plan(structure, intensity=settings["directorIntensity"], creativity=settings["directorCreativity"],
+                             aesthetic=settings["directorAesthetic"], seed=seed, words=words,
+                             acoustic=acoustic, artwork=art, has_artwork=not prepared.get("defaultCover"),
+                             reduced_motion=settings.get("directorReducedMotion"), width=profile["width"],
+                             height=profile["height"])
+        try:
+            lyric_sync.write_json(sidecar, {"version": 1, "masterSHA256": identity, "key": key, "plan": plan})
+        except OSError:
+            pass  # read-only media: the plan still drives this session
+        log(job, "Creative direction: " + director.summary(plan))
+    return {"plan": plan, "structure": structure, "artwork": art if (art or {}).get("subject") else None,
+            "acoustic": acoustic, "cache": os.path.join(platform_support.cache_dir(), "director")}
+
+
+def directed_style(settings, direction):
+    """Lyric colours follow the plan's palette; everything else stays the user's."""
+    if not direction:
+        return settings
+    colours = direction["plan"]["typography"]
+    return {**settings, "accent": colours["accent"], "active": colours["active"], "inactive": colours["inactive"],
+            "activeColors": None}
 
 
 def evidence_cache():
@@ -1053,7 +1141,9 @@ def render_item(job, prepared):
     ass_path = os.path.join(out_dir, name + profile["suffix"] + ".ass")
     words, lines = lyrics_engine.load_transcript(tjson)
     timeline = project_presentation(prepared, words, lines)
-    nwords, nlines, used_mode = style_lyrics(tjson, ass_path, settings, prepared["colour_seed"], timeline=timeline)
+    direction = direction_for(job, prepared, settings)
+    nwords, nlines, used_mode = style_lyrics(tjson, ass_path, directed_style(settings, direction),
+                                             prepared["colour_seed"], timeline=timeline)
     smart_note = " (Smart)" if settings.get("smartSize") else ""
     log(job, f"Styled {nwords} words into {nlines} lyric lines "
              f"— {used_mode} size{smart_note} · "
@@ -1090,7 +1180,7 @@ def render_item(job, prepared):
                  face_path=face_path, analysis=prepared.get("analysis"),
                  lyric_words=timeline[0],
                  vocal_stem=companions.get("vocals"), motion_seed=prepared["colour_seed"],
-                 evidence=prepared.get("evidence"))
+                 evidence=prepared.get("evidence"), direction=direction)
     try:
         usage_store().record(settings, effects)
     except (OSError, sqlite3.Error) as exc:
@@ -1654,7 +1744,8 @@ def studio_gpu_preview(prepared, words, lines, position, renderer, *, portable=F
                               if lines is not None else words)
         projected = project_presentation(prepared, words, lines)
         lyrics = os.path.join(folder, "lyrics.ass")
-        style_lyrics(transcript, lyrics, settings, prepared["colour_seed"], timeline=projected)
+        direction = direction_for(job, prepared, settings)
+        style_lyrics(transcript, lyrics, directed_style(settings, direction), prepared["colour_seed"], timeline=projected)
         audio = prepared["audio"]
         face = None
         if settings.get("face"):
@@ -1677,10 +1768,10 @@ def studio_gpu_preview(prepared, words, lines, position, renderer, *, portable=F
             # Generate at the export composition size. libass scales the track at preview time.
             audio_visuals.write_equaliser(equaliser, prepared["analysis"],
                                           video_formats.get_video_format(geometry), settings, projected[0])
-        artwork = prepare_cover(prepared["cover"], folder, geometry, profile)
-        result = render_composition.recipe(profile, prepared["duration"], artwork, lyrics, face, equaliser,
+        artwork_path = prepare_cover(prepared["cover"], folder, geometry, profile)
+        result = render_composition.recipe(profile, prepared["duration"], artwork_path, lyrics, face, equaliser,
                                            words=projected[0], settings=settings, evidence=prepared.get("evidence"),
-                                           analysis=prepared.get("analysis"))
+                                           analysis=prepared.get("analysis"), direction=direction)
     except Exception:
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -2148,6 +2239,24 @@ class Handler(BaseHTTPRequestHandler):
                                                   {"version": 1, "masterSHA256": stem_evidence.identity(track["audio"]),
                                                    "settings": {key: settings.get(key) for key in AUTOMATION_KEYS}})
                         info = {"settings": {key: settings[key] for key in AUTOMATION_KEYS}, "patch": patch}
+                elif action == "director":
+                    track = job["_prepared"].get(payload.get("track"))
+                    if track is None:
+                        raise ValueError("Choose a prepared song.")
+                    candidate = dict(track["settings"])
+                    for name in DIRECTOR_KEYS:
+                        if name in payload:
+                            candidate[name] = payload[name]
+                    if payload.get("regenerate") is True:
+                        candidate["director"] = True
+                        candidate["directorSeed"] = secrets.randbelow(2 ** 31 - 1) + 1
+                    normalise_settings(candidate)
+                    track["settings"].update({key: candidate[key] for key in DIRECTOR_KEYS})
+                    direction = direction_for({"log": []}, track, track["settings"])
+                    info = {"settings": {key: track["settings"][key] for key in AUTOMATION_KEYS},
+                            "plan": director.summary(direction["plan"]) if direction else None,
+                            "scenes": [{k: scene[k] for k in ("start", "end", "label", "role", "motif", "camera")}
+                                       for scene in direction["plan"]["scenes"]] if direction else []}
                 elif action == "automation-switch":
                     track = job["_prepared"].get(payload.get("track"))
                     name = payload.get("preset")

@@ -100,6 +100,30 @@ final class StudioModel {
         }
     }
 
+    var directorSummary: String?
+
+    /// Auto: a new seeded arrangement from the cached analysis (no recognition or acoustic inference).
+    func redirect() async {
+        guard let api, var command = trackCommand() else {
+            settings["director"] = .bool(true)
+            settings["directorSeed"] = .number(Double(Int.random(in: 1..<2_147_483_647)))
+            directorSummary = "A new arrangement will be made when the song is prepared."
+            return
+        }
+        for key in ["director", "directorIntensity", "directorCreativity", "directorAesthetic", "directorReducedMotion"] {
+            if let value = settings[key] { command[key] = value }
+        }
+        command["regenerate"] = .bool(true)
+        do {
+            let response: DirectorResponse = try await api.request("api/studio/director", command)
+            if let seed = response.settings["directorSeed"] { settings["directorSeed"] = seed }
+            directorSummary = response.plan
+            if gpuProof != nil { await preview() }
+        } catch {
+            directorSummary = error.localizedDescription
+        }
+    }
+
     func automation(_ action: String, fields: StudioSettings = [:]) async throws -> StudioSettings {
         guard let api, var command = trackCommand() else { return [:] }
         command.merge(fields) { _, value in value }

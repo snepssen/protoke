@@ -206,7 +206,10 @@ def text_cues(words, duration):
 
 
 def recipe(profile, duration, cover, lyrics, face=None, equaliser=None, *, audio=None,
-           fps=60, seed=17, stress=False, words=(), settings=None, evidence=None, analysis=None):
+           fps=60, seed=17, stress=False, words=(), settings=None, evidence=None, analysis=None, direction=None):
+    if direction and (settings or {}).get("director"):
+        return directed_recipe(profile, duration, cover, lyrics, face, equaliser, direction,
+                               audio=audio, fps=fps, words=words)
     layers = [{"kind": "image", "asset": str(Path(cover).resolve())}]
     signals = []
     if stress:
@@ -274,6 +277,26 @@ def recipe(profile, duration, cover, lyrics, face=None, equaliser=None, *, audio
     if active:
         result["automationIntensity"] = settings.get("automationIntensity", 1)
         result["automationUnavailable"] = unavailable
+    if words:
+        result["cues"] = text_cues(words, duration)
+    if audio:
+        result["audio"] = str(Path(audio).resolve())
+    return result
+
+
+def directed_recipe(profile, duration, cover, lyrics, face, equaliser, direction, *, audio=None, fps=60, words=()):
+    """The creative director's scene plan compiled to recipe v1 (shared by preview and export)."""
+    import director
+    plan = direction["plan"]
+    layers, signals = director.compile_plan(
+        plan, direction["structure"], cover=str(Path(cover).resolve()) if cover else None, lyrics=lyrics, face=face,
+        equaliser=equaliser, artwork=direction.get("artwork"), acoustic=direction.get("acoustic"),
+        cache=direction["cache"], duration=duration)
+    result = {"version": 1, "width": profile["width"], "height": profile["height"],
+              "duration": round(duration * 1_000_000), "frameRate": {"numerator": fps, "denominator": 1},
+              "seed": int(plan["seed"]) % 4_294_967_295, "layers": layers[-64:]}
+    if signals:
+        result["signals"] = signals
     if words:
         result["cues"] = text_cues(words, duration)
     if audio:

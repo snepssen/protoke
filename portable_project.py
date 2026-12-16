@@ -18,7 +18,7 @@ MANIFEST = "Protoke.project.json"
 VERSION = 1
 SIDECARS = (".words.json", ".json", ".written-lyrics.json", ".corrected.json", ".sync.json",
             ".phonetics.json", ".karaoke.json", ".performance.json", ".performance.sync.json",
-            ".observation.sync.json", ".visual.json")
+            ".observation.sync.json", ".visual.json", ".scene.json")
 CHECKSUM = re.compile(r"[0-9a-f]{64}")
 SETTING_EXCLUSIONS = {"outputDir", "lyricsFile", "mwCmd", "cover"}
 
@@ -199,7 +199,9 @@ def create(destination, prepared, settings, *, packed=True, include_evidence=Fal
             add("timing" + suffix, candidate, name + suffix, editable=True)
         if packed:
             normalised_visuals = {key: settings[key] for key in
-                ("automationPreset", "automationIntensity", "automationRoutes", "acousticQuality", "stemMode", "lyricFree")
+                ("automationPreset", "automationIntensity", "automationRoutes", "acousticQuality", "stemMode", "lyricFree",
+                 "director", "directorIntensity", "directorCreativity", "directorAesthetic", "directorSeed",
+                 "directorReducedMotion")
                 if key in settings}
             visual = primary.with_suffix(".visual.json")
             lyric_sync.write_json(visual, {"version": 1, "masterSHA256": records["master"]["sha256"],

@@ -32,6 +32,11 @@ final class RenderProof {
     }
 }
 
+struct DirectorResponse: Decodable {
+    let settings: StudioSettings
+    let plan: String?
+}
+
 struct AutomationResponse: Decodable {
     let patch: Composition.AutomationPatch?
 }
