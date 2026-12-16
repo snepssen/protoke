@@ -36,8 +36,9 @@ struct ProtokeAlign {
     """
 
     private static func run(_ arguments: [String]) async throws {
-        guard let command = arguments.first, command != "--help" else { print(usage + "\n" + PerformCommand.usage); return }
+        guard let command = arguments.first, command != "--help" else { print(usage + "\n" + PerformCommand.usage + "\n" + ArtworkCommand.usage); return }
         if try await PerformCommand.handle(arguments) { return }
+        if try ArtworkCommand.handle(arguments) { return }
         if command == "ipa-runtime", arguments.count == 1 {
             print(NativeONNXPhonemeModel.isAvailable ? "available" : "unavailable")
             return
