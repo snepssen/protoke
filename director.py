@@ -30,7 +30,7 @@ import struct
 import zlib
 from pathlib import Path
 
-VERSION = 1
+VERSION = 2
 SCHEMA = "protoke.scene-plan/1"
 INTENSITY = {"low": 0.25, "moderate": 0.6, "high": 1.0, "maximum": 1.4}
 CREATIVITY = {"low": 0, "moderate": 1, "high": 2, "maximum": 3}
@@ -51,9 +51,9 @@ PALETTES = {
              [(0.08, 0.0, 0.02), (1.0, 0.30, 0.0), (0.55, 0.0, 1.0), (0.0, 0.95, 1.0)]],
 }
 MOTIFS = {
-    "simple": ["none", "lines", "grid", "frame"],
-    "elegant": ["arcs", "rings", "frame", "rays-soft"],
-    "lovely": ["orbs", "petals", "arcs", "waves"],
+    "simple": ["none", "lines", "border-glow", "light-leak"],
+    "elegant": ["bokeh", "light-leak", "border-glow", "rays-soft"],
+    "lovely": ["orbs", "petals", "bokeh", "waves"],
     "wild": ["rays", "stripes", "zigzag", "rings", "grid-perspective", "shards"],
 }
 MOTION = {  # camera travel and pulse character per aesthetic
@@ -66,7 +66,7 @@ THEMES = {  # keyword -> motif and particle behaviour (keyword matching only)
     "winter": ({"snow", "winter", "ice", "frozen", "cold", "december", "christmas", "frost"}, "orbs", -0.6),
     "fire": ({"fire", "burn", "burning", "flame", "flames", "heat", "boom", "explode", "explosion"}, "rays", 1.2),
     "water": ({"sea", "ocean", "water", "wave", "waves", "rain", "river", "tears", "drown"}, "waves", -0.3),
-    "night": ({"night", "star", "stars", "moon", "dark", "midnight", "sky"}, "rings", -0.15),
+    "night": ({"night", "star", "stars", "moon", "dark", "midnight", "sky"}, "bokeh", -0.15),
     "love": ({"love", "heart", "kiss", "darling", "baby", "sweet"}, "orbs", 0.4),
     "city": ({"city", "street", "streets", "lights", "neon", "traffic", "office", "work"}, "grid-perspective", 0.0),
 }
@@ -212,7 +212,7 @@ def backdrop(palette, seed, w, h):
     return np.concatenate([np.clip(img, 0, 1), np.ones((h, w, 1))], axis=2)
 
 
-def motif_image(kind, palette, seed, w, h, unit=None):
+def motif_image(kind, palette, seed, w, h, unit=None, clear_centre=False):
     """Transparent line or shape motif in the palette's light colours.
 
     Spinning motifs are drawn on a square canvas as wide as the frame diagonal and faded to nothing
@@ -245,9 +245,27 @@ def motif_image(kind, palette, seed, w, h, unit=None):
             * np.clip((y - horizon) * 3, 0, 1)
     elif kind == "lines":
         a = line((y * 3 + 0.5) % 1 - 0.5, 0.004) * 0.7
-    elif kind == "frame":
-        e = np.minimum(0.86 * w / h / 2 - np.abs(x), 0.43 - np.abs(y))
-        a = line(e - 0.0, 0.004) + 0.5 * line(e - 0.02, 0.003)
+    elif kind in ("frame", "border-glow"):
+        # light at the very edge of the picture, as if the screen itself glowed
+        e = np.maximum(np.minimum(w / (unit or h) / 2 - np.abs(x), h / (unit or h) / 2 - np.abs(y)), 0)
+        a = 0.9 * np.exp(-e / 0.012) + 0.35 * np.exp(-e / 0.06)
+    elif kind == "bokeh":
+        # out-of-focus lights, kept towards the edges and corners
+        a = np.zeros_like(x)
+        for _ in range(26):
+            cx, cy = rng.uniform(-0.9, 0.9) * w / (unit or h) / 2 * 1.05, rng.uniform(-0.5, 0.5)
+            s = rng.uniform(0.02, 0.07)
+            d = np.sqrt((x - cx) ** 2 + (y - cy) ** 2) / s
+            disc = np.clip((1.0 - d) * 6, 0, 1) * (0.55 + 0.45 * np.clip(d * 1.2, 0, 1))
+            a = np.maximum(a, disc * rng.uniform(0.25, 0.6))
+    elif kind == "light-leak":
+        # broad warm light spilling in from one or two corners
+        a = np.zeros_like(x)
+        half = w / (unit or h) / 2
+        for _ in range(2):
+            cx, cy = rng.choice([-1, 1]) * half * 1.05, rng.choice([-1, 1]) * 0.55
+            s = rng.uniform(0.35, 0.6)
+            a = np.maximum(a, np.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2 * s * s)) * rng.uniform(0.35, 0.55))
     elif kind == "orbs":
         a = np.zeros_like(x)
         for _ in range(14):
@@ -272,6 +290,11 @@ def motif_image(kind, palette, seed, w, h, unit=None):
             a = np.maximum(a, line(d, 0.004) * (np.abs(x * -math.sin(ang) + y * math.cos(ang)) < rng.uniform(0.1, 0.5)))
     else:
         a = np.zeros_like(x)
+    if clear_centre and kind not in ("frame", "border-glow"):
+        # over supplied artwork the middle belongs to the picture's subject and the lyrics
+        half = w / (unit or h) / 2
+        e = np.sqrt((x / max(half, 1e-3)) ** 2 + (y / 0.5) ** 2)
+        a = a * np.clip((e - 0.6) / 0.35, 0, 1)
     if kind in SPINNING and w == h:
         radius = w / 2 / (unit or h)
         a = a * np.clip((radius - r) / (0.12 * radius), 0, 1)
@@ -449,7 +472,8 @@ def compile_plan(p, structure, *, cover=None, lyrics=None, face=None, equaliser=
     bg_routes = [{"signal": s_pulse, "parameter": "exposure", "combine": "add", "amount": round(exposure_amt, 4)},
                  {"signal": s_energy, "parameter": "light", "combine": "add", "amount": round(0.12 * depth, 4)},
                  {"signal": s_tension, "parameter": "scale", "combine": "add", "amount": round(0.04 * depth, 4)}]
-    if motion["distort"]:
+    cut_out = bool(artwork and artwork.get("subject") and p["background"] == "artwork")
+    if motion["distort"] and not cut_out:  # a distorted plate would no longer line up with the cut-out
         bg_routes.append({"signal": s_bass, "parameter": "distortion", "combine": "add",
                           "amount": round(motion["distort"] * depth, 4)})
     accent = list(palettes[0][3]) if not p.get("palette") else list(p["palette"][3])
@@ -481,30 +505,36 @@ def compile_plan(p, structure, *, cover=None, lyrics=None, face=None, equaliser=
         for n, (motif, pal) in enumerate(motifs[:6 if level >= 2 else 2]):
             spins = motif in SPINNING
             size = (D, D) if spins else (W, H)
-            path = asset(cache, "motif", [VERSION, 2, motif, palettes[pal], p["seed"], size, H],
-                         lambda: motif_image(motif, palettes[pal], p["seed"] + n, *size, unit=H))
+            clear = p["background"] == "artwork"
+            path = asset(cache, "motif", [VERSION, 3, motif, palettes[pal], p["seed"], size, H, clear],
+                         lambda: motif_image(motif, palettes[pal], p["seed"] + n, *size, unit=H, clear_centre=clear))
             strength = 0.35 + 0.15 * level
             opacity = _scene_curve(scenes, lambda s: strength * (0.5 + 0.5 * s["depth"])
                                    if (s["motif"], s["palette"]) == (motif, pal) else 0.0, duration)
             spin = [{"time": 0, "value": 0.0},
                     {"time": int(duration * 1e6), "value": round((0.002 if ctl["reducedMotion"] else 0.012)
                                                                   * duration * (1 if n % 2 else -1) * (0.4 + depth), 4)}]
-            layer = {"kind": "image", "asset": path, "curves": {"opacity": opacity},
-                     "values": {"scale": 1.0 if spins else 1.15}}
+            layer = {"kind": "image", "asset": path, "curves": {"opacity": opacity}, "values": {"scale": 1.0}}
+            routes = [{"signal": s_bass, "parameter": "glow", "combine": "add", "amount": round(0.6 * depth, 4)}]
             if spins:
                 layer["curves"]["rotation"] = spin
                 layer["rect"] = [round((1 - D / W) / 2, 5), round((1 - D / H) / 2, 5), round(D / W, 5), round(D / H, 5)]
-            layers.append({**layer,
-                           "routes": [{"signal": s_beat, "parameter": "scale", "combine": "add",
-                                       "amount": round(0.035 * depth * motion["pulse"], 4)},
-                                      {"signal": s_bass, "parameter": "glow", "combine": "add", "amount": round(0.6 * depth, 4)}]})
+                routes.append({"signal": s_beat, "parameter": "scale", "combine": "add",
+                               "amount": round(0.035 * depth * motion["pulse"], 4)})
+            else:
+                # frame-aligned motifs stay put and breathe in brightness, so edges never move inwards
+                routes.append({"signal": s_beat, "parameter": "opacity", "combine": "add",
+                               "amount": round(0.18 * depth * motion["pulse"], 4)})
+            layers.append({**layer, "routes": routes})
     # foreground subject cut-out with parallax and rim light sectors that act as a spatial equaliser
     if artwork and artwork.get("subject") and p["background"] == "artwork":
-        par = {key: ([{"time": q["time"], "value": round(q["value"] * 1.8, 5)} for q in pts] if key in ("x", "y")
-                     else pts) for key, pts in cam.items() if key != "rotation"}
-        layers.append({"kind": "image", "asset": artwork["subject"], "curves": par,
-                       "routes": [{"signal": s_bass, "parameter": "scale", "combine": "add",
-                                   "amount": round(0.012 * depth * motion["pulse"], 4)}]})
+        # the cut-out follows the background exactly (same zoom, tilt, light and pulses) and moves only a
+        # little further for depth, never more than the plate's filled margin hides
+        lead = 1.0 if ctl["reducedMotion"] else 1.2
+        par = {key: ([{"time": q["time"], "value": round(q["value"] * lead, 5)} for q in pts] if key in ("x", "y")
+                     else pts) for key, pts in cam.items()}
+        layers.append({"kind": "image", "asset": artwork["subject"], "curves": par, "routes": bg_routes,
+                       "values": {"vignette": 0.18}, "lightColor": accent})
         sectors = artwork.get("rim") or []
         sources = []
         for n, sector in enumerate(sectors):

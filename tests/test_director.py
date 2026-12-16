@@ -169,6 +169,34 @@ class DirectorTests(unittest.TestCase):
                                                direction=direction)
         self.assertEqual(legacy["layers"][0]["asset"], str(Path(cover.name).resolve()))
 
+    def test_cut_out_moves_with_its_background(self):
+        png = Path(self.cache.name) / "pixel.png"
+        director._png(png, np.ones((4, 4, 4)))
+        art = {"subject": str(png), "background": str(png), "rim": [str(png)] * 2}
+        for reduced in (False, True):
+            plan = director.plan(self.structure, aesthetic="elegant", intensity="maximum", creativity="maximum",
+                                 seed=3, artwork=art, has_artwork=True, reduced_motion=reduced)
+            layers, _ = director.compile_plan(plan, self.structure, cover=str(png), artwork=art,
+                                              cache=self.cache.name, duration=96.0, lyrics=None, acoustic=False)
+            bg = next(l for l in layers if l.get("asset") == str(png) and "rect" not in l)
+            cut = [l for l in layers if l.get("asset") == str(png)][1]
+            # same pulses and zoom, so the plate's filled margin is never uncovered
+            self.assertEqual(cut["routes"], bg["routes"])
+            self.assertFalse(any(r["parameter"] == "distortion" for r in bg["routes"]))
+            self.assertEqual(cut["curves"]["scale"], bg["curves"]["scale"])
+            for key in ("x", "y"):
+                for a, b in zip(cut["curves"].get(key, []), bg["curves"].get(key, [])):
+                    self.assertLessEqual(abs(a["value"] - b["value"]), 0.006 if not reduced else 0.0)
+
+    def test_frame_aligned_motifs_never_move_inwards(self):
+        for aesthetic in director.AESTHETICS:
+            plan = director.plan(self.structure, aesthetic=aesthetic, intensity="maximum", creativity="maximum",
+                                 seed=5, has_artwork=False)
+            for layer in self.compile(plan)[0]:
+                if "motif" in str(layer.get("asset")) and "rotation" not in layer.get("curves", {}):
+                    self.assertFalse(any(r["parameter"] in ("scale", "x", "y") for r in layer.get("routes", ())))
+                    self.assertEqual(layer["values"]["scale"], 1.0)
+
     def test_party_limits_do_not_block_a_directed_export(self):
         from unittest import mock
         party = {"visualMode": "party", "partyEffect": "shuffle", "motionControls": {"frame": True}}

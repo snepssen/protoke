@@ -24,7 +24,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-VERSION = 2
+VERSION = 3
 SECTORS = 6
 MAX_SIDE = 2048
 
@@ -162,9 +162,15 @@ def analyse(path, cache, ffmpeg, ffprobe, cli=None):
         report.write_text(json.dumps(result), encoding="utf-8")
         return result
     soft = np.clip(blur(mask, max(1, w // 700)), 0, 1)
-    _png(root / "subject.png", np.concatenate([img[..., :3], soft[..., None]], axis=2))
-    # background plate: fill the (slightly grown) subject region from its surroundings
-    grown = np.clip(blur(mask, max(2, w // 160)) * 3, 0, 1)
+    solid = (mask > 0.5).astype(float)
+    # the cut-out keeps a margin of the original picture around the silhouette, so thin parts the mask
+    # just misses (a fingertip, hair) travel with the subject instead of staying behind on the plate
+    margin = max(2, w // 45)
+    carried = np.clip(blur((blur(solid, margin) > 0.04).astype(float), margin // 3), 0, 1)
+    _png(root / "subject.png", np.concatenate([img[..., :3], carried[..., None]], axis=2))
+    # background plate: fill a region wider than the cut-out from its surroundings, so no remnant of the
+    # subject is left on the plate when the two layers move slightly apart
+    grown = np.clip(blur((blur(solid, max(3, w // 28)) > 0.03).astype(float), max(2, w // 160)), 0, 1)
     keep = 1 - grown
     fill = img[..., :3].copy()
     for r in (w // 12, w // 40, w // 120):

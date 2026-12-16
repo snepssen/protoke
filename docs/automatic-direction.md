@@ -95,7 +95,13 @@ whatever the aesthetic.
 - Scene depth follows the section role: a quiet passage gets little choreography, a build accumulates
   camera push and tension, a drop changes look and camera (a cut at high intensity, otherwise a dip).
 - Luminance pulses follow downbeats; Wild uses beats only when they stay within 3 per second.
-- With a subject: the cut-out moves with stronger parallax than the background plate, and the six
+- Frame-aligned motifs (border glow, light leaks, bokeh, lines, waves) never scale or move: they breathe in
+  brightness. The border glow sits on the picture's edge, so the frame itself seems to glow. Over supplied
+  artwork, motifs keep clear of the middle, where the subject and lyrics are.
+- With a subject: the cut-out shares the background's zoom, tilt, light and pulses (the background is not
+  distorted) and leads it by only 20% of the camera drift for depth; none with reduced motion. The cut-out
+  carries a margin of the original picture (about 1/45 of the width) so parts the mask misses travel with
+  the subject, and the plate is filled over a wider region (1/28) so nothing of the subject is left behind. The six
   rim sectors are independent channels (bass, drums, brightness, vocal activity). Vocal pitch moves a
   light spot around the outline. The composition itself is the equaliser.
 - Lyrics keep their stable layout. Pitch moves the whole lyric layer by at most 2.5% of the frame
