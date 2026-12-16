@@ -56,7 +56,7 @@ jobs:
           COMPREHENSIVE: ${{ inputs.comprehensive }}
         run: |
           sudo apt-get -o Acquire::Retries=2 update
-          packages=(ffmpeg fonts-dejavu-core)
+          packages=(ffmpeg fonts-dejavu-core libass9 libvulkan1 mesa-vulkan-drivers)
           if [[ "$COMPREHENSIVE" == true ]]; then
             packages+=(pkg-config libcurl4-openssl-dev libgtk-4-dev libgstreamer1.0-dev
               gstreamer1.0-plugins-base gstreamer1.0-plugins-good xvfb xauth)
@@ -101,6 +101,39 @@ jobs:
       - name: Windows native compile
         if: runner.os == 'Windows' && !inputs.comprehensive
         run: dotnet build windows/Protoke.Windows/Protoke.Windows.csproj -c Release
+      - name: Portable renderer build and contract
+        if: runner.os == 'Linux' || runner.os == 'Windows'
+        shell: bash
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/protoke-cargo
+        run: |
+          rustup toolchain install 1.91.1 --profile minimal
+          cargo +1.91.1 test --manifest-path portable/Cargo.toml --release --locked
+          cargo +1.91.1 build --manifest-path portable/Cargo.toml --release --locked
+          runner="$CARGO_TARGET_DIR/release/protoke-render"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            runner="$runner.exe"
+            python scripts/check_portable_rendering.py --cli "$runner" --out "$RUNNER_TEMP/protoke-render-state" --state-only
+          else
+            export VK_ICD_FILENAMES
+            VK_ICD_FILENAMES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+            test -n "$VK_ICD_FILENAMES"
+            export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+            python scripts/check_portable_rendering.py --cli "$runner" --out "$RUNNER_TEMP/protoke-vulkan-correctness" --allow-software
+            python scripts/check_production_rendering.py --cli "$runner" --out "$RUNNER_TEMP/protoke-production-conformance" --allow-software
+          fi
+          echo "PROTOKE_PORTABLE_BINARY=$runner" >> "$GITHUB_ENV"
+          echo "RUSTUP_TOOLCHAIN=1.91.1" >> "$GITHUB_ENV"
+      - name: Portable supplied-stem studio workflow on Linux software Vulkan
+        if: runner.os == 'Linux' && inputs.comprehensive
+        shell: bash
+        run: |
+          export VK_ICD_FILENAMES
+          VK_ICD_FILENAMES=$(find /usr/share/vulkan/icd.d -name 'lvp_icd*.json' -print -quit)
+          export XDG_RUNTIME_DIR="$RUNNER_TEMP"
+          python scripts/check_portable_studio.py --author "$RUNNER_TEMP/protoke-portable-project"
+          python scripts/check_portable_studio.py --cli "$PROTOKE_PORTABLE_BINARY" \
+            --project "$RUNNER_TEMP/protoke-portable-project" --out "$RUNNER_TEMP/protoke-portable-export"
       - name: Legacy project compatibility
         run: python scripts/ci_check.py legacy
       - name: Offline media integration
@@ -112,6 +145,27 @@ jobs:
           TARGET: ${{ matrix.target }}
         shell: bash
         run: python scripts/release.py build "$TARGET" "$RUNNER_TEMP/protoke-assets"
+      - name: Native render smoke on the hosted Apple silicon device
+        if: matrix.target == 'macos-arm64' && inputs.comprehensive
+        timeout-minutes: 8
+        run: |
+          cli="$GITHUB_WORKSPACE/macos/dist/Protoke.app/Contents/MacOS/protokerender"
+          if ! probe=$("$cli" --probe-h264 2>&1); then
+            case "$probe" in
+              "Metal is unavailable on this Mac."|"The host does not advertise an H.264 hardware encoder.")
+                printf 'Native render smoke skipped. %s\n' "$probe" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+                ;;
+              *)
+                printf '%s\n' "$probe" >&2
+                exit 1
+                ;;
+            esac
+          fi
+          brew install libass
+          export PROTOKE_LIBASS="$(brew --prefix libass)/lib/libass.9.dylib"
+          python scripts/verify_karaoke_video.py --output "$RUNNER_TEMP/protoke-native-clock" --native-cli "$cli" --short
+          python scripts/check_native_studio.py --cli "$cli"
       - name: Packaged macOS startup
         if: runner.os == 'macOS' && inputs.comprehensive
         run: |

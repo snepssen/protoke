@@ -36,7 +36,9 @@ struct ProtokeAlign {
     """
 
     private static func run(_ arguments: [String]) async throws {
-        guard let command = arguments.first, command != "--help" else { print(usage); return }
+        guard let command = arguments.first, command != "--help" else { print(usage + "\n" + PerformCommand.usage + "\n" + ArtworkCommand.usage); return }
+        if try await PerformCommand.handle(arguments) { return }
+        if try ArtworkCommand.handle(arguments) { return }
         if command == "ipa-runtime", arguments.count == 1 {
             print(NativeONNXPhonemeModel.isAvailable ? "available" : "unavailable")
             return
@@ -219,7 +221,9 @@ struct ProtokeAlign {
         let audio = try AcousticInput(audio: options.required("audio"), vocalStem: options.url("stem"), stemOffsetSeconds: offset)
         let start = ContinuousClock.now
         let result = try await model.infer(audio, progress: progress)
-        log("Acoustic stage \(start.duration(to: .now)) · cache \(result.cacheHit ? "hit" : "miss")")
+        let elapsed = start.duration(to: .now).components
+        let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+        log("Acoustic stage \(String(format: "%.1f", seconds)) s · cache \(result.cacheHit ? "hit" : "miss")")
         return result
     }
 

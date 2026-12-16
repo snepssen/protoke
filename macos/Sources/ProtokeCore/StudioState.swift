@@ -11,7 +11,18 @@ public struct Song: Decodable, Identifiable, Sendable {
     public var id: String { audio }
     public var name: String { URL(fileURLWithPath: audio).deletingPathExtension().lastPathComponent }
 
-    private enum CodingKeys: String, CodingKey { case audio, cover, lyrics, vocals, alternatives, lyricsText }
+    private enum CodingKeys: String, CodingKey { case audio, cover, lyrics, vocals, alternatives, lyricsText, face }
+
+    public init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        audio = try data.decode(String.self, forKey: .audio)
+        cover = try data.decodeIfPresent(String.self, forKey: .cover)
+        lyrics = try data.decodeIfPresent(String.self, forKey: .lyrics)
+        vocals = try data.decodeIfPresent(String.self, forKey: .vocals)
+        alternatives = try data.decodeIfPresent([String: [String]].self, forKey: .alternatives)
+        lyricsText = try data.decodeIfPresent(String.self, forKey: .lyricsText)
+        face = try data.decodeIfPresent(Bool.self, forKey: .face) ?? false
+    }
 
     public var input: JSONValue {
         .object(["audio": .string(audio), "cover": cover.map(JSONValue.string) ?? .null,
@@ -69,6 +80,17 @@ public struct RenderSummary: Decodable, Sendable {
     public let error: String?
     public let state: String?
     public let performance: PerformanceSummary?
+    public let acousticSources: [AcousticSource]?
+    public let acousticWarnings: [String]?
+}
+
+public struct AcousticSource: Decodable, Identifiable, Sendable {
+    public let id: String
+    public let role: String
+    public let origin: String
+    public let file: String
+    public let features: [String]
+    public let events: [String]
 }
 
 public struct PerformanceSummary: Decodable, Sendable {

@@ -52,6 +52,16 @@ struct SyncView: View {
                 .accessibilityLabel(showLivePreview ? "Hide Live Preview" : "Show Live Preview")
             }
             playback(track)
+            if let sources = track.summary.acousticSources, !sources.isEmpty {
+                Text(sources.map { "\($0.id) (\($0.origin))" }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            if let warnings = track.summary.acousticWarnings, !warnings.isEmpty {
+                DisclosureGroup("Review stem sources") {
+                    ForEach(warnings, id: \.self) { Text($0).font(.caption).textSelection(.enabled) }
+                }
+                .foregroundStyle(.orange)
+            }
             if let summary = track.summary.performance {
                 HStack(spacing: 10) {
                     Text("\(summary.unresolved) uncertain or absent · \(summary.added ?? 0) added · \(summary.repeated ?? 0) repeated · \(summary.fragments ?? 0) vocal fragments")

@@ -6,6 +6,10 @@ Turn audio and artwork into karaoke or narration videos with word-by-word
 lyrics, a beat-reactive equaliser, or an animated protogen visor.
 Render in 1920 × 1080 landscape or 1080 × 1920 portrait.
 
+The macOS studio can preview and hardware-export karaoke, ambient looks, and
+videos driven by musical stems. [Musical automation guide](docs/musical-automation.md) ·
+[Native rendering guide](docs/native-rendering.md) · [Windows and Linux GPU rendering](docs/portable-rendering.md)
+
 Protoke runs locally. The native studios use SwiftUI on macOS, GTK on Linux,
 and WPF on Windows. The local web studio and command-line renderer also run
 on all three platforms.

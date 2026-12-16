@@ -4,6 +4,7 @@ import ProtokeCore
 
 extension LinuxStudio {
     func refresh() {
+        if stage != .sync { closeLivePreview() }
         playback = nil
         clearBox(steps)
         clearBox(body)
@@ -154,6 +155,7 @@ extension LinuxStudio {
         case .lyrics: lyricOptions()
         case .motion: motionOptions()
         case .audio: audioOptions()
+        case .music: musicOptions()
         }
         gtk_widget_set_sensitive(options, editable && !busy ? 1 : 0)
         append(body, tabs, options)
@@ -186,6 +188,13 @@ extension LinuxStudio {
         gtk_widget_set_hexpand(title, 1)
         append(header, title, textLabel("\(pending) \(pending == 1 ? "word" : "words") pending in the queue"))
         append(body, header)
+        append(body, button("Save Portable Project…") { [weak self] in self?.savePortableProject() })
+        if let sources = track.summary.acousticSources, !sources.isEmpty {
+            let stems = sources.map { "\($0.id) (\($0.origin))" }.joined(separator: " · ")
+            append(body, textLabel(stems, wrap: true),
+                   button("Edit Modulation…") { [weak self] in self?.editModulation() },
+                   button("Music Preset…") { [weak self] in self?.changeMusicPreset() })
+        }
         let source = track.vocalPreview ? "vocals" : "audio"
         playback = SyncPlayback(url: api.media(jobID, trackIndex, source), duration: duration,
                                 position: cursor, rate: playbackRate)

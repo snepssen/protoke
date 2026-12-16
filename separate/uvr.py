@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import tempfile
 
 from .base import FAST, SMOOTH, SeparationEngine, SeparationUnavailable
 
@@ -104,3 +105,34 @@ class UvrEngine(SeparationEngine):
         if progress:
             progress(1.0, "Vocal separated")
         return out_path
+
+    def separate_collection(self, audio_path, outputs, progress=None):
+        """Keep all outputs produced by the selected two- or four-source model."""
+        import logging
+        from audio_separator.separator import Separator
+
+        two = "accompaniment" in outputs
+        model = MODELS[SMOOTH if two else FAST]
+        with tempfile.TemporaryDirectory(prefix=".uvr-", dir=os.path.dirname(next(iter(outputs.values())))) as work:
+            options = {"output_dir": work, "output_format": "WAV", "log_level": logging.ERROR}
+            if self.model_dir:
+                options["model_file_dir"] = self.model_dir
+            try:
+                if progress:
+                    progress(.05, f"Loading {model}")
+                engine = Separator(**options)
+                engine.load_model(model_filename=model)
+                if progress:
+                    progress(.2, f"Separating {len(outputs)} musical sources")
+                names = {"vocals": "vocals", "instrumental": "no_vocals"} if two else {
+                    "vocals": "vocals", "drums": "drums", "bass": "bass", "other": "other"}
+                engine.separate(audio_path, custom_output_names=names)
+                expected = {role: os.path.join(work, os.path.basename(path)) for role, path in outputs.items()}
+                if any(not os.path.getsize(path) > 44 for path in expected.values()):
+                    raise ValueError("A requested musical stem was empty.")
+                for role, path in expected.items():
+                    os.replace(path, outputs[role])
+            except Exception as exc:
+                raise SeparationUnavailable(f"{self.label} could not separate the collection. {exc}") from exc
+            if progress:
+                progress(1, "Musical stems separated")

@@ -22,8 +22,8 @@ ROOT = Path(__file__).resolve().parents[1]
 TARGETS = {
     "macos-arm64": ("Protoke.app/Contents/MacOS/ProtokeMac", "Protoke.app/Contents/Resources/Backend/app.py"),
     "macos-x64": ("Protoke.app/Contents/MacOS/ProtokeMac", "Protoke.app/Contents/Resources/Backend/app.py"),
-    "windows-x64": ("App/Protoke.Windows.exe", "Backend/app.py", "Run-Protoke.cmd"),
-    "linux-x64": ("App/ProtokeGTK", "Backend/app.py", "Run-Protoke.sh"),
+    "windows-x64": ("App/Protoke.Windows.exe", "App/protoke-render.exe", "Backend/app.py", "Run-Protoke.cmd"),
+    "linux-x64": ("App/ProtokeGTK", "App/protoke-render", "Backend/app.py", "Run-Protoke.sh"),
 }
 COMMON = {"LICENSE", "THIRD-PARTY-NOTICES.md", "GETTING-STARTED.md", "BUILD.json", "sbom.cdx.json"}
 MEDIA = {".onnx", ".safetensors", ".pt", ".pth", ".ckpt", ".wav", ".mp3", ".mp4", ".woff", ".woff2"}
@@ -48,7 +48,7 @@ def name(target):
     return f"Protoke-{version()}-{target}.{ext}"
 
 
-def copy_backend(dest):
+def copy_backend(dest, variant=None):
     dest.mkdir()
     for path in sorted(ROOT.glob("*.py")):
         shutil.copy2(path, dest / path.name)
@@ -59,6 +59,8 @@ def copy_backend(dest):
         directory.mkdir()
         for source in sorted((ROOT / module).glob("*.py")):
             shutil.copy2(source, directory / source.name)
+    if variant:
+        write_json(dest / "build-info.json", {"version": version(), "commit": get_revision(), "variant": variant})
 
 
 def write_text(path, data):
@@ -114,11 +116,29 @@ def macos(stage):
     return signature, run("swift", "--version", capture=True)
 
 
+def bundle_portable_renderer(stage):
+    filename = "protoke-render.exe" if os.name == "nt" else "protoke-render"
+    if configured := os.environ.get("PROTOKE_PORTABLE_BINARY"):
+        binary = Path(configured)
+    else:
+        env = os.environ.copy()
+        env["CARGO_TARGET_DIR"] = str(stage.parent / "portable-target")
+        run("cargo", "build", "--release", "--locked", "--manifest-path", ROOT / "portable/Cargo.toml", env=env)
+        binary = Path(env["CARGO_TARGET_DIR"]) / "release" / filename
+    if not binary.is_file():
+        raise ValueError(f"Portable renderer artifact is missing at {binary}.")
+    destination = stage / "App" / filename
+    shutil.copy2(binary, destination)
+    destination.chmod(0o755)
+    shutil.copy2(ROOT / "portable/Cargo.lock", stage / "PORTABLE-CARGO.lock")
+
+
 def windows(stage):
-    copy_backend(stage / "Backend")
+    copy_backend(stage / "Backend", "windows-x64")
     run("dotnet", "publish", ROOT / "windows/Protoke.Windows/Protoke.Windows.csproj",
         "-c", "Release", "-r", "win-x64", "--self-contained", "false",
         "-p:Version=" + version(), "-o", stage / "App")
+    bundle_portable_renderer(stage)
     write_text(stage / "Run-Protoke.cmd",
                '@echo off\nsetlocal\nset "PROTOKE_BACKEND=%~dp0Backend"\n"%~dp0App\\Protoke.Windows.exe" %*\n')
     thumbprint = os.getenv("PROTOKE_AUTHENTICODE_THUMBPRINT")
@@ -140,7 +160,8 @@ def linux(stage):
         raise ValueError(f"The Linux binary has a shared Swift runtime or a missing library:\n{shared}")
     (stage / "App").mkdir()
     shutil.copy2(bin_path, stage / "App/ProtokeGTK")
-    copy_backend(stage / "Backend")
+    bundle_portable_renderer(stage)
+    copy_backend(stage / "Backend", "linux-" + platform.machine())
     write_text(stage / "Run-Protoke.sh", """#!/bin/sh
 set -eu
 here="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
@@ -155,7 +176,11 @@ exec "$here/App/ProtokeGTK" "$@"
 def shell_notices(stage, target, signature, tools):
     shutil.copy2(ROOT / "LICENSE", stage / "LICENSE")
     shutil.copy2(ROOT / "release/THIRD-PARTY-NOTICES.md", stage / "THIRD-PARTY-NOTICES.md")
-    shutil.copy2(ROOT / "release/GETTING-STARTED.md", stage / "GETTING-STARTED.md")
+    guide = (ROOT / "release/GETTING-STARTED.md").read_text(encoding="utf-8")
+    write_text(stage / "GETTING-STARTED.md", guide.replace("../docs/", "docs/"))
+    (stage / "docs").mkdir()
+    for document in ("support.md", "project-portability.md", "hardware-qualification.md"):
+        shutil.copy2(ROOT / "docs" / document, stage / "docs" / document)
     bundled = [{"type": "library", "name": "Protoke Python render service", "version": version(),
                 "licenses": [{"license": {"id": "MIT"}}]}]
     if target.startswith("linux"):
@@ -168,6 +193,11 @@ def shell_notices(stage, target, signature, tools):
              "toolchain": tools, "python": platform.python_version(),
              "ffmpeg": run(ffmpeg, "-version", capture=True).splitlines()[0] if ffmpeg else None,
              "externalRuntime": ["Python >=3.10", "FFmpeg with libass and libx264", "FFprobe"]}
+    if target.startswith(("windows", "linux")):
+        build["externalRuntime"].append("Optional GPU path: system libass, graphics loader and a supported driver")
+        lock = tomllib.loads((ROOT / "portable/Cargo.lock").read_text(encoding="utf-8"))
+        bundled.extend({"type": "library", "name": item["name"], "version": item["version"]}
+                       for item in lock["package"] if "source" in item)
     if target.startswith("windows"):
         build["externalRuntime"].append(".NET 10 Desktop Runtime")
     if target.startswith("linux"):

@@ -126,8 +126,56 @@ struct LookView: View {
         }
     }
 
+    private var direction: some View {
+        StudioCard(title: "Creative direction") {
+            Toggle("Direct the video automatically", isOn: studio.flag("director"))
+            if studio.settings["director"]?.flag == true {
+                picker("Intensity", key: "directorIntensity", choices: [
+                    ("low", "Low · steady, readable karaoke"), ("moderate", "Moderate · musical movement"),
+                    ("high", "High · energetic, stem-driven"), ("maximum", "Maximum · densely choreographed")])
+                picker("Creativity", key: "directorCreativity", choices: [
+                    ("low", "Low · lyrics over a stable picture"), ("moderate", "Moderate · shapes and transitions"),
+                    ("high", "High · evolving scenes and lyric themes"), ("maximum", "Maximum · experimental")])
+                picker("Aesthetic", key: "directorAesthetic", choices: [
+                    ("simple", "Simple"), ("elegant", "Elegant"), ("lovely", "Lovely"), ("wild", "Wild")])
+                Toggle("Reduced motion", isOn: studio.flag("directorReducedMotion"))
+                HStack(alignment: .firstTextBaseline) {
+                    Button("Auto") { Task { await studio.redirect() } }
+                        .help("Make a different arrangement from the same analysis")
+                        .disabled(studio.working)
+                    Text(studio.directorSummary ?? "The arrangement is kept with the song until you press Auto.")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("While on, the director replaces the background, Party motion and musical automation below. Preview and export use the same arrangement. Flashes stay under three per second.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
     private var motion: some View {
         VStack(spacing: 15) {
+            direction
+            StudioCard(title: "Musical automation") {
+                Picker("Preset", selection: Binding(get: { studio.settings["automationPreset"]?.text ?? "off" },
+                                                      set: studio.selectAutomation)) {
+                    ForEach(automationPresets, id: \.0) { key, name in Text(name).tag(key) }
+                }
+                Toggle("Restore saved song automation when available", isOn: Binding(
+                    get: { !studio.visualOverride }, set: { studio.visualOverride = !$0 }))
+                    .controlSize(.small)
+                if studio.settings["automationPreset"]?.text != "off" {
+                    picker("Stem sources", key: "stemMode", choices: [("automatic", "Automatic · discover supplied stems"),
+                           ("master", "Master only"), ("supplied", "Supplied stems"),
+                           ("two-stem", "Separate vocals and accompaniment"),
+                           ("multi-stem", "Separate vocals, drums, bass and other")])
+                    picker("Analysis", key: "acousticQuality",
+                           choices: [("standard", "Standard · 20 ms"), ("detailed", "Detailed · 10 ms")])
+                    Text("Open Composition Preview after preparation to play the result and edit routes.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             StudioCard(title: "") {
                 HStack {
                     Label("Preview from", systemImage: "play.rectangle")
@@ -139,7 +187,7 @@ struct LookView: View {
                         if studio.settings["extremeMode"]?.flag == true { askToAuditionStrobe = true }
                         else { Task { await studio.previewLook(position: previewStart) } }
                     }
-                    .disabled(studio.working || !studio.ffmpeg || studio.previewSong.map { studio.fileIssue($0) != nil } != false)
+                    .disabled(studio.settings["automationPreset"]?.text != "off" || studio.working || !studio.ffmpeg || studio.previewSong.map { studio.fileIssue($0) != nil } != false)
                 }
             }
             StudioCard(title: "") {

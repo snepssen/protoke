@@ -242,6 +242,7 @@ struct JobProgress: View {
         case "separating": "Isolating vocals"
         case "transcribing": "Recognising vocals"
         case "matching": "Matching lyrics"
+        case "acoustic": "Listening to the performance"
         case "articulation": "Analysing articulation"
         case "reconstructing": "Reconstructing the performance"
         case "refining": "Refining timing"
@@ -254,13 +255,28 @@ struct JobProgress: View {
 struct EngineSettings: View {
     @Bindable var studio: StudioModel
     @State private var advanced = false
-    @State private var ipa: StudioSettings?
-    @State private var confirmModel = false
-    @State private var installingModel = false
+    @State private var setup: StudioSettings = [:]
+    @State private var confirmSetup: String?
+    @State private var musicCache: StudioSettings?
+    @State private var confirmCache = false
 
     var body: some View {
+        VStack(spacing: 0) {
+        ScrollView {
         VStack(alignment: .leading, spacing: 16) {
             PageHeading(title: "Render settings", subtitle: "Manage local transcription and render tools.")
+            StudioCard(title: "Video renderer") {
+                Picker("Renderer", selection: studio.text("renderer", fallback: "automatic")) {
+                    Text("Automatic").tag("automatic")
+                    Text("Native GPU").tag("native")
+                    Text("Compatibility").tag("compatibility")
+                }
+                .onChange(of: studio.settings["renderer"]?.text) { _, value in
+                    UserDefaults.standard.set(value, forKey: "renderBackend")
+                }
+                Text("Native GPU supports ambient motion, edge lighting, hue and musical presets. Frame warps and Extreme Strobe use Compatibility.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             StudioCard(title: "Transcription") {
                 Picker("Engine", selection: studio.text("engine", fallback: "auto")) {
                     Text("Automatic").tag("auto")
@@ -287,24 +303,20 @@ struct EngineSettings: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            StudioCard(title: "Acoustic timing") {
-                if let ipa {
-                    if ipa["runtime"]?.flag == true {
-                        Text(ipa["installed"]?.flag == true ? "IPA speech model installed · Works offline"
-                             : "Optional speech model unavailable. Recognition still uses word timings.")
-                            .font(.callout).foregroundStyle(.secondary)
-                        Button(ipa["installed"]?.flag == true ? "Repair Speech Model…" : "Download Speech Model…") {
-                            confirmModel = true
-                        }
-                        .disabled(installingModel)
-                    } else {
-                        Text("Acoustic timing needs an ONNX-enabled build and eSpeak NG. Word timing is available.")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
-                } else {
-                    Text("Checking local model…").foregroundStyle(.secondary)
-                }
-                if installingModel { ProgressView("Downloading and verifying the speech model") }
+            StudioCard(title: "Recognition components") {
+                componentRow("speech", title: "Speech recognition",
+                             ready: "Words are recognised locally with \(setup["speech"]?.fields?["engine"]?.text ?? "Parakeet").",
+                             missing: "Installs the speech recognition runtime and its pinned model once.")
+                Divider()
+                componentRow("acoustic", title: "Acoustic recognition",
+                             ready: "Music-aware word timing, vocal activity and phoneme timing run after every recognition.",
+                             missing: "Installs eSpeak NG, the 318 MB phoneme model and the 588 MB music-lyrics model once.")
+                Divider()
+                componentRow("separation", title: "Vocal separation",
+                             ready: "Voices can be separated from the mix with Demucs or MDX-Net.",
+                             missing: "Installs the separation runtime (about 1 GB, including PyTorch) and its models once.")
+                Text("Downloaded parts are kept and reused offline. Pressing Set Up again only repairs what is missing.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             StudioCard(title: "FFmpeg") {
                 Label(studio.ffmpeg ? "Available" : "Setup required",
@@ -313,33 +325,103 @@ struct EngineSettings: View {
                     Text(hint).textSelection(.enabled)
                 }
             }
-            StudioCard(title: "Vocal separation") {
-                Text(studio.toolStatus("separators", fallback: "No separator installed · using the original mix"))
+            StudioCard(title: "Musical evidence cache") {
+                if let musicCache {
+                    Text(musicCache.keys.sorted().map {
+                        "\($0.capitalized) \(Int64(musicCache[$0]?.number ?? 0).formatted(.byteCount(style: .file)))"
+                    }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+                }
+                Button("Clear Recomputable Evidence…") { confirmCache = true }
             }
-            Spacer(minLength: 0)
+        }
+        .padding(24)
+        }
+            Divider()
             HStack {
                 Spacer()
                 Button("Done") { studio.sheet = nil }.keyboardShortcut(.defaultAction)
             }
+            .padding(.horizontal, 24).padding(.vertical, 14)
         }
-        .padding(24).frame(width: 520)
+        .frame(width: 520)
+        .frame(minHeight: 320, idealHeight: 680, maxHeight: 680)
         .disabled(!studio.canEditFiles && studio.working)
-        .task { await loadAcousticModel(install: false) }
-        .confirmationDialog("Download the speech model?", isPresented: $confirmModel, titleVisibility: .visible) {
-            Button("Download 318 MB from Hugging Face") { Task { await loadAcousticModel(install: true) } }
+        .task {
+            await pollComponents()
+            await loadMusicCache(clear: false)
+        }
+        .confirmationDialog("Clear decoded audio, observations, events and curves?", isPresented: $confirmCache) {
+            Button("Clear Evidence", role: .destructive) { Task { await loadMusicCache(clear: true) } }
+        }
+        .confirmationDialog("Set up this component?", isPresented: Binding(
+            get: { confirmSetup != nil }, set: { if !$0 { confirmSetup = nil } }), titleVisibility: .visible) {
+            Button("Download and Install") {
+                if let name = confirmSetup { Task { await startComponent(name) } }
+            }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Protoke will verify the downloaded files and keep them available for offline use.")
+            Text(confirmSetup == "speech"
+                 ? "Protoke installs its speech recognition runtime and downloads the pinned model from Hugging Face."
+                 : confirmSetup == "separation"
+                 ? "Protoke installs audio-separator with PyTorch (about 1 GB) and downloads the Demucs and MDX-Net models it does not already have."
+                 : "Protoke installs eSpeak NG with your package manager and downloads the pinned 318 MB phoneme model and the 588 MB music-lyrics model (MIT licence) from Hugging Face.")
         }
     }
 
-    private func loadAcousticModel(install: Bool) async {
+    @ViewBuilder
+    private func componentRow(_ name: String, title: String, ready: String, missing: String) -> some View {
+        let state = setup[name]?.fields
+        let running = state?["running"]?.flag == true
+        HStack(alignment: .firstTextBaseline) {
+            Label(title, systemImage: state?["ready"]?.flag == true ? "checkmark.circle.fill" : "circle.dashed")
+                .font(.headline)
+            Spacer()
+            if running {
+                ProgressView().controlSize(.small)
+            } else if state?["ready"]?.flag != true {
+                Button("Set Up…") { confirmSetup = name }.disabled(state == nil)
+            }
+        }
+        if let state {
+            if running, let line = state["log"]?.array?.last?.text {
+                Text(line).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if let error = state["error"]?.text {
+                Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text(state["ready"]?.flag == true ? ready : missing).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if name != "acoustic", state["ready"]?.flag == true, state["restartNeeded"]?.flag == true {
+                Text("Restart Protoke to start using it.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
+        } else {
+            Text("Checking…").foregroundStyle(.secondary)
+        }
+    }
+
+    private func startComponent(_ name: String) async {
         guard let api = studio.api else { return }
-        installingModel = install
-        defer { installingModel = false }
         await studio.report {
-            ipa = try await api.request(install ? "api/studio/ipa-install" : "api/studio/ipa-status",
-                                        install ? ["confirmed": .bool(true)] : [:])
+            setup[name] = .object(try await api.request("api/studio/component-setup",
+                                                        ["component": .string(name), "confirmed": .bool(true)]))
+        }
+        await pollComponents()
+    }
+
+    private func pollComponents() async {
+        guard let api = studio.api else { return }
+        repeat {
+            await studio.report { setup = try await api.request("api/studio/component-status", [:]) }
+            if !setup.values.contains(where: { $0.fields?["running"]?.flag == true }) { break }
+            try? await Task.sleep(for: .seconds(1))
+        } while !Task.isCancelled
+    }
+
+    private func loadMusicCache(clear: Bool) async {
+        guard let api = studio.api else { return }
+        await studio.report {
+            musicCache = try await api.request("api/studio/acoustic-cache", ["clear": .bool(clear)])
         }
     }
 

@@ -18,6 +18,8 @@ public sealed class Song
 public sealed record Assets(Song[] Items);
 public sealed record ExpandedPaths(string[] Paths, string? Error);
 public sealed record StudioJobId(string JobId);
+public sealed record RenderDevice(string Name, string Backend, bool Software);
+public sealed record RenderCapabilities(bool Ready, string Backend, string? Problem, RenderDevice? Renderer);
 public sealed record EngineOption(string Name, string Label, bool Available);
 
 public sealed record StudioDefaults(
@@ -25,6 +27,7 @@ public sealed record StudioDefaults(
     string Accent, string Active, string Inactive, string LyricPalette, int Bpm, string PartyEffect,
     bool SeparateVocals, EngineOption[] Engines, Dictionary<string, string> MotionOptions, MotionSettings MotionDefaults)
 {
+    public string[]? AutomationPresets { get; init; }
     public string? FaceColor { get; init; }
     public string? FacePlacement { get; init; }
     public string? FaceStyle { get; init; }

@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 
 from .base import FAST, SeparationEngine, SeparationUnavailable
 
@@ -67,3 +68,22 @@ class DemucsEngine(SeparationEngine):
         if progress:
             progress(1.0, "Vocal separated")
         return out_path
+
+    def separate_collection(self, audio_path, outputs, progress=None):
+        """Generate the supported Demucs collection in a private staging directory."""
+        with tempfile.TemporaryDirectory(prefix=".demucs-", dir=os.path.dirname(next(iter(outputs.values())))) as work:
+            flags = ["--two-stems", "vocals"] if "accompaniment" in outputs else []
+            if progress:
+                progress(.03, f"Separating {len(outputs)} sources with Demucs ({MODEL})")
+            result = subprocess.run([sys.executable, "-m", "demucs", *flags, "-n", MODEL,
+                                     "-o", work, audio_path], capture_output=True, text=True)
+            if result.returncode:
+                raise SeparationUnavailable("Demucs failed: " + " / ".join(result.stderr.strip().splitlines()[-3:]))
+            expected = {role: os.path.basename(path) for role, path in outputs.items()}
+            produced = {name: os.path.join(root, name) for root, _, names in os.walk(work) for name in names}
+            if any(name not in produced for name in expected.values()):
+                raise SeparationUnavailable("Demucs did not produce the requested sources.")
+            for role, name in expected.items():
+                os.replace(produced[name], outputs[role])
+            if progress:
+                progress(1, "Musical stems separated")

@@ -20,6 +20,7 @@ if [[ -n "${PROTOKE_SWIFT_SCRATCH:-}" ]]; then
 fi
 "${build[@]}" --product ProtokeMac
 "${build[@]}" --product protokealign
+"${build[@]}" --product protokerender
 bin="$("${build[@]}" --show-bin-path)"
 mkdir -p "$native/dist"
 staging="$(mktemp -d "$native/dist/.build.XXXXXX")"
@@ -29,12 +30,22 @@ backend="$contents/Resources/Backend"
 mkdir -p "$contents/MacOS" "$backend"
 cp "$bin/ProtokeMac" "$contents/MacOS/ProtokeMac"
 cp "$bin/protokealign" "$contents/MacOS/protokealign"
+cp "$bin/protokerender" "$contents/MacOS/protokerender"
+if [[ -n "${PROTOKE_PORTABLE_BINARY:-}" ]]; then
+    cp "$PROTOKE_PORTABLE_BINARY" "$contents/MacOS/protoke-render"
+    codesign --force --sign - "$contents/MacOS/protoke-render"
+fi
 cp "$native/Resources/Protoke.icns" "$contents/Resources/Protoke.icns"
 cp "$root"/*.py "$root/index.html" "$root/requirements.txt" "$root/LICENSE" "$backend/"
 for module in separate transcribe workshop; do
     mkdir "$backend/$module"
     cp "$root/$module"/*.py "$backend/$module/"
 done
+
+revision="$(git -C "$root" rev-parse HEAD 2>/dev/null || true)"
+version="$(awk -F '"' '/^version *=/ {print $2; exit}' "$root/pyproject.toml")"
+printf '{"version":"%s","commit":"%s","variant":"macos-%s"}\n' \
+    "$version" "$revision" "$(uname -m)" > "$backend/build-info.json"
 
 plist="$contents/Info.plist"
 plutil -create xml1 "$plist"

@@ -38,6 +38,8 @@ whisper = ["faster-whisper>=1.0"]
 # around a gigabyte — so it is deliberately not part of any other extra.
 # audioread is a dependency audio-separator needs but does not declare.
 separation = ["audio-separator[cpu]>=0.28", "audioread"]
+# Enable shared musical features and GPU modulation presets.
+music = ["numpy>=1.24"]
 # Show the interface in a desktop window instead of a browser tab. Uses the
 # operating system's own webview, so it costs a couple of megabytes rather
 # than the couple of hundred an embedded browser would.
@@ -52,10 +54,10 @@ protoke = "app:main"
 
 [tool.setuptools]
 py-modules = [
-  "app", "audio_visuals", "bootstrap", "face_audio", "face_expression", "face_matrix", "face_presets",
+  "app", "audio_visuals", "bootstrap", "components", "diagnostics", "diagnostic_fixture", "portable_project", "face_audio", "face_expression", "face_matrix", "face_presets",
   "face_preview", "face_render", "face_shapes", "face_visemes",
-  "ipa_model", "karaoke_timing", "lyric_sync", "party_motion", "performance_timing", "lyrics_align", "lyrics_engine", "platform_support", "render_usage", "track_assets",
-  "video_effects", "video_formats", "json_to_srt",
+  "ipa_model", "karaoke_timing", "lyric_sync", "party_motion", "performance_timing", "lyrics_align", "lyrics_engine", "platform_support", "render_usage", "render_composition", "track_assets",
+  "stem_evidence", "visual_automation", "acoustic_performance", "music_structure", "director", "artwork", "video_effects", "video_formats", "json_to_srt",
 ]
 
 [tool.setuptools.packages.find]

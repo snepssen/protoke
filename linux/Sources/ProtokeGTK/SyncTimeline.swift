@@ -7,6 +7,14 @@ final class SyncTimeline {
     private let canvas = gtk_drawing_area_new()!
     private let playhead: Widget
     private let playButton: Widget
+    private let previewContainer = vertical(4)
+    private let previewPicture = gtk_picture_new()!
+    private let previewLabel = textLabel("")
+    private let previewButton = gtk_button_new_with_label("Live Preview")!
+    private let intensity = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 1.5, 0.02)!
+    private var updatingIntensity = false
+    private var lastPreviewWidth = 0
+    var previewWidth: Int { Int(gtk_widget_get_width(view)) }
     private var entries: (start: Widget, end: Widget)?
     private unowned let studio: LinuxStudio
     private let track: Track
@@ -75,12 +83,25 @@ final class SyncTimeline {
                 updatePlayButton()
             })
         }
+        onSignal(previewButton, "clicked") { [weak self] in self?.studio.toggleLivePreview() }
+        append(transport, previewButton)
         append(transport, button("Render Preview…") { [weak self] in self?.studio.previewWord() })
         if studio.songs.indices.contains(studio.trackIndex) {
             let song = URL(fileURLWithPath: studio.songs[studio.trackIndex].audio)
             append(transport, button("Open Song in Player") { [weak self] in self?.studio.openURL(song) })
         }
         append(view, transport)
+        gtk_widget_set_size_request(previewPicture, -1, 230)
+        gtk_picture_set_can_shrink(gtkOpaque(previewPicture), 1)
+        onSignal(intensity, "value-changed") { [weak self] in
+            guard let self, !updatingIntensity else { return }
+            studio.liveIntensity = gtk_range_get_value(gtkTyped(intensity))
+            studio.requestLiveFrame(supersede: true)
+        }
+        append(previewContainer, previewPicture, previewLabel, field("Preview intensity", intensity))
+        append(view, previewContainer)
+        updateLiveControls()
+        if let frame = studio.liveFrame { presentPreview(frame, dropped: studio.liveDropped) }
         if studio.playback == nil {
             append(view, textLabel("Install the GStreamer playback and audio effects plugins for in-app audio."))
         }
@@ -184,6 +205,11 @@ final class SyncTimeline {
         gtk_widget_queue_draw(canvas)
     }
 
+    #if PROTOKE_FRONTEND_CHECK
+    func checkLiveIntensity(_ value: Double) { gtk_range_set_value(gtkTyped(intensity), value) }
+    func checkLiveSeek(_ value: Double) { gtk_range_set_value(gtkTyped(playhead), value) }
+    #endif
+
     private func timingText(_ seconds: Double) -> String {
         String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), seconds)
     }
@@ -195,6 +221,7 @@ final class SyncTimeline {
         if centre { studio.timelineCentre = studio.cursor }
         updatePlayhead()
         updatePlayButton()
+        studio.requestLiveFrame(supersede: true)
     }
 
     private func updatePlayhead() {
@@ -209,7 +236,35 @@ final class SyncTimeline {
         gtk_widget_set_sensitive(playButton, studio.playback != nil && studio.playback?.error == nil ? 1 : 0)
     }
 
+    func updateLiveControls() {
+        let active = studio.liveRenderer != nil
+        gtk_button_set_label(gtkTyped(previewButton), active ? "Close Live Preview" : "Live Preview")
+        gtk_widget_set_visible(previewContainer, active ? 1 : 0)
+        updatingIntensity = true
+        gtk_range_set_value(gtkTyped(intensity), studio.liveIntensity)
+        updatingIntensity = false
+        if !active { gtk_picture_set_paintable(gtkOpaque(previewPicture), nil) }
+    }
+
+    func presentPreview(_ frame: PreviewFrame, dropped: Int) {
+        let bytes = frame.pixels.withUnsafeBytes { g_bytes_new($0.baseAddress, UInt($0.count)) }
+        guard let bytes else { return }
+        let texture = gdk_memory_texture_new(Int32(frame.width), Int32(frame.height),
+                                             GDK_MEMORY_B8G8R8A8, bytes, UInt(frame.width * 4))
+        g_bytes_unref(bytes)
+        guard let texture else { return }
+        gtk_picture_set_paintable(gtkOpaque(previewPicture), texture)
+        g_object_unref(UnsafeMutableRawPointer(texture))
+        let timing = String(format: "%.1f ms", frame.milliseconds)
+        let backend = studio.liveSoftware ? "Software Vulkan" : "GPU"
+        gtk_label_set_text(gtkOpaque(previewLabel), "\(backend) preview · readback · \(timing) render · \(dropped) skipped")
+    }
+
     private func tick() {
+        if studio.liveRenderer != nil, lastPreviewWidth != previewWidth {
+            lastPreviewWidth = previewWidth
+            studio.requestLiveFrame(supersede: true)
+        }
         guard let player = studio.playback else { return }
         let wasPlaying = player.playing
         let previousError = player.error
@@ -218,6 +273,7 @@ final class SyncTimeline {
             studio.cursor = player.position
             updatePlayhead()
         }
+        if player.playing || wasPlaying != player.playing { studio.requestLiveFrame() }
         if wasPlaying != player.playing || previousError != player.error { updatePlayButton() }
         if let error = player.error, previousError == nil { studio.showError(error) }
     }

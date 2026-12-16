@@ -18,6 +18,13 @@ struct ProtokeApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {}
+            CommandGroup(after: .help) {
+                Button("Diagnostics…") { studio.sheet = .diagnostics }.disabled(studio.api == nil)
+            }
+            CommandGroup(after: .saveItem) {
+                Button("Save Portable Project…") { Task { await studio.savePortableProject() } }
+                    .disabled(studio.track == nil || studio.job?.running == true)
+            }
             CommandGroup(after: .appSettings) {
                 Button("Render Settings…") { studio.sheet = .settings }
                     .keyboardShortcut(",", modifiers: .command)
@@ -86,9 +93,21 @@ struct StudioWindow: View {
             switch sheet {
             case .settings: EngineSettings(studio: studio)
             case .stats: StatisticsView(studio: studio)
+            case .diagnostics: SupportView(studio: studio)
             case .face: FaceSettings(studio: studio)
             case .preview:
-                if let proof = studio.proof {
+                if let native = studio.gpuProof {
+                    VStack(spacing: 12) {
+                        HStack {
+                            Label("Composition Preview", systemImage: "play.rectangle").font(.headline)
+                            Spacer()
+                            Button("Done") { studio.sheet = nil }.keyboardShortcut(.cancelAction)
+                        }
+                        NativeRenderPreview(studio: studio, proof: native).id(ObjectIdentifier(native))
+                    }
+                    .padding()
+                    .frame(minWidth: 560, idealWidth: 760, minHeight: 390, idealHeight: 500)
+                } else if let proof = studio.proof {
                     VStack(spacing: 0) {
                         HStack {
                             Label("Render Preview", systemImage: "play.rectangle").font(.headline)
@@ -97,6 +116,9 @@ struct StudioWindow: View {
                                 .keyboardShortcut(.cancelAction)
                         }
                         .padding()
+                        if let reason = studio.proofFallback {
+                            Text(reason).font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
+                        }
                         RenderedPreviewPlayer(player: proof)
                             .frame(idealWidth: 720, idealHeight: 440)
                     }
@@ -226,6 +248,10 @@ struct StudioWindow: View {
                     .disabled(!studio.canEditFiles || !studio.ffmpeg || studio.fileIssueCount > 0)
             case .look:
                 if studio.canEditFiles {
+                    if studio.settings["automationPreset"]?.text != "off" {
+                        Button("Prepare Without Lyrics") { Task { await studio.prepare(recognise: false) } }
+                            .disabled(!studio.ffmpeg || studio.songs.isEmpty || studio.fileIssueCount > 0)
+                    }
                     Button("Recognise Lyrics") { Task { await studio.prepare() } }
                         .buttonStyle(.borderedProminent)
                         .disabled(!studio.ffmpeg || studio.songs.isEmpty || studio.fileIssueCount > 0)

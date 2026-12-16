@@ -13,6 +13,7 @@ enum LookSection: String, CaseIterable {
     case lyrics = "Lyrics"
     case motion = "Motion & Light"
     case audio = "Face & Audio"
+    case music = "Music"
 }
 
 final class LinuxStudio {
@@ -30,6 +31,9 @@ final class LinuxStudio {
     var previewPosition = "0"
     private var lookPreviewID: String?
     var defaults: StudioSettings = [:]
+    var gpuCapabilities: StudioSettings = [:]
+    var skipRecognition = false
+    var restoreSongAutomation = true
     var settings: StudioSettings = [:]
     var songs: [Song] = []
     var job: Job?
@@ -40,6 +44,17 @@ final class LinuxStudio {
     var playback: SyncPlayback?
     var playbackRate = 1.0
     var timeline: SyncTimeline?
+    var liveRenderer: PreviewRenderer?
+    var liveFrame: PreviewFrame?
+    var liveAspect = 16.0 / 9
+    var liveIntensity = 1.0
+    var liveSoftware = false
+    var liveRevision = 0
+    var liveSequence = 0
+    var liveDropped = 0
+    var livePending = false
+    var liveOpening = false
+    var livePatch: JSONValue?
     var cursor = 0.0
     var timelineCentre = 0.0
     var timelineSpan = max(1, UserDefaults.standard.object(forKey: "timelineSpan") as? Double ?? 6) {
@@ -88,6 +103,7 @@ final class LinuxStudio {
         let toolbar = gtk_header_bar_new()!
         gtk_header_bar_set_title_widget(gtkOpaque(toolbar), heading("Protoke", style: "title"))
         gtk_header_bar_pack_end(gtkOpaque(toolbar), statsButton)
+        gtk_header_bar_pack_end(gtkOpaque(toolbar), button("Diagnostics…") { [weak self] in self?.showDiagnostics() })
         onSignal(statsButton, "clicked") { [weak self] in
             if let self, let api { StatsPanel(studio: self, api: api).present() }
         }
@@ -132,15 +148,18 @@ final class LinuxStudio {
             }
             let service = try await StudioService.launch(backend: root, python: URL(fileURLWithPath: python))
             let defaults: StudioSettings = try await service.api.request("api/defaults")
-            return (service, defaults)
+            let graphics: StudioSettings = try await service.api.request("api/render-capabilities")
+            return (service, defaults, graphics)
         }) { [weak self] result in
             guard let self else { return }
             self.service = result.0
             defaults = result.1
+            gpuCapabilities = result.2
             for key in ["format", "font", "sizeMode", "engine", "waveform", "separateVocals",
                         "accent", "active", "inactive", "lyricPalette", "partyEffect", "bpm", "extremeMode",
                         "faceExpression", "facePlacement", "faceStyle", "faceColor", "faceColumns", "faceGlow",
-                        "faceScale", "faceMotion", "faceBlink", "faceVocals"] {
+                        "faceScale", "faceMotion", "faceBlink", "faceVocals", "renderer", "automationPreset",
+                        "acousticQuality", "stemMode", "automationIntensity"] {
                 settings[key] = defaults[key]
             }
             settings["motionControls"] = defaults["motionDefaults"]
@@ -153,7 +172,9 @@ final class LinuxStudio {
 
     func applyLook(_ values: StudioSettings) {
         guard editable, !locked else { return }
+        settings.removeValue(forKey: "automationRoutes")
         settings.merge(values) { _, selected in selected }
+        if values["automationPreset"] != nil { restoreSongAutomation = false }
         settings["extremeMode"] = .bool(false)
         if !songs.isEmpty { stage = .look }
         refresh()
@@ -285,6 +306,8 @@ final class LinuxStudio {
         var command = settings
         command["tracks"] = .array(songs.map(\.input))
         command["interruptible"] = .bool(true)
+        command["visualOverride"] = .bool(!restoreSongAutomation)
+        command["recognise"] = .bool(!skipRecognition)
         changeStage(.sync)
         begin("prepare", command: command, api: api)
     }
@@ -362,6 +385,7 @@ final class LinuxStudio {
 
     func openTrack(_ index: Int) {
         guard let api, let jobID else { return }
+        closeLivePreview()
         playback = nil
         track = nil
         timing = nil

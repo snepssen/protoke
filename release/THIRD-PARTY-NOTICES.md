@@ -18,3 +18,12 @@ Protoke source and the shared Workshop helpers included in this archive are MIT-
 | Type and art | The packaged app uses the project icon and host fonts. Website fonts, screenshots and demos stay with the website. Fraunces, Libre Franklin and JetBrains Mono are SIL OFL 1.1 and ship with their original notices in [docs/fonts](https://github.com/snepssen/protoke/tree/main/docs/fonts). User artwork and music stay in the user's project. |
 
 The machine-readable release inventory lists bundled software. Tool versions describe the build environment. Optional dependencies are installed separately.
+
+
+## Portable compositor
+
+Windows and Linux archives include a Rust executable built from the pinned
+`PORTABLE-CARGO.lock`. The wgpu stack uses MIT or Apache 2.0 licensing. The
+lock records transitive package versions and the package SBOM lists the
+corresponding components. The GPU driver and libass are system dependencies.
+See each upstream crate distribution for its licence text.

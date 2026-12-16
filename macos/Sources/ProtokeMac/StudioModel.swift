@@ -27,7 +27,7 @@ enum StudioStep: Int, CaseIterable {
 }
 
 enum StudioSheet: String, Identifiable {
-    case settings, stats, face, preview
+    case settings, stats, face, preview, diagnostics
     var id: String { rawValue }
 }
 
@@ -82,6 +82,67 @@ final class StudioModel {
     var playing = false
     var player = AVPlayer()
     var proof: AVPlayer?
+    var gpuProof: RenderProof?
+    var proofFallback: String?
+    var visualOverride = false
+    var intensity = 1.0
+    var automationRevision = 0
+
+    func selectAutomation(_ preset: String) {
+        visualOverride = true
+        settings["automationPreset"] = .string(preset)
+        settings.removeValue(forKey: "automationRoutes")
+        if preset == "reduced-motion" {
+            motion["frame"] = .bool(false)
+            motion["lights"] = .bool(false)
+            motion["hue"] = .bool(false)
+            settings["extremeMode"] = .bool(false)
+        }
+    }
+
+    var directorSummary: String?
+
+    /// Auto: a new seeded arrangement from the cached analysis (no recognition or acoustic inference).
+    func redirect() async {
+        guard let api, var command = trackCommand() else {
+            settings["director"] = .bool(true)
+            settings["directorSeed"] = .number(Double(Int.random(in: 1..<2_147_483_647)))
+            directorSummary = "A new arrangement will be made when the song is prepared."
+            return
+        }
+        for key in ["director", "directorIntensity", "directorCreativity", "directorAesthetic", "directorReducedMotion"] {
+            if let value = settings[key] { command[key] = value }
+        }
+        command["regenerate"] = .bool(true)
+        do {
+            let response: DirectorResponse = try await api.request("api/studio/director", command)
+            if let seed = response.settings["directorSeed"] { settings["directorSeed"] = seed }
+            directorSummary = response.plan
+            if gpuProof != nil { await preview() }
+        } catch {
+            directorSummary = error.localizedDescription
+        }
+    }
+
+    func automation(_ action: String, fields: StudioSettings = [:]) async throws -> StudioSettings {
+        guard let api, var command = trackCommand() else { return [:] }
+        command.merge(fields) { _, value in value }
+        return try await api.request("api/studio/\(action)", command)
+    }
+
+    func applyAutomation(_ action: String, routes: [StudioSettings]?, reset: Bool, name: String? = nil) async throws -> [String] {
+        guard let api, var command = trackCommand() else { return [] }
+        command["automationIntensity"] = .number(intensity)
+        if let routes { command["automationRoutes"] = .array(routes.map(JSONValue.object)) }
+        if reset { command["automationRoutes"] = .null }
+        if let name { command["name"] = .string(name) }
+        let response: AutomationResponse = try await api.request("api/studio/\(action)", command)
+        if let patch = response.patch {
+            gpuProof?.compositor.setAutomation(patch)
+            automationRevision += 1
+        }
+        return response.patch?.unavailable ?? []
+    }
     private var clock: Any?
     private var playbackEnd = Double.infinity
     var stats: Statistics?
@@ -141,6 +202,9 @@ final class StudioModel {
             let data: StudioSettings = try await client.request("api/defaults")
             defaults = data
             settings = data.filter { key, _ in !Self.catalogueKeys.contains(key) }
+            if let renderer = UserDefaults.standard.string(forKey: "renderBackend") {
+                settings["renderer"] = .string(renderer)
+            }
             settings["motionControls"] = data["motionDefaults"]
             settings["reuseJson"] = .bool(true)
             api = client
@@ -212,7 +276,7 @@ final class StudioModel {
         step = target
     }
 
-    func prepare() async {
+    func prepare(recognise: Bool = true) async {
         guard let api, ffmpeg, !songs.isEmpty, fileIssueCount == 0, batchID == nil, !working else { return }
         working = true
         defer { working = false }
@@ -220,6 +284,8 @@ final class StudioModel {
             var command = settings
             command["tracks"] = .array(songs.map(\.input))
             command["interruptible"] = .bool(true)
+            command["visualOverride"] = .bool(visualOverride)
+            command["recognise"] = .bool(recognise)
             let response: JobID = try await api.request("api/studio/prepare", command)
             batchID = response.jobId
             step = .sync
@@ -272,6 +338,7 @@ final class StudioModel {
         pause()
         let value: Track = try await api.request("api/studio/\(batchID)/\(index)/track")
         trackIndex = index
+        intensity = value.settings["automationIntensity"]?.number ?? 1
         fittedSpan = nil
         vocals = value.vocalPreview && vocals
         manuallySelectedWord = false
@@ -397,6 +464,12 @@ final class StudioModel {
         job = try await api.request("api/status/\(batchID)")
     }
 
+    func recordPreviewFailure() async {
+        guard let api else { return }
+        let _: StudioSettings? = try? await api.request("api/diagnostics/event",
+            ["code": .string("PREVIEW.RENDER_FAILED")])
+    }
+
     func preview() async {
         guard let api, let batchID, var command = trackCommand(), !working else { return }
         pause()
@@ -410,7 +483,34 @@ final class StudioModel {
                 command["start"] = .number(timing.start)
                 command["end"] = .number(timing.end)
             }
-            let _: StudioSettings = try await api.request("api/studio/clip", command)
+            command["renderer"] = settings["renderer"]
+            command["automationIntensity"] = .number(intensity)
+            proofFallback = nil
+            if settings["renderer"]?.text != "compatibility" {
+                do {
+                    let recipe: NativePreviewRecipe = try await api.request("api/studio/gpu-preview", command)
+                    if let native = try RenderProof(recipe) {
+                        proof = nil
+                        gpuProof = native
+                        sheet = .preview
+                        return
+                    }
+                    proofFallback = recipe.fallback
+                } catch {
+                    proofFallback = "Using rendered preview. \(error.localizedDescription)"
+                    await recordPreviewFailure()
+                }
+            }
+            command["portableFallback"] = .bool(proofFallback != nil)
+            do {
+                let _: StudioSettings = try await api.request("api/studio/clip", command)
+            } catch {
+                if let reason = proofFallback {
+                    throw StudioAPI.Failure.request(reason + " The rendered proof could not open this look. Retry Render Preview to initialise a fresh device.")
+                }
+                throw error
+            }
+            gpuProof = nil
             proof = AVPlayer(url: api.media(batchID, trackIndex, "preview", version: UUID().uuidString))
             sheet = .preview
             proof?.play()
@@ -428,7 +528,8 @@ final class StudioModel {
             })
             let _: JobID = try await api.request("api/studio/render", [
                 "jobId": .string(batchID), "protectOutputs": .bool(true), "outputs": .object(choices),
-                "retryFailed": .bool(retryingExports)
+                "retryFailed": .bool(retryingExports), "renderer": settings["renderer"] ?? .string("automatic"),
+                "track": .number(Double(trackIndex)), "automationIntensity": .number(intensity)
             ])
             retryingExports = false
             try await poll()
@@ -510,6 +611,9 @@ final class StudioModel {
     func closeProof() {
         proof?.pause()
         proof = nil
+        gpuProof?.player.pause()
+        gpuProof = nil
+        proofFallback = nil
         if let api, let id = lookProofID {
             lookProofID = nil
             Task {
@@ -538,7 +642,10 @@ final class StudioModel {
             fittedSpan = nil
             batchID = nil
             job = nil
-            if !keepSongs { songs = [] }
+            if !keepSongs {
+                visualOverride = false
+                songs = []
+            }
             step = keepSongs ? .look : .files
         }
     }
@@ -603,6 +710,10 @@ final class StudioModel {
 
     func applyLook(_ values: StudioSettings) {
         var safe = values
+        if safe["automationPreset"] != nil {
+            visualOverride = true
+            settings.removeValue(forKey: "automationRoutes")
+        }
         safe["extremeMode"] = .bool(false)
         settings.merge(safe) { _, selected in selected }
         if !songs.isEmpty { step = .look }

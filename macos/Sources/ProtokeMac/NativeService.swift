@@ -22,7 +22,8 @@ final class NativeService {
 
         let search = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] +
             (env["PATH"] ?? "").split(separator: ":").map(String.init)
-        let virtualEnvironments = [development, backend].compactMap { $0 }.map { $0 + "/.venv/bin/python" }
+        let support = files.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/protoke/python/bin/python").path
+        let virtualEnvironments = [development, backend].compactMap { $0 }.map { $0 + "/.venv/bin/python" } + [support]
         let candidates = [env["PROTOKE_PYTHON"]].compactMap { $0 } +
             virtualEnvironments + search.map { $0 + "/python3" }
         guard let python = candidates.first(where: { files.isExecutableFile(atPath: $0) }) else {
@@ -33,6 +34,14 @@ final class NativeService {
         if let cli = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("protokealign"),
            files.isExecutableFile(atPath: cli.path) {
             environment["PROTOKE_PHONETIC_CLI"] = cli.path
+        }
+        if let cli = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("protokerender"),
+           files.isExecutableFile(atPath: cli.path) {
+            environment["PROTOKE_RENDER_CLI"] = cli.path
+        }
+        if let cli = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("protoke-render"),
+           files.isExecutableFile(atPath: cli.path) {
+            environment["PROTOKE_PORTABLE_RENDER"] = cli.path
         }
         let service = try await StudioService.launch(
             backend: URL(fileURLWithPath: backend, isDirectory: true),

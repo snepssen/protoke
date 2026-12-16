@@ -75,3 +75,6 @@ linux/.swiftpm/
 # Native Windows studio builds
 windows/**/bin/
 windows/**/obj/
+
+# Portable renderer build products
+portable/target/
