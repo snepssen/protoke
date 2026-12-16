@@ -25,7 +25,7 @@ struct AnalysisAudio {
         return Self(source: source, sampleCount: count, samples: samples, origin: origin)
     }
 
-    private static func decode(_ source: URL, rate: Int) throws -> [Float] {
+    static func decode(_ source: URL, rate: Int) throws -> [Float] {
         let file = try AVAudioFile(forReading: source, commonFormat: .pcmFormatFloat32, interleaved: false)
         let input = file.processingFormat
         guard file.length > 0, Double(file.length) / input.sampleRate <= 1800,
