@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import os
 import shutil
@@ -76,6 +77,7 @@ class PreparedSongTests(unittest.TestCase):
         self.assertEqual(again["colour_seed"], 4_000_000_000)
         self.assertEqual(Path(again["audio"]).parent, self.root / "Project")
 
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "needs the optional NumPy")
     def test_an_opened_project_can_be_exported(self):
         opened = self.reopen(self.save())
         with mock.patch.object(app, "render_video", return_value=[]) as render, mock.patch.object(app, "usage_store"):

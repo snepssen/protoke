@@ -1,5 +1,6 @@
 """The transcription seam and the cross-platform support layer."""
 
+import importlib.util
 import array
 import importlib.metadata
 from pathlib import Path
@@ -278,6 +279,7 @@ class NativeParakeetTests(unittest.TestCase):
             with mock.patch.object(onnx_parakeet, "_complete", return_value=True):
                 self.assertFalse(onnx_parakeet.OnnxParakeetEngine.availability()[0])
 
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "needs the optional NumPy")
     def test_failure_uses_the_python_engine_or_explains(self):
         python = mock.Mock()
         python.recognize.return_value = types.SimpleNamespace(tokens=[" hi"], timestamps=[.08], text="hi")
@@ -381,7 +383,8 @@ class NativeMlxTests(unittest.TestCase):
         self.assertEqual(mlx_parakeet.MlxParakeetEngine(ffmpeg="ffmpeg").transcribe("song.wav"), [])
 
     def test_a_download_that_fails_leaves_the_next_recogniser(self):
-        with mock.patch.object(mlx_parakeet, "_complete", return_value=False), \
+        with mock.patch.object(mlx_parakeet.MlxParakeetEngine, "availability", return_value=(True, "")), \
+                mock.patch.object(mlx_parakeet, "_complete", return_value=False), \
                 mock.patch.object(mlx_parakeet.hub, "pinned_snapshot", side_effect=OSError("offline")), \
                 self.assertRaisesRegex(transcribe.EngineFailed, "could not be downloaded: offline"):
             engine = mlx_parakeet.MlxParakeetEngine(ffmpeg="ffmpeg")

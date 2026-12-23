@@ -12,7 +12,10 @@ MODES = {"syllable", "progressive"}
 @lru_cache(maxsize=32)
 def _audio_digest(path, modification, size):
     with path.open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
+        digest = hashlib.sha256()  # hashlib.file_digest needs Python 3.11.
+        while block := handle.read(1 << 20):
+            digest.update(block)
+        return digest.hexdigest()
 
 
 def read_overlay(audio):

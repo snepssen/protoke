@@ -1,3 +1,4 @@
+import importlib.util
 import unittest
 import re
 
@@ -153,6 +154,7 @@ class WordlessTests(unittest.TestCase):
         self.assertLessEqual(set(document["frames"]["articulation"]),
                              {"unknown", "voiced", "unvoiced", "frication", "narrow tone", "low resonance"})
 
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "needs the optional NumPy")
     def test_the_director_receives_wordless_vocal_activity_and_pitch(self):
         import director_inputs
         channels = dict(energy=[0.4] * 200, bass=[0.2] * 200, drums=[0.2] * 200, vocalActivity=[0.8] * 200,

@@ -134,6 +134,7 @@ echo "{{\\"models\\": [$rows]}}"
         with mock.patch.object(components, "speech_status", return_value={
                 "ready": False, "runtime": True, "modelRepository": mlx_parakeet.DEFAULT_MODEL}), \
                 mock.patch.object(components, "_python_has", return_value=False), \
+                mock.patch.object(components, "apple_silicon", return_value=True), \
                 mock.patch.object(components.bootstrap, "run") as run:
             components.setup_speech(lambda line: None)
         run.assert_not_called()
@@ -228,7 +229,7 @@ class SharedCacheTests(unittest.TestCase):
             with self.subTest(environment), mock.patch.dict(os.environ, environment):
                 for name in {"XDG_CACHE_HOME", "HF_HOME", "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"} - set(environment):
                     os.environ.pop(name, None)
-                self.assertEqual(platform_support.hub_cache(), expected.replace("/", os.sep))
+                self.assertEqual(os.path.normpath(platform_support.hub_cache()), os.path.normpath(expected))
                 self.assertTrue(str(ipa_model.folders()[-1]).startswith(platform_support.hub_cache()))
 
 

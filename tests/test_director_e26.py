@@ -2,7 +2,10 @@
 import json
 import unittest
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError as missing:
+    raise unittest.SkipTest("needs the optional NumPy") from missing
 
 import director
 from director_inputs import Inputs, identity, native_pitch, snapshot, valid_snapshot

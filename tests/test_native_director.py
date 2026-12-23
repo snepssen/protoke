@@ -1,4 +1,5 @@
 """The studio's use of the native Auto Director planner and its fallback."""
+import importlib.util
 import json
 import os
 import stat
@@ -38,6 +39,7 @@ class NativeDirectorTests(unittest.TestCase):
                 self.assertIsNone(native_director.plan({"structure": {"x": float("nan")}}))
                 self.assertIsNone(native_director.plan({"structure": {"x": object()}}))
 
+    @unittest.skipUnless(os.name == "posix", "uses a shell script")
     def test_answer_is_passed_through_and_request_reaches_the_tool(self):
         answer = {"plan": {"schema": "protoke.scene-plan/2"}, "structure": {"channels": {}}, "summary": "1 scenes"}
         with tempfile.TemporaryDirectory() as folder:
@@ -55,6 +57,8 @@ class NativeDirectorTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"PROTOKE_DIRECTOR_CLI": ""}):
             self.assertIsNone(native_director.compile_plan({}, {}, cache=None, duration=1.0))
 
+    @unittest.skipUnless(os.name == "posix", "uses a shell script")
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "needs the optional NumPy")
     def test_compile_draws_only_missing_known_images_inside_the_cache(self):
         with tempfile.TemporaryDirectory() as folder:
             cache = Path(folder) / "cache"

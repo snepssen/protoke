@@ -61,6 +61,7 @@ exit {code}
         value = acoustic_performance.analyse(str(self.audio), None, WORDS, "", health=self.stages.reporter("music"))
         return value, self.stages.records["music"]
 
+    @unittest.skipUnless(os.name == "posix", "uses a shell script")
     def test_the_music_pass_names_each_reason_it_could_not_run(self):
         with mock.patch.object(acoustic_performance, "folders", return_value=[self.folder / "none"]):
             self.assertEqual(self.music()[1]["status"], health.RUNTIME_ABSENT)
@@ -78,6 +79,7 @@ exit {code}
             self.addCleanup(patch.stop)
         self.assertEqual(self.music()[1]["status"], health.MODEL_INCOMPATIBLE)
 
+    @unittest.skipUnless(os.name == "posix", "uses a shell script")
     def test_the_music_pass_reports_success_reuse_failure_and_its_runtime(self):
         for patch in self.model():
             patch.start()
@@ -95,6 +97,7 @@ exit {code}
         self.assertEqual((record["status"], record["runtime"]), (health.SUCCEEDED, "1.25.0"))
         self.assertNotEqual(other, path, "another runtime keeps its own result")
 
+    @unittest.skipUnless(os.name == "posix", "uses a shell script")
     def test_removing_a_model_keeps_what_it_found(self):
         for patch in self.model():
             patch.start()
@@ -107,6 +110,7 @@ exit {code}
             self.audio.write_bytes(b"other audio")
             self.assertEqual(self.music()[1]["status"], health.MODEL_ABSENT)
 
+    @unittest.skipUnless(os.name == "posix", "uses a shell script")
     def test_removing_the_phoneme_model_keeps_the_sounds_it_found(self):
         report = {"schema": "x"}
         ready = mock.patch.object(ipa_model, "capability", return_value=(health.READY, "1.24.2"))
@@ -139,6 +143,7 @@ exit {code}
         return performance_timing.recognise(str(self.audio), None, WORDS, lyrics, WORDS, 3., lambda s: None, lambda m: None,
                                             health=self.stages.reporter("phonemes"))[0], self.stages.records["phonemes"]
 
+    @unittest.skipUnless(os.name == "posix", "uses a shell script")
     def test_the_phoneme_pass_reports_each_outcome(self):
         self.assertEqual(self.phonemes("")[1]["status"], health.NOT_NEEDED)
         for state in (health.RUNTIME_ABSENT, health.MODEL_ABSENT, health.MODEL_INCOMPATIBLE):

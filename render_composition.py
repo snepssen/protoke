@@ -300,7 +300,8 @@ def recipe(profile, duration, cover, lyrics, face=None, equaliser=None, *, audio
 # preview writes them to a new folder, so the plan is compiled once with
 # stand-in paths and the real ones are filled in (a font or colour edit then
 # reuses the compiled camera, light and accent curves).
-_STAND_INS = {"lyrics": "/__protoke-lyrics__", "face": "/__protoke-face__", "equaliser": "/__protoke-equaliser__"}
+# Resolved, because compiling resolves them too: on Windows that adds a drive.
+_STAND_INS = {name: str(Path(f"/__protoke-{name}__").resolve()) for name in ("lyrics", "face", "equaliser")}
 _COMPILED = {}
 
 

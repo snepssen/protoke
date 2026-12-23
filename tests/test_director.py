@@ -4,7 +4,10 @@ import tempfile
 import unittest
 from unittest import mock
 
-import numpy as np
+try:
+    import numpy as np
+except ImportError as missing:
+    raise unittest.SkipTest("needs the optional NumPy") from missing
 
 import director
 import app

@@ -1,5 +1,6 @@
 """Composition discipline and timing invariants for the E27 stage."""
 from pathlib import Path
+import importlib.util
 import re
 import tempfile
 import unittest
@@ -44,6 +45,7 @@ class CompositionTests(unittest.TestCase):
         self.assertLess(left["visor"][0],right["visor"][0])
         self.assertIsNone(self.stage("hybrid",compositionFace=False)["visor"])
 
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "needs the optional NumPy")
     def test_protogen_on_black_uses_no_art_or_panel(self):
         layout=self.stage("protogen")
         self.assertIsNone(layout["artFrame"])
@@ -73,7 +75,7 @@ class CompositionTests(unittest.TestCase):
                 out=Path(folder)/"words.ass"
                 lyrics_engine.transcript_to_ass(None,out,{},timeline=(words,None),region=layout["lyrics"],
                                                 line_count=count,karaoke=True)
-                positions=set(re.findall(r"\\pos\(\d+,(\d+)\)",out.read_text()))
+                positions=set(re.findall(r"\\pos\(\d+,(\d+)\)",out.read_text(encoding="utf-8")))
                 # Final short page may have a different position. Every
                 # simultaneous interval still respects the selected budget.
                 cues={}

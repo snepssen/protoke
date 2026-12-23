@@ -4,6 +4,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+try:
+    import numpy  # noqa: F401
+except ImportError as missing:
+    raise unittest.SkipTest("needs the optional NumPy") from missing
+
 import director
 import music_structure
 import render_composition

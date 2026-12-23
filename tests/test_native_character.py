@@ -1,4 +1,5 @@
 """The studio's use of the native character compiler and its fallback."""
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -61,6 +62,7 @@ class NativeCharacterTests(unittest.TestCase):
                     with self.subTest(settings=settings, answer=answer):
                         self.assertEqual(track(settings, surface, self.tool(folder, answer), {"faceScale": .41})[0], reference)
 
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "needs the optional NumPy")
     def test_drum_and_bass_stems_are_arrays(self):
         import numpy
         drums = {"role": "drums", "features": {"intensity": numpy.array([0, .1, .9, .2])}, "offsetUs": 0}

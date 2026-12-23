@@ -1,4 +1,5 @@
 """The studio's use of the native voice measurements and their fallback."""
+import importlib.util
 import math
 import os
 from pathlib import Path
@@ -62,6 +63,7 @@ class NativeVoiceTests(unittest.TestCase):
             self.assertIsNone(native_voice.evidence(timeline, False, None))
             self.assertIsNone(performance_evidence.project(timeline, True))
 
+    @unittest.skipUnless(os.name == "posix", "uses a shell script")
     def test_the_whole_track_tempo_stays_in_python(self):
         with self.tool("echo '{\"bpm\": 1, \"phase\": 0, \"confidence\": 0}'"):
             self.assertIsNone(native_voice.tempo("song.wav", None))
@@ -102,6 +104,7 @@ class NativeVoiceTests(unittest.TestCase):
             self.assertEqual(native, video_effects.estimate_tempo(song, FFMPEG))
 
     @unittest.skipUnless(os.name == "posix", "uses a shell script")
+    @unittest.skipUnless(importlib.util.find_spec("numpy"), "needs the optional NumPy")
     def test_a_failing_or_malformed_tool_leaves_the_work_to_python(self):
         with without_tool():
             expected, voice = self.fields(structure()), self.shared()
