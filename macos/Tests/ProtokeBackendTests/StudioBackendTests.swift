@@ -61,7 +61,7 @@ private struct Native: StudioBackend {
 
     /// The queue lives in the service's memory. When that is gone, the window
     /// must hear so and be able to leave the queue.
-    @Test func aQueueWhoseServiceDiedCanBeLeft() async throws {
+    @Test(.enabled(if: !Paths.isWindows, "uses a shell script")) func aQueueWhoseServiceDiedCanBeLeft() async throws {
         let home = try Home(), script = home.url.appendingPathComponent("service.sh")
         // Announces itself like the service, answers nothing and ends after a moment.
         try Data("#!/bin/sh\nfor last; do :; done\nprintf '{\"url\":\"http://127.0.0.1:9\",\"token\":\"x\"}' > \"$last\"\n/bin/sleep 0.3\n".utf8).write(to: script)
@@ -196,7 +196,7 @@ private final class Counter: @unchecked Sendable {
         #expect(nothing["error"]?.text == "No such file or folder: /not/there")
     }
 
-    @Test func pythonIsUsedOnlyForACheckoutThatWasNamedAndNeverRunToLookAtIt() throws {
+    @Test(.enabled(if: !Paths.isWindows, "uses a shell script")) func pythonIsUsedOnlyForACheckoutThatWasNamedAndNeverRunToLookAtIt() throws {
         let home = try Home(), python = home.url.appendingPathComponent("env/bin/python3.13")
         try FileManager.default.createDirectory(at: python.deletingLastPathComponent(), withIntermediateDirectories: true)
         // It would leave a file behind if anything ran it.
@@ -215,7 +215,7 @@ private final class Counter: @unchecked Sendable {
         #expect(!FileManager.default.fileExists(atPath: home.url.appendingPathComponent("ran").path))
     }
 
-    #if !os(macOS)
+    #if os(Linux)
     @Test func aPersonsOwnPythonComesBeforeTheSystems() throws {
         let home = try Home(), files = FileManager.default
         func interpreter(_ path: String) throws {

@@ -87,7 +87,7 @@ struct ProjectUnitTests {
         #expect(found.vocals?.hasSuffix("01 Song_(Vocals).wav") == true)
     }
 
-    @Test func helperReportsExitTimeoutAndCancellation() async throws {
+    @Test(.enabled(if: !Paths.isWindows, "uses a shell script")) func helperReportsExitTimeoutAndCancellation() async throws {
         let shell = URL(fileURLWithPath: "/bin/sh")
         let ok = try await HelperProcess(shell, ["-c", "printf done; echo warn >&2"], captureOutput: true).run()
         #expect(String(decoding: ok.output, as: UTF8.self) == "done" && ok.errorTail == "warn")
@@ -105,6 +105,22 @@ struct ProjectUnitTests {
         #expect(Date().timeIntervalSince(started) < 5)
     }
 
+    #if os(Windows)
+    @Test func helperReportsExitTimeoutAndCancellationOnWindows() async throws {
+        let system = URL(fileURLWithPath: (ProcessInfo.processInfo.environment["SystemRoot"] ?? "C:/Windows") + "/System32")
+        let shell = system.appendingPathComponent("cmd.exe"), ping = system.appendingPathComponent("ping.exe"), wait = ["-n", "30", "127.0.0.1"]
+        let ok = try await HelperProcess(shell, ["/c", "echo done"], captureOutput: true).run()
+        #expect(String(decoding: ok.output, as: UTF8.self) == "done\r\n")
+        await #expect { try await HelperProcess(shell, ["/c", "exit 3"]).run() } throws: { ($0 as? HelperProcess.Failure)?.kind == .exit(3) }
+        await #expect { try await HelperProcess(ping, wait, timeout: 0.3).run() } throws: { ($0 as? HelperProcess.Failure)?.kind == .timeout }
+        let started = Date(), task = Task { try await HelperProcess(ping, wait).run() }
+        try await Task.sleep(for: .milliseconds(200))
+        task.cancel()
+        await #expect { try await task.value } throws: { ($0 as? HelperProcess.Failure)?.kind == .cancelled }
+        #expect(Date().timeIntervalSince(started) < 5)
+    }
+    #endif
+
     #if os(macOS)
     /// Linux's Foundation waits for everything a helper started. Protoke's own helpers start nothing.
     @Test func aChildThatKeepsThePipeOpenDoesNotHoldUpTheAnswer() async throws {
@@ -115,7 +131,7 @@ struct ProjectUnitTests {
     }
     #endif
 
-    @Test func qualificationExplainsWhatIsMissing() throws {
+    @Test(.enabled(if: !Paths.isWindows, "uses a shell script")) func qualificationExplainsWhatIsMissing() throws {
         let folder = try scratch()
         let none = AcousticQualification(helper: nil, models: folder, espeak: nil).check()
         #expect(none == .unavailable("The native acoustic helper is not installed with this build."))

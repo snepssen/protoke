@@ -76,7 +76,11 @@ public struct BuiltInChecks: Sendable {
         for await _ in ended {}
         process.waitUntilExit()
         try Task.checkCancellation()
+        #if os(Windows)
+        return wasRunning && process.terminationStatus != 0      // Windows has no gentler way to end a program.
+        #else
         return wasRunning && !(process.terminationReason == .uncaughtSignal && process.terminationStatus == SIGKILL) && process.terminationStatus != 0
+        #endif
     }
 
     // MARK: The scene

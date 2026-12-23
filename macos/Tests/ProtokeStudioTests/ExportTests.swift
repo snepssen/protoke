@@ -30,7 +30,7 @@ import ProtokeProject
         #expect(try String(contentsOfFile: target, encoding: .utf8) == "fifth")
     }
 
-    @Test func aStoppedEncoderIsNotAFinishedOne() async throws {
+    @Test(.enabled(if: !Paths.isWindows, "uses a shell script")) func aStoppedEncoderIsNotAFinishedOne() async throws {
         let task = Task { try await VideoTool("Test", ["/bin/sleep", "20"], from: nil).run(progress: nil) }
         try await Task.sleep(for: .milliseconds(200))
         let start = Date()
@@ -41,7 +41,7 @@ import ProtokeProject
     }
 
     /// Its programs take a moment to end. Their exit status must not be asked for before that.
-    @Test func stoppingAnExportWithItsOwnFrameSourceWaitsForBothPrograms() async throws {
+    @Test(.enabled(if: !Paths.isWindows, "uses a shell script")) func stoppingAnExportWithItsOwnFrameSourceWaitsForBothPrograms() async throws {
         let slow = ["/bin/sh", "-c", "trap 'sleep 0.3; exit 1' TERM; while :; do sleep 0.05; done"]
         let task = Task { try await VideoTool("Test", slow, from: slow).run(progress: nil) }
         try await Task.sleep(for: .milliseconds(300))
@@ -72,7 +72,7 @@ import ProtokeProject
     }
 
     /// Only an encoder that made two frames of the right size here is used.
-    @Test func aGraphicsCardEncoderMustProveItself() async throws {
+    @Test(.enabled(if: !Paths.isWindows, "uses a shell script")) func aGraphicsCardEncoderMustProveItself() async throws {
         let home = try folder()
         defer { try? FileManager.default.removeItem(atPath: home) }
         func program(_ name: String, _ script: String) throws -> String {

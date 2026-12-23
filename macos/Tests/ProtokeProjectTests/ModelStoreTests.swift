@@ -256,7 +256,7 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: fourth.own(model).appendingPathComponent(".partial").path))
     }
 
-    @Test func aCopyThatCannotBeReadIsPassedOver() async throws {
+    @Test(.enabled(if: !Paths.isWindows, "uses a shell script")) func aCopyThatCannotBeReadIsPassedOver() async throws {
         let folder = try shared(), server = try await server(), store = store(server)
         let file = folder.appendingPathComponent("onnx/big.bin").path
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file)
@@ -265,7 +265,7 @@ import Testing
         #expect(try await store.install(model).folder.path == store.own(model).path)
     }
 
-    @Test func damageIsReportedEvenWhenItCannotBeRecorded() async throws {
+    @Test(.enabled(if: !Paths.isWindows, "uses a shell script")) func damageIsReportedEvenWhenItCannotBeRecorded() async throws {
         let server = try await server(), store = store(server), files = FileManager.default
         let file = try await store.install(model).folder.appendingPathComponent("onnx/big.bin")
         try Data(repeating: 1, count: big.count).write(to: file)

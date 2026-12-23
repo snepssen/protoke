@@ -43,7 +43,7 @@ import Testing
 
     // MARK: Running a tool
 
-    @Test func aToolIsHeardLineByLineAndGivesItsWholeAnswer() async throws {
+    @Test(.enabled(if: !Paths.isWindows, "uses a shell script")) func aToolIsHeardLineByLineAndGivesItsWholeAnswer() async throws {
         let folder = try Folder(), heard = Lines()
         let tool = try folder.tool("tool", "echo 'progress: 0.5 half' >&2; printf 'last' >&2; cat; cat")
         let input = Data(repeating: 7, count: 300_000)
@@ -52,6 +52,7 @@ import Testing
         #expect(heard.all == ["progress: 0.5 half", "last"])
     }
 
+    #if !os(Windows)
     @Test func cancellingStopsTheToolFirst() async throws {
         let folder = try Folder(), heard = Lines(), started = ContinuousClock.now
         let tool = try folder.tool("tool", "echo $$ >&2; exec sleep 60")
@@ -62,6 +63,7 @@ import Testing
         #expect(started.duration(to: .now) < .seconds(20))
         #expect(kill(pid_t(heard.all[0])!, 0) != 0)
     }
+    #endif
 
     // MARK: Recognition
 
@@ -77,7 +79,7 @@ import Testing
 
     private let answer = #"cat > /dev/null; echo '{"words": [{"text": " b ", "start": 0.6, "end": 0.6}, {"text": "a", "start": -1, "end": 0.5}, {"text": " ", "start": 0, "end": 1}]}'"#
 
-    @Test func wordsAreKeptAndReusedUntilAskedForAgain() async throws {
+    @Test(.enabled(if: !Paths.isWindows, "uses a shell script")) func wordsAreKeptAndReusedUntilAskedForAgain() async throws {
         let folder = try Folder(), audio = try folder.song(), tool = try folder.tool("hear", answer + "; echo run >> \"$0.runs\"")
         let subject = recogniser(folder, audio, [engine("mlx-parakeet", tool)])
         func runs() -> Int { (try? String(contentsOfFile: tool + ".runs", encoding: .utf8))?.split(separator: "\n").count ?? 0 }
@@ -92,7 +94,7 @@ import Testing
         #expect(stages.status("recognition") == StageStatus.succeeded && runs() == 2)
     }
 
-    @Test func savedWordsOutliveTheirRecogniser() async throws {
+    @Test(.enabled(if: !Paths.isWindows, "uses a shell script")) func savedWordsOutliveTheirRecogniser() async throws {
         let folder = try Folder(), audio = try folder.song(), tool = try folder.tool("hear", answer)
         var stages = StageRecords()
         let kept = try await recogniser(folder, audio, [engine("mlx-parakeet", tool)]).words(chosen: "auto", reuse: true, stages: &stages)
@@ -104,7 +106,7 @@ import Testing
         }
     }
 
-    @Test func theNextRecogniserTakesOverAndSaysWhy() async throws {
+    @Test(.enabled(if: !Paths.isWindows, "uses a shell script")) func theNextRecogniserTakesOverAndSaysWhy() async throws {
         let folder = try Folder(), audio = try folder.song(), log = Lines()
         let broken = try folder.tool("broken", "cat > /dev/null; echo '{\"error\": \"No memory.\"}'; exit 1"), works = try folder.tool("works", answer)
         let subject = recogniser(folder, audio, [engine("mlx-parakeet", broken), engine("onnx-parakeet", works)], log)
@@ -152,7 +154,7 @@ import Testing
     }
     #endif
 
-    @Test func aSongWithoutWordsIsNotAFailure() async throws {
+    @Test(.enabled(if: !Paths.isWindows, "uses a shell script")) func aSongWithoutWordsIsNotAFailure() async throws {
         let folder = try Folder(), audio = try folder.song(), silent = try folder.tool("silent", "cat > /dev/null; echo '{\"words\": []}'")
         await #expect(throws: Recogniser.NoTimedWords.self) {
             var stages = StageRecords()
