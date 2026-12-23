@@ -137,8 +137,8 @@ jobs:
         if: runner.os != 'Linux' || inputs.comprehensive
         shell: bash
         run: |
-          # Separation keeps every core busy, and the tests that watch the clock would starve beside it.
-          swift test --package-path macos --skip VoiceSeparatorTests
+          # One after another: beside others, tests that watch the clock starve on a small machine.
+          swift test --package-path macos --no-parallel --skip VoiceSeparatorTests
           swift test --package-path macos --filter VoiceSeparatorTests
       - name: Windows native compile
         if: runner.os == 'Windows'

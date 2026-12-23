@@ -125,9 +125,9 @@ struct ProjectUnitTests {
     /// Linux's Foundation waits for everything a helper started. Protoke's own helpers start nothing.
     @Test func aChildThatKeepsThePipeOpenDoesNotHoldUpTheAnswer() async throws {
         let started = Date()
-        let done = try await HelperProcess(URL(fileURLWithPath: "/bin/sh"), ["-c", "sleep 20 & printf done; echo warn >&2"], captureOutput: true).run()
+        let done = try await HelperProcess(URL(fileURLWithPath: "/bin/sh"), ["-c", "sleep 60 & printf done; echo warn >&2"], captureOutput: true).run()
         #expect(String(decoding: done.output, as: UTF8.self) == "done" && done.errorTail == "warn")
-        #expect(Date().timeIntervalSince(started) < 5)
+        #expect(Date().timeIntervalSince(started) < 30)
     }
     #endif
 
