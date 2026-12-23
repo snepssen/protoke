@@ -135,7 +135,11 @@ jobs:
         run: python scripts/check_release.py
       - name: Swift tests
         if: runner.os != 'Linux' || inputs.comprehensive
-        run: swift test --package-path macos
+        shell: bash
+        run: |
+          # Separation keeps every core busy, and the tests that watch the clock would starve beside it.
+          swift test --package-path macos --skip VoiceSeparatorTests
+          swift test --package-path macos --filter VoiceSeparatorTests
       - name: Windows native compile
         if: runner.os == 'Windows'
         run: dotnet build windows/Protoke.Windows/Protoke.Windows.csproj -c Release
