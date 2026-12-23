@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -9,8 +10,10 @@ import re
 import shutil
 import tempfile
 
+import implementations
 import lyric_sync
-from diagnostic_fixture import png
+import native_project
+import prepared_song
 import stem_evidence
 import track_assets
 
@@ -72,19 +75,19 @@ def inspect(path, *, verify=False):
         target = location(path, row, data["mode"])
         if not target.is_file():
             issues.append({"asset": key, "status": "missing"})
-        elif (verify or key == "master") and not row.get("editable") and stem_evidence.identity(target) != row["sha256"]:
+        elif (verify or key in ("master","direction")) and not row.get("editable") and stem_evidence.identity(target) != row["sha256"]:
             issues.append({"asset": key, "status": "different-content"})
     return data, issues
 
 
 def open_track(path):
     data, issues = inspect(path)
-    required = [issue["asset"] for issue in issues if issue["asset"] != "analysis"]
+    required = [issue["asset"] for issue in issues if issue["asset"] not in ("analysis", prepared_song.ASSET)]
     if required:
         raise ValueError("Relink these project assets before opening: " + ", ".join(required))
     assets = data["assets"]
     values = {key: str(location(path, assets[key], data["mode"]))
-              for key in ("master", "cover", "lyrics", "vocals") if key in assets}
+              for key in ("master", "cover", "lyrics", "vocals", "direction") if key in assets}
     settings = {key: value for key, value in data["settings"].items() if key not in SETTING_EXCLUSIONS}
     stems = []
     for stem in data.get("stems", []):
@@ -93,6 +96,16 @@ def open_track(path):
             raise ValueError("A declared project stem has no matching asset.")
         stems.append({**stem, "path": str(location(path, assets[key], data["mode"]))})
     return values, settings, stems
+
+
+def prepared(manifest):
+    """Where a project keeps its prepared song and the files that names, or None."""
+    data = read(manifest)
+    row = data["assets"].get(prepared_song.ASSET)
+    if row is None:
+        return None
+    paths = {key: str(location(manifest, entry, data["mode"])) for key, entry in data["assets"].items()}
+    return {"document": paths[prepared_song.ASSET], "sha256": row["sha256"], "assets": paths}
 
 
 def relink(manifest, asset, replacement):
@@ -142,8 +155,39 @@ def publish_copy(source, target):
         os.link(staged, target)
 
 
-def create(destination, prepared, settings, *, packed=True, include_evidence=False, ffprobe=None):
-    """Snapshot live project files in a new folder. The source is read-only."""
+def create(destination, prepared, settings, *, packed=True, include_evidence=False, ffprobe=None, document=None):
+    """Snapshot live project files in a new folder. The source is read-only.
+
+    `document` is the prepared song's own (prepared_song.py), which lets the project open again
+    without another preparation.
+    """
+    destination = Path(destination).resolve()
+    master = Path(prepared["audio"]).resolve(strict=True)
+    if destination.exists():
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(destination))
+    stem_rows = stems_of(prepared, master, ffprobe)
+    return implementations.choose("Project saving", native_project.create(
+        destination, prepared, settings, stem_rows, packed=packed, include_evidence=include_evidence,
+        direction=prepared.get("_directionSnapshot"), document=document)) \
+        or create_here(destination, prepared, settings, stem_rows, packed=packed, include_evidence=include_evidence, document=document)
+
+
+def stems_of(prepared, master, ffprobe=None):
+    """The stems to save: those of the analysis, else those beside the song, and the voice."""
+    rows = list((prepared.get("evidence") or {}).get("sources", {}).values())
+    if not rows and ffprobe:
+        rows, _ = stem_evidence.sources(master, "automatic", ffprobe)
+    vocal = (prepared.get("companions") or {}).get("vocals")
+    if vocal and not any(Path(row["path"]).resolve() == Path(vocal).resolve() for row in rows) \
+            and "isolated-vocals" not in {row["id"] for row in rows}:
+        rows.append({"id": "isolated-vocals", "role": "vocals",
+                     "origin": "separated" if prepared.get("separatedVocal") else "supplied",
+                     "path": vocal, "offsetUs": 0})
+    return rows
+
+
+def create_here(destination, prepared, settings, stem_rows, *, packed=True, include_evidence=False, document=None):
+    """The Python reference of `protoke project create`."""
     destination = Path(destination).resolve()
     master = Path(prepared["audio"]).resolve(strict=True)
     destination.mkdir(parents=False, exist_ok=False)
@@ -152,11 +196,13 @@ def create(destination, prepared, settings, *, packed=True, include_evidence=Fal
         bundle = destination / MANIFEST
         records = {}
         copied = {}
+        origins = {}
 
         def add(key, origin, relative, *, editable=False):
             if not origin or not Path(origin).is_file():
                 return None
             source = Path(origin).resolve()
+            origins.setdefault(str(source), key)
             digest = stem_evidence.identity(source)
             target = destination / relative if packed else source
             if packed:
@@ -184,14 +230,10 @@ def create(destination, prepared, settings, *, packed=True, include_evidence=Fal
         primary = add("master", master, name + master.suffix.lower())
         for key in ("lyrics", "cover"):
             source = prepared.get(key)
-            if source:
-                if key == "cover" and prepared.get("defaultCover"):
-                    cover = destination / (name + ".png")
-                    png(cover, 16, 16, fill=(17, 22, 36))
-                    records["cover"] = {"path": cover.name, "external": False,
-                        "editable": False, "sha256": stem_evidence.identity(cover)}
-                else:
-                    add(key, source, name + Path(source).suffix.lower())
+            if source and not (key == "cover" and prepared.get("defaultCover")):
+                add(key, source, name + Path(source).suffix.lower())
+                if key == "cover":
+                    add("artwork-protection", Path(source).with_suffix(".protect.png"), name + ".protect.png")
         for suffix in SIDECARS:
             candidate = master.with_suffix(suffix)
             if packed and suffix == ".words.json" and prepared.get("rawTranscript"):
@@ -201,7 +243,8 @@ def create(destination, prepared, settings, *, packed=True, include_evidence=Fal
             normalised_visuals = {key: settings[key] for key in
                 ("automationPreset", "automationIntensity", "automationRoutes", "acousticQuality", "stemMode", "lyricFree",
                  "director", "directorIntensity", "directorCreativity", "directorAesthetic", "directorSeed",
-                 "directorReducedMotion")
+                 "directorReducedMotion","directorGeneration","directorProfile","directorPitch","directorArtwork",
+                 "directorReducedFlashing","directorLocks")
                 if key in settings}
             visual = primary.with_suffix(".visual.json")
             lyric_sync.write_json(visual, {"version": 1, "masterSHA256": records["master"]["sha256"],
@@ -226,17 +269,7 @@ def create(destination, prepared, settings, *, packed=True, include_evidence=Fal
                 saved["report"] = None
             lyric_sync.write_json(snapshot, saved)
             records["timing.performance.json"]["sha256"] = stem_evidence.identity(snapshot)
-        stem_rows = list((prepared.get("evidence") or {}).get("sources", {}).values())
-        if not stem_rows and ffprobe:
-            stem_rows, _ = stem_evidence.sources(master, "automatic", ffprobe)
-        companions = prepared.get("companions") or {}
-        vocal = companions.get("vocals")
-        if vocal and not any(Path(s["path"]).resolve() == Path(vocal).resolve() for s in stem_rows):
-            used = {s["id"] for s in stem_rows}
-            if "isolated-vocals" not in used:
-                stem_rows.append({"id": "isolated-vocals", "role": "vocals",
-                                  "origin": "separated" if prepared.get("separatedVocal") else "supplied",
-                                  "path": vocal, "offsetUs": 0})
+        vocal = (prepared.get("companions") or {}).get("vocals")
         stems = []
         for source in stem_rows:
             ident = source["id"]
@@ -261,6 +294,15 @@ def create(destination, prepared, settings, *, packed=True, include_evidence=Fal
                 if Path(original).resolve() == Path(vocal).resolve() and entry["offsetUs"] == 0:
                     records["vocals"] = dict(records[entry["asset"]])
                     break
+        if settings.get("director") and (direction := prepared.get("_directionSnapshot")):
+            plan = destination/"Direction.json"
+            lyric_sync.write_json(plan,direction)
+            records["direction"] = {"path":plan.name,"external":False,"editable":False,
+                                    "sha256":stem_evidence.identity(plan)}
+        if document:
+            saved = prepared_song.embed(document, destination / prepared_song.FOLDER, origins)
+            records[prepared_song.ASSET] = {"path": saved.relative_to(destination).as_posix(), "external": False, "editable": False,
+                                            "sha256": stem_evidence.identity(saved)}
         data = {"format": "protoke-project", "version": VERSION,
                 "mode": "portable" if packed else "referenced", "assets": records,
                 "settings": {key: value for key, value in settings.items() if key not in SETTING_EXCLUSIONS},

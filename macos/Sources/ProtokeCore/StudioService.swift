@@ -7,6 +7,8 @@ public final class StudioService: Sendable {
     private let input: FileHandle
     private let directory: URL
 
+    public var isRunning: Bool { process.isRunning }
+
     private init(api: StudioAPI, process: Process, input: FileHandle, directory: URL) {
         self.api = api
         self.process = process

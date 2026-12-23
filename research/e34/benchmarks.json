@@ -1,0 +1,676 @@
+{
+ "pass": "E34",
+ "increments": [
+  {
+   "pass": "E34 increment 1",
+   "voice": {
+    "song": "Maybe One More",
+    "runs": 3,
+    "statistic": "median",
+    "python": {
+     "measureSeconds": 0.441,
+     "tempoSeconds": 0.187
+    },
+    "native": {
+     "measureSeconds": 0.573,
+     "tempoSeconds": 0.188
+    }
+   },
+   "parity": {
+    "timelinesStructuresFeatures": [
+     768,
+     768
+    ],
+    "syntheticFinalApp": [
+     400,
+     400
+    ],
+    "audio": [
+     84,
+     87
+    ]
+   },
+   "checks": {
+    "python": {
+     "run": 387,
+     "skipped": 1,
+     "failed": 0
+    },
+    "swiftFailed": 0,
+    "visualBaseline": [
+     45,
+     45
+    ],
+    "packagedHealth": [
+     7,
+     7
+    ],
+    "privatePathFindings": 22,
+    "pilotSHA256": "fbf2e3aa00da2d9abc8ac55b7be00ba59f711df2c2469f9e12aa2a8cb17adcba"
+   },
+   "appExport": {
+    "frames": 420,
+    "videoSeconds": 7.0,
+    "audioSeconds": 7.0
+   }
+  },
+  {
+   "pass": "E34 increment 2",
+   "recognition": {
+    "runtime": "mlx-swift 0.32.3",
+    "python": "parakeet-mlx 0.8.1, mlx 0.32.5",
+    "runsPerSong": 1,
+    "includesLoading": true,
+    "words": 3311,
+    "songsIdentical": 9,
+    "songs": [
+     {
+      "song": "02-o-come--save-me-lead",
+      "seconds": 85.0,
+      "words": 172,
+      "nativeWords": 172,
+      "wordsIdentical": true,
+      "textIdentical": true,
+      "joinedIdentical": true,
+      "sectionsIdentical": 2,
+      "sections": 2,
+      "nativeSections": 2,
+      "pythonSeconds": 5.28,
+      "nativeSeconds": 3.7,
+      "pythonPeakMiB": 3770,
+      "nativePeakMiB": 2919
+     },
+     {
+      "song": "05-verdict-garbage-master",
+      "seconds": 85.0,
+      "words": 212,
+      "nativeWords": 212,
+      "wordsIdentical": true,
+      "textIdentical": true,
+      "joinedIdentical": true,
+      "sectionsIdentical": 2,
+      "sections": 2,
+      "nativeSections": 2,
+      "pythonSeconds": 4.75,
+      "nativeSeconds": 3.85,
+      "pythonPeakMiB": 3773,
+      "nativePeakMiB": 2895
+     },
+     {
+      "song": "08-the-courtesy-forecast-master",
+      "seconds": 85.0,
+      "words": 217,
+      "nativeWords": 217,
+      "wordsIdentical": true,
+      "textIdentical": true,
+      "joinedIdentical": true,
+      "sectionsIdentical": 2,
+      "sections": 2,
+      "nativeSections": 2,
+      "pythonSeconds": 4.29,
+      "nativeSeconds": 3.78,
+      "pythonPeakMiB": 3778,
+      "nativePeakMiB": 2912
+     },
+     {
+      "song": "mom-Maybe One More",
+      "seconds": 243.4,
+      "words": 194,
+      "nativeWords": 194,
+      "wordsIdentical": true,
+      "textIdentical": true,
+      "joinedIdentical": true,
+      "sectionsIdentical": 5,
+      "sections": 5,
+      "nativeSections": 5,
+      "pythonSeconds": 11.84,
+      "nativeSeconds": 8.27,
+      "pythonPeakMiB": 4025,
+      "nativePeakMiB": 2951
+     },
+     {
+      "song": "studio-fixture-Pilot performance",
+      "seconds": 7.0,
+      "words": 31,
+      "nativeWords": 31,
+      "wordsIdentical": true,
+      "textIdentical": true,
+      "joinedIdentical": true,
+      "sectionsIdentical": 1,
+      "sections": 1,
+      "nativeSections": 1,
+      "pythonSeconds": 2.14,
+      "nativeSeconds": 1.23,
+      "pythonPeakMiB": 2191,
+      "nativePeakMiB": 1928
+     },
+     {
+      "song": "vocals-Always-3e5a54827b39ba16",
+      "seconds": 294.8,
+      "words": 423,
+      "nativeWords": 423,
+      "wordsIdentical": false,
+      "textIdentical": true,
+      "joinedIdentical": false,
+      "sectionsIdentical": 5,
+      "sections": 6,
+      "nativeSections": 6,
+      "pythonSeconds": 19.19,
+      "nativeSeconds": 10.16,
+      "pythonPeakMiB": 4009,
+      "nativePeakMiB": 2948
+     },
+     {
+      "song": "vocals-Burning Back Alive-18cb511bba62c288",
+      "seconds": 286.4,
+      "words": 663,
+      "nativeWords": 663,
+      "wordsIdentical": true,
+      "textIdentical": true,
+      "joinedIdentical": true,
+      "sectionsIdentical": 6,
+      "sections": 6,
+      "nativeSections": 6,
+      "pythonSeconds": 12.72,
+      "nativeSeconds": 11.51,
+      "pythonPeakMiB": 3813,
+      "nativePeakMiB": 2946
+     },
+     {
+      "song": "vocals-Down The Wire-3f50b51e14958154",
+      "seconds": 308.4,
+      "words": 480,
+      "nativeWords": 480,
+      "wordsIdentical": true,
+      "textIdentical": true,
+      "joinedIdentical": true,
+      "sectionsIdentical": 5,
+      "sections": 6,
+      "nativeSections": 6,
+      "pythonSeconds": 12.27,
+      "nativeSeconds": 10.57,
+      "pythonPeakMiB": 4310,
+      "nativePeakMiB": 2984
+     },
+     {
+      "song": "vocals-I-There-8923e4328a967947",
+      "seconds": 318.4,
+      "words": 611,
+      "nativeWords": 611,
+      "wordsIdentical": true,
+      "textIdentical": true,
+      "joinedIdentical": true,
+      "sectionsIdentical": 7,
+      "sections": 7,
+      "nativeSections": 7,
+      "pythonSeconds": 14.52,
+      "nativeSeconds": 12.49,
+      "pythonPeakMiB": 4608,
+      "nativePeakMiB": 2988
+     },
+     {
+      "song": "vocals-Karubi Birthday-3750324475dcebe1",
+      "seconds": 205.9,
+      "words": 308,
+      "nativeWords": 308,
+      "wordsIdentical": true,
+      "textIdentical": true,
+      "joinedIdentical": true,
+      "sectionsIdentical": 4,
+      "sections": 4,
+      "nativeSections": 4,
+      "pythonSeconds": 9.4,
+      "nativeSeconds": 7.38,
+      "pythonPeakMiB": 4320,
+      "nativePeakMiB": 2933
+     }
+    ]
+   },
+   "nearTies": [
+    {
+     "song": "Always",
+     "margin": 0.000104,
+     "sectionMedianMargin": 3.47
+    },
+    {
+     "song": "Down The Wire",
+     "margin": 0.00178,
+     "sectionMedianMargin": 4.35
+    }
+   ],
+   "sectionAgainstPython": {
+    "featuresMaxDifference": 1.07e-06,
+    "encoderMaxDifference": 3.1e-06
+   },
+   "checks": {
+    "python": {
+     "run": 406,
+     "skipped": 1,
+     "failed": 0
+    },
+    "swift": {
+     "run": 99,
+     "failed": 0
+    },
+    "visualBaseline": [
+     45,
+     45
+    ],
+    "packagedHealth": [
+     9,
+     9
+    ],
+    "privatePathFindings": 22,
+    "pilotSHA256": "fbf2e3aa00da2d9abc8ac55b7be00ba59f711df2c2469f9e12aa2a8cb17adcba"
+   }
+  },
+  {
+   "pass": "E34 increment 3: native model store",
+   "store": {
+    "models": 4,
+    "check": [
+     11,
+     11
+    ],
+    "speechModelBytes": 2471596080,
+    "speechModelInstallSecondsFromLocalServer": 14.5,
+    "statusSeconds": 0.02
+   },
+   "appCheck": {
+    "stoppedAtBytes": 672137216,
+    "resumedAtBytes": 672137216,
+    "source": "local server"
+   },
+   "reviews": {
+    "rounds": 4,
+    "confirmed": [
+     21,
+     6,
+     7,
+     3
+    ]
+   },
+   "checks": {
+    "python": {
+     "run": 431,
+     "skipped": 1,
+     "failed": 0
+    },
+    "swift": {
+     "run": 115,
+     "failed": 0
+    },
+    "visualBaseline": [
+     45,
+     45
+    ],
+    "packagedHealth": [
+     9,
+     9
+    ],
+    "privatePathFindings": 22,
+    "pilotSHA256": "fbf2e3aa00da2d9abc8ac55b7be00ba59f711df2c2469f9e12aa2a8cb17adcba"
+   }
+  },
+  {
+   "pass": "E34 increment 4",
+   "name": "native backend and start-up without Python",
+   "windowReadySeconds": [
+    0.8,
+    1.6
+   ],
+   "studioOracle": "identical",
+   "nativeOnly": [
+    33,
+    33
+   ],
+   "exports": {
+    "Maybe One More": {
+     "frames": 14603,
+     "videoSeconds": 243.371667,
+     "audioSeconds": 243.371292
+    },
+    "Pilot performance": {
+     "frames": 420,
+     "videoSeconds": 7.0,
+     "audioSeconds": 7.0
+    }
+   },
+   "helperRequalification": {
+    "signature": "ad-hoc, hardened runtime",
+    "helperSHA256": "dda3dea06b9563d1a4b5b906f24b44b7935ce3565ea9d786d8116337e865fb33",
+    "programSHA256": "5d5c8724009eb8433cd408cfc5cda3a7daeb402a2f4747b8b1878c31f927c8c9",
+    "status": "qualified"
+   },
+   "checks": {
+    "python": {
+     "run": 442,
+     "skipped": 1,
+     "failed": 0
+    },
+    "swiftTesting": {
+     "run": 113,
+     "failed": 0
+    },
+    "mlx": {
+     "run": 3,
+     "failed": 0
+    },
+    "visualBaseline": [
+     45,
+     45
+    ],
+    "packagedHealth": [
+     9,
+     9
+    ],
+    "modelStore": [
+     11,
+     11
+    ],
+    "privatePathFindings": 22,
+    "pilotSHA256": "fbf2e3aa00da2d9abc8ac55b7be00ba59f711df2c2469f9e12aa2a8cb17adcba"
+   }
+  },
+  {
+   "pass": "E34 increment 5",
+   "projectSaving": {
+    "madeUp": [
+     1000,
+     0
+    ],
+    "refusedByBoth": 37,
+    "real": [
+     64,
+     0
+    ],
+    "relinksDifferent": 0
+   },
+   "checks": {
+    "python": {
+     "run": 443,
+     "skipped": 1,
+     "failed": 0
+    },
+    "swiftTesting": {
+     "run": 117,
+     "failed": 0
+    },
+    "nativeOnly": [
+     33,
+     33
+    ],
+    "visualBaseline": [
+     45,
+     45
+    ],
+    "packagedHealth": [
+     9,
+     9
+    ],
+    "privatePathFindings": 22,
+    "pilotSHA256": "fbf2e3aa00da2d9abc8ac55b7be00ba59f711df2c2469f9e12aa2a8cb17adcba"
+   }
+  },
+  {
+   "pass": "E34 increment 6",
+   "format": "protoke.prepared-song/1",
+   "parity": {
+    "answersRealSongs": [
+     990,
+     990
+    ],
+    "answersMadeUp": [
+     11880,
+     11880
+    ],
+    "compositions": [
+     105,
+     105
+    ],
+    "sessionAnswers": [
+     1081,
+     1081
+    ],
+    "savedProjects": [
+     714,
+     714
+    ],
+    "motionSongs": [
+     60,
+     60
+    ]
+   },
+   "workflowWithoutPython": [
+    {
+     "song": "O Come, Save Me",
+     "openSeconds": 1.71,
+     "saveSeconds": 0.73,
+     "reopenSeconds": 1.83,
+     "exportSeconds": 97.1,
+     "frames": 18216,
+     "uniqueTimes": 18216,
+     "endsApartMs": 0.0,
+     "peakMB": 475
+    },
+    {
+     "song": "Single File (vocals)",
+     "openSeconds": 1.33,
+     "saveSeconds": 0.47,
+     "reopenSeconds": 1.25,
+     "exportSeconds": 97.2,
+     "frames": 17902,
+     "uniqueTimes": 17902,
+     "endsApartMs": 0.0,
+     "peakMB": 444
+    },
+    {
+     "song": "Verdict Garbage (vocals)",
+     "openSeconds": 1.4,
+     "saveSeconds": 0.58,
+     "reopenSeconds": 1.38,
+     "exportSeconds": 124.5,
+     "frames": 22678,
+     "uniqueTimes": 22678,
+     "endsApartMs": 0.0,
+     "peakMB": 502
+    },
+    {
+     "song": "Maybe One More",
+     "openSeconds": 1.99,
+     "saveSeconds": 0.79,
+     "reopenSeconds": 1.93,
+     "exportSeconds": 81.3,
+     "frames": 14603,
+     "uniqueTimes": 14603,
+     "endsApartMs": 0.0,
+     "peakMB": 423
+    }
+   ],
+   "lyricEditMs": [
+    3,
+    16
+   ],
+   "compatibilityPeakMB": 1002,
+   "fullExportSeconds": {
+    "song": "Maybe One More",
+    "native": 81.61,
+    "python": 83.32,
+    "picturesIdentical": true
+   },
+   "stopSeconds": {
+    "metal": [
+     0.06,
+     0.13
+    ],
+    "compatibility": [
+     0.21,
+     0.74
+    ]
+   },
+   "checks": {
+    "python": {
+     "run": 459,
+     "skipped": 1,
+     "failed": 0
+    },
+    "swift": {
+     "run": 128,
+     "failed": 0
+    },
+    "nativeOnly": [
+     33,
+     33
+    ],
+    "visualBaseline": [
+     45,
+     45
+    ],
+    "privatePathFindings": 22,
+    "pilotSHA256": "fbf2e3aa00da2d9abc8ac55b7be00ba59f711df2c2469f9e12aa2a8cb17adcba"
+   }
+  },
+  {
+   "pass": "E34 increment 7",
+   "newSongPythonForbidden": [
+    {
+     "song": "30 s with vocal stem",
+     "prepareSeconds": 28.0,
+     "metalSeconds": 10.4,
+     "metalFrames": 1800,
+     "compatibilitySeconds": 60.1,
+     "compatibilityFrames": 1800,
+     "peakMiB": 2947
+    },
+    {
+     "song": "25 s without stem",
+     "prepareSeconds": 48.7,
+     "metalSeconds": 9.0,
+     "metalFrames": 1501,
+     "compatibilitySeconds": 51.3,
+     "compatibilityFrames": 1500,
+     "peakMiB": 2440
+    }
+   ],
+   "fullSong": {
+    "song": "Maybe One More",
+    "runs": 1,
+    "coldSeconds": {
+     "python": 111,
+     "native": 134
+    },
+    "editedSeconds": {
+     "python": 6.4,
+     "native": 1.8
+    },
+    "differences": 0
+   },
+   "separation": {
+    "excerpts": 4,
+    "excerptSeconds": 30,
+    "wordsOfRealStem": 209,
+    "matching": {
+     "native": 198,
+     "pythonMDX": 196,
+     "demucs": 192,
+     "fullMix": 187
+    },
+    "agreementDB": [
+     51.4,
+     58.8
+    ],
+    "secondsPer30s": {
+     "native": 20,
+     "pythonMDX": 24.5,
+     "demucs": 12.2
+    },
+    "stopSeconds": 0.1,
+    "movedSongSeconds": 0.3
+   },
+   "checks": {
+    "nativeOnly": [
+     63,
+     63
+    ],
+    "python": {
+     "run": 462,
+     "skipped": 1,
+     "failed": 0
+    },
+    "swiftFailed": 0,
+    "visualBaseline": [
+     45,
+     45
+    ],
+    "privatePathFindings": 22,
+    "pilotSHA256": "fbf2e3aa00da2d9abc8ac55b7be00ba59f711df2c2469f9e12aa2a8cb17adcba"
+   }
+  },
+  {
+   "pass": "E34 increment 8",
+   "appContainsPython": false,
+   "appMB": 180,
+   "mediaToolsMB": 94,
+   "simulatedClean": {
+    "song": {
+     "checks": [
+      50,
+      50
+     ],
+     "prepareSeconds": 35.4,
+     "metalFrames": 1501,
+     "absent": [
+      "phonemes",
+      "pilot"
+     ]
+    },
+    "projectAndBatch": {
+     "checks": [
+      54,
+      54
+     ]
+    },
+    "compatibilityExportEarlierRun": {
+     "frames": 1500,
+     "seconds": 52,
+     "peakMiB": 2900
+    }
+   },
+   "window": {
+    "exportFrames": 1501,
+    "videoSeconds": 25.0,
+    "audioSeconds": 25.000249
+   },
+   "olderProjects": {
+    "opened": 4,
+    "different": 0
+   },
+   "classicLooksIdentical": [
+    33,
+    33
+   ],
+   "checks": {
+    "nativeOnly": [
+     64,
+     64
+    ],
+    "packagedHealth": [
+     8,
+     8
+    ],
+    "python": {
+     "run": 462,
+     "skipped": 1,
+     "failed": 0
+    },
+    "swiftFailed": 0,
+    "visualBaseline": [
+     45,
+     45
+    ],
+    "privatePathFindings": 22,
+    "pilotSHA256": "fbf2e3aa00da2d9abc8ac55b7be00ba59f711df2c2469f9e12aa2a8cb17adcba"
+   }
+  }
+ ]
+}

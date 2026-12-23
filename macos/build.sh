@@ -13,6 +13,18 @@ if ! command -v swift >/dev/null 2>&1 || ! xcrun --find swift >/dev/null 2>&1; t
     exit 1
 fi
 
+if [[ -n "${PROTOKE_MLX_SWIFT:-}" && "$PROTOKE_MLX_SWIFT" != 1 ]]; then
+    # SwiftPM and this script would read a relative path from different folders.
+    PROTOKE_MLX_SWIFT="$(cd "$PROTOKE_MLX_SWIFT" && pwd)"
+    export PROTOKE_MLX_SWIFT
+    # The app reports and caches by this release, so no other may be built in.
+    release=19601207e9a0de51e03ee6ec0c3c5f3784275075
+    if [[ "$(git -C "$PROTOKE_MLX_SWIFT" rev-parse HEAD 2>/dev/null)" != "$release" ]]; then
+        echo "PROTOKE_MLX_SWIFT must be a checkout of MLX Swift 0.32.3 ($release)." >&2
+        exit 1
+    fi
+fi
+
 export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$native/.build/clang-cache}"
 build=(swift build --build-system native --package-path "$native" -c release)
 if [[ -n "${PROTOKE_SWIFT_SCRATCH:-}" ]]; then
@@ -20,32 +32,78 @@ if [[ -n "${PROTOKE_SWIFT_SCRATCH:-}" ]]; then
 fi
 "${build[@]}" --product ProtokeMac
 "${build[@]}" --product protokealign
+"${build[@]}" --product protokepilot
 "${build[@]}" --product protokerender
+"${build[@]}" --product protoke
+if [[ -n "${PROTOKE_MLX_SWIFT:-}" ]]; then
+    "${build[@]}" --product protokehear
+fi
 bin="$("${build[@]}" --show-bin-path)"
 mkdir -p "$native/dist"
 staging="$(mktemp -d "$native/dist/.build.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
 contents="$staging/Protoke.app/Contents"
-backend="$contents/Resources/Backend"
-mkdir -p "$contents/MacOS" "$backend"
+resources="$contents/Resources"
+mkdir -p "$contents/MacOS" "$resources"
 cp "$bin/ProtokeMac" "$contents/MacOS/ProtokeMac"
 cp "$bin/protokealign" "$contents/MacOS/protokealign"
+# Local builds can retain a previously qualified acoustic helper byte for byte.
+cp "${PROTOKE_QUALIFIED_PILOT:-$bin/protokepilot}" "$contents/MacOS/protokepilot"
 cp "$bin/protokerender" "$contents/MacOS/protokerender"
+cp "$bin/protoke" "$contents/MacOS/protoke"
+# Speech recognition, separation and acoustic analysis open this library.
+if [[ -n "${PROTOKE_ONNX_LIBRARY:-}" ]]; then
+    mkdir -p "$contents/Frameworks" "$contents/Resources/Licenses"
+    cp "$PROTOKE_ONNX_LIBRARY" "$contents/Frameworks/libonnxruntime.dylib"
+    chmod 755 "$contents/Frameworks/libonnxruntime.dylib"
+    cp "$native/Sources/COnnxRuntime/LICENSE" "$contents/Resources/Licenses/ONNX-Runtime-LICENSE.txt"
+    codesign --force --sign - "$contents/Frameworks/libonnxruntime.dylib"
+fi
+# FFmpeg, FFprobe and libass from scripts/media_tools.py. Without them the app uses Homebrew's.
+# With them the app contains GPL software, which has conditions of its own when it is passed on.
+if [[ -n "${PROTOKE_MEDIA_TOOLS:-}" ]]; then
+    mkdir -p "$contents/Frameworks" "$resources/Licenses"
+    cp -R "$PROTOKE_MEDIA_TOOLS/Helpers" "$contents/Helpers"
+    cp -R "$PROTOKE_MEDIA_TOOLS/Frameworks/Media" "$contents/Frameworks/Media"
+    cp -R "$PROTOKE_MEDIA_TOOLS/Licenses/Media" "$resources/Licenses/Media"
+    cp "$PROTOKE_MEDIA_TOOLS/media-tools.json" "$resources/media-tools.json"
+    chmod -R u+w "$resources/Licenses/Media"
+fi
+# Speech recognition on Apple silicon's GPU: the tool and MLX's compiled shaders.
+if [[ -n "${PROTOKE_MLX_SWIFT:-}" ]]; then
+    mlx="$PROTOKE_MLX_SWIFT"
+    if [[ "$mlx" == 1 ]]; then
+        mlx="${PROTOKE_SWIFT_SCRATCH:-$native/.build}/checkouts/mlx-swift"
+    fi
+    cp "$bin/protokehear" "$contents/MacOS/protokehear"
+    "$native/mlx-library.sh" "$mlx" "$contents/Resources" >/dev/null
+    codesign --force --sign - "$contents/Resources/mlx-swift_Cmlx.bundle"
+    numerics="$(dirname "$mlx")/swift-numerics"
+    licenses="$contents/Resources/Licenses"
+    mkdir -p "$licenses"
+    cp "$native/Sources/ProtokeMLX/LICENSE-parakeet-mlx.txt" "$licenses/parakeet-mlx-LICENSE.txt"
+    cp "$mlx/LICENSE" "$licenses/MLX-Swift-LICENSE.txt"
+    cp "$mlx/ACKNOWLEDGMENTS.md" "$licenses/MLX-Swift-ACKNOWLEDGMENTS.txt"
+    cp "$mlx/Source/Cmlx/mlx/LICENSE" "$licenses/MLX-LICENSE.txt"
+    cp "$mlx/Source/Cmlx/mlx/ACKNOWLEDGMENTS.md" "$licenses/MLX-ACKNOWLEDGMENTS.txt"
+    cp "$mlx/Source/Cmlx/mlx-c/LICENSE" "$licenses/MLX-C-LICENSE.txt"
+    cp "$mlx/Source/Cmlx/fmt/LICENSE" "$licenses/fmt-LICENSE.txt"
+    cp "$mlx/Source/Cmlx/json/LICENSE.MIT" "$licenses/nlohmann-json-LICENSE.txt"
+    cp "$mlx/Source/Cmlx/metal-cpp/LICENSE.txt" "$licenses/metal-cpp-LICENSE.txt"
+    cp "$numerics/LICENSE.txt" "$licenses/Swift-Numerics-LICENSE.txt"
+    chmod -R u+w "$licenses"
+fi
 if [[ -n "${PROTOKE_PORTABLE_BINARY:-}" ]]; then
     cp "$PROTOKE_PORTABLE_BINARY" "$contents/MacOS/protoke-render"
     codesign --force --sign - "$contents/MacOS/protoke-render"
 fi
 cp "$native/Resources/Protoke.icns" "$contents/Resources/Protoke.icns"
-cp "$root"/*.py "$root/index.html" "$root/requirements.txt" "$root/LICENSE" "$backend/"
-for module in separate transcribe workshop; do
-    mkdir "$backend/$module"
-    cp "$root/$module"/*.py "$backend/$module/"
-done
+cp "$root/LICENSE" "$resources/LICENSE.txt"
 
 revision="$(git -C "$root" rev-parse HEAD 2>/dev/null || true)"
 version="$(awk -F '"' '/^version *=/ {print $2; exit}' "$root/pyproject.toml")"
 printf '{"version":"%s","commit":"%s","variant":"macos-%s"}\n' \
-    "$version" "$revision" "$(uname -m)" > "$backend/build-info.json"
+    "$version" "$revision" "$(uname -m)" > "$resources/build-info.json"
 
 plist="$contents/Info.plist"
 plutil -create xml1 "$plist"
@@ -57,8 +115,8 @@ plutil -insert CFBundleName -string Protoke "$plist"
 plutil -insert CFBundlePackageType -string APPL "$plist"
 plutil -insert LSMinimumSystemVersion -string 14.0 "$plist"
 plutil -insert NSHighResolutionCapable -bool YES "$plist"
+# For a service on this Mac that a developer names in PROTOKE_BACKEND.
 plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$plist"
-plutil -insert ProtokeDevelopmentRoot -string "$root" "$plist"
 codesign --force --sign - "$staging/Protoke.app"
 destination="$native/dist/Protoke.app"
 # Build and sign in staging so a compiler failure leaves the existing app usable.

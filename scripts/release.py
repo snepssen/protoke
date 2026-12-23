@@ -19,12 +19,25 @@ import tomllib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-TARGETS = {
-    "macos-arm64": ("Protoke.app/Contents/MacOS/ProtokeMac", "Protoke.app/Contents/Resources/Backend/app.py"),
-    "macos-x64": ("Protoke.app/Contents/MacOS/ProtokeMac", "Protoke.app/Contents/Resources/Backend/app.py"),
-    "windows-x64": ("App/Protoke.Windows.exe", "App/protoke-render.exe", "Backend/app.py", "Run-Protoke.cmd"),
-    "linux-x64": ("App/ProtokeGTK", "App/protoke-render", "Backend/app.py", "Run-Protoke.sh"),
+#: What recognition on a Mac runs on. The app opens without them, so only a check here notices.
+MAC_RUNTIME = {
+    "macos-arm64": {"PROTOKE_ONNX_LIBRARY": ("Frameworks/libonnxruntime.dylib",),
+                    "PROTOKE_MLX_SWIFT": ("MacOS/protokehear", "Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib")},
+    "macos-x64": {"PROTOKE_ONNX_LIBRARY": ("Frameworks/libonnxruntime.dylib",)},
 }
+MAC_TOOLS = ("ProtokeMac", "protoke", "protokealign", "protokerender")
+ONNX_RUNTIME = "1.24.2"
+TARGETS = {
+    "macos-arm64": ("Protoke.app/Contents/MacOS/ProtokeMac", "Protoke.app/Contents/Resources/build-info.json"),
+    "macos-x64": ("Protoke.app/Contents/MacOS/ProtokeMac", "Protoke.app/Contents/Resources/build-info.json"),
+    "windows-x64": ("App/Protoke.Windows.exe", "App/protoke.exe", "App/protokealign.exe", "App/protoke-render.exe", "App/swiftCore.dll", "App/Foundation.dll",
+                    "App/build-info.json", "lib/onnxruntime.dll", "Licenses/onnxruntime/LICENSE", "Licenses/onnxruntime/ThirdPartyNotices.txt",
+                    "Licenses/dotnet/LICENSE.txt", "Licenses/dotnet/ThirdPartyNotices.txt", "SWIFT-LICENSE.txt", "Run-Protoke.cmd"),
+    **{target: ("App/ProtokeGTK", "App/protoke", "App/protokealign", "App/protoke-render", "App/build-info.json", "lib/libonnxruntime.so",
+                "Licenses/onnxruntime/LICENSE", "Licenses/onnxruntime/ThirdPartyNotices.txt", "Run-Protoke.sh") for target in ("linux-x64", "linux-arm64")},
+}
+#: What a release needs. Linux on ARM builds too, and is not published until it has a runner.
+PUBLISHED = tuple(target for target in TARGETS if target != "linux-arm64")
 COMMON = {"LICENSE", "THIRD-PARTY-NOTICES.md", "GETTING-STARTED.md", "BUILD.json", "sbom.cdx.json"}
 MEDIA = {".onnx", ".safetensors", ".pt", ".pth", ".ckpt", ".wav", ".mp3", ".mp4", ".woff", ".woff2"}
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\Z")
@@ -48,21 +61,6 @@ def name(target):
     return f"Protoke-{version()}-{target}.{ext}"
 
 
-def copy_backend(dest, variant=None):
-    dest.mkdir()
-    for path in sorted(ROOT.glob("*.py")):
-        shutil.copy2(path, dest / path.name)
-    for filename in ("index.html", "requirements.txt", "LICENSE"):
-        shutil.copy2(ROOT / filename, dest / filename)
-    for module in ("separate", "transcribe", "workshop"):
-        directory = dest / module
-        directory.mkdir()
-        for source in sorted((ROOT / module).glob("*.py")):
-            shutil.copy2(source, directory / source.name)
-    if variant:
-        write_json(dest / "build-info.json", {"version": version(), "commit": get_revision(), "variant": variant})
-
-
 def write_text(path, data):
     path.write_text(data, encoding="utf-8")
 
@@ -84,27 +82,73 @@ def platform_checks(target):
         raise ValueError(f"Build {target} on its native runner. Current host is {platform.system()} {machine}.")
 
 
-def macos(stage):
+def require_runtime(contents, target):
+    """Stop a release that lacks a tool or a native inference library."""
+    missing = [f"MacOS/{tool}" for tool in MAC_TOOLS if not os.access(contents / "MacOS" / tool, os.X_OK)]
+    for setting, files in MAC_RUNTIME[target].items():
+        if absent := [name for name in files if not (contents / name).is_file()]:
+            missing.append(f"{' and '.join(absent)} (set {setting})")
+    if missing:
+        raise ValueError("This build is not complete enough to release. Missing: " + "; ".join(missing) + ".")
+    # The bundled library, not the one named for the build.
+    clean = {key: value for key, value in os.environ.items() if key != "PROTOKE_ONNX_LIBRARY"}
+    found = json.loads(run(contents / "MacOS/protoke", "runtime", capture=True, env=clean))
+    if found.get("version") != ONNX_RUNTIME:
+        raise ValueError(f"The app needs ONNX Runtime {ONNX_RUNTIME} and found {found.get('version') or 'none that opens'}.")
+
+
+def acoustic_pilot(app, signature):
+    """What this release may say about the acoustic pilot. See scripts/pilot_release.py.
+
+    An ad-hoc release keeps the qualified helper as it is, so its seal holds.
+    Any other signature changes the helper, which is then qualified again. A
+    helper that is not qualified is not shipped."""
+    import pilot_release
+
+    helper, qualified = app / "Contents/MacOS/protokepilot", os.getenv("PROTOKE_QUALIFIED_PILOT")
+    if not helper.exists():
+        return {"status": "not included"}
+    if signature == "ad-hoc":
+        if digest(helper) != pilot_release.QUALIFIED_HELPER:
+            raise ValueError("The acoustic helper in this app is not the qualified one.")
+        return {"status": "qualified", "helperSHA256": digest(helper), "programSHA256": pilot_release.program_digest(helper)}
+    # Its reports and models hold private recordings and weights: never beside the archive that is published.
+    work = os.getenv("PROTOKE_PILOT_QUALIFICATION")
+    if not work:
+        raise ValueError("Set PROTOKE_PILOT_QUALIFICATION to an empty private folder for the qualification of the signed helper.")
+    return pilot_release.qualify(app, Path(qualified), Path(work) / "work", Path(work) / "models")
+
+
+def macos(stage, target):
     identity = os.getenv("PROTOKE_CODESIGN_IDENTITY", "-")
     profile = os.getenv("PROTOKE_NOTARY_PROFILE")
     if profile and identity == "-":
         raise ValueError("Notarization requires a Developer ID signing identity.")
-    # Standard archives keep the acoustic runtime optional.
-    env = dict(os.environ)
-    env.pop("PROTOKE_ONNX_PACKAGE", None)
-    run("bash", "macos/build.sh", env=env)
+    run("bash", "macos/build.sh")
     app = stage / "Protoke.app"
     run("ditto", ROOT / "macos/dist/Protoke.app", app)
     plist = app / "Contents/Info.plist"
-    run("plutil", "-remove", "ProtokeDevelopmentRoot", plist)
     run("plutil", "-insert", "CFBundleShortVersionString", "-string", version(), plist)
     run("plutil", "-insert", "CFBundleVersion", "-string", version(), plist)
     opts = ["--options", "runtime", "--timestamp"] if identity != "-" else []
-    for executable in sorted((app / "Contents/MacOS").iterdir()):
-        run("codesign", "--force", "--sign", identity, *opts, executable)
+    # Inside out. The hardened runtime refuses a library that another identity signed.
+    contents = app / "Contents"
+    require_runtime(contents, target)
+    pilot = contents / "MacOS/protokepilot"
+    if not os.getenv("PROTOKE_QUALIFIED_PILOT"):
+        # The app then says that this build has no acoustic pilot.
+        print("No qualified acoustic helper was given (PROTOKE_QUALIFIED_PILOT), so this release leaves the pilot out.")
+        pilot.unlink()
+    for code in (*sorted(contents.glob("Frameworks/**/*.dylib")), *sorted(contents.glob("Helpers/*")), *sorted(contents.glob("Resources/*.bundle")),
+                 *sorted((contents / "MacOS").iterdir())):
+        if code == pilot and identity == "-":
+            continue                # its own ad-hoc signature is part of what was qualified
+        run("codesign", "--force", "--sign", identity, *opts, code)
     run("codesign", "--force", "--sign", identity, *opts, app)
     run("codesign", "--verify", "--deep", "--strict", app)
+    require_runtime(contents, target)          # the signed library must still open
     signature = "ad-hoc" if identity == "-" else "developer-id"
+    qualification = acoustic_pilot(app, signature)
     if profile:
         with tempfile.TemporaryDirectory() as work:
             submission = Path(work) / "notarization.zip"
@@ -113,7 +157,7 @@ def macos(stage):
         run("xcrun", "stapler", "staple", app)
         run("xcrun", "stapler", "validate", app)
         signature = "developer-id-notarized"
-    return signature, run("swift", "--version", capture=True)
+    return signature, run("swift", "--version", capture=True), {"acousticPilot": qualification}
 
 
 def bundle_portable_renderer(stage):
@@ -133,47 +177,137 @@ def bundle_portable_renderer(stage):
     shutil.copy2(ROOT / "portable/Cargo.lock", stage / "PORTABLE-CARGO.lock")
 
 
-def windows(stage):
-    copy_backend(stage / "Backend", "windows-x64")
+CRATE_PLATFORMS = {"windows-x64": "x86_64-pc-windows-msvc", "linux-x64": "x86_64-unknown-linux-gnu", "linux-arm64": "aarch64-unknown-linux-gnu"}
+LICENCE_FILE = re.compile(r"(?:licen[cs]e|copying|unlicense|notice)", re.IGNORECASE)
+
+
+def crate_notices(stage, target):
+    """The licence texts of every crate inside the portable renderer, and its entries for the inventory."""
+    found = json.loads(run("cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", CRATE_PLATFORMS[target],
+                           "--manifest-path", ROOT / "portable/Cargo.toml", capture=True))
+    needs = {node["id"]: [dep["pkg"] for dep in node["deps"] if any(kind["kind"] is None for kind in dep["dep_kinds"])]
+             for node in found["resolve"]["nodes"]}
+    waiting, used = [found["resolve"]["root"]], set()
+    while waiting:
+        if (crate := waiting.pop()) not in used:
+            used.add(crate)
+            waiting.extend(needs[crate])
+    crates = sorted((crate for crate in found["packages"] if crate["id"] in used and crate["source"]), key=lambda crate: (crate["name"], crate["version"]))
+    texts = {crate["id"]: sorted(file for file in Path(crate["manifest_path"]).parent.iterdir() if file.is_file() and LICENCE_FILE.match(file.name))
+             for crate in crates}
+    # The Apache licence is the same text everywhere, so it can stand in for a crate that names it without including it.
+    apache = next(file for files in texts.values() for file in files if "apache" in file.name.lower())
+    place, listed = stage / "Licenses/rust", []
+    for crate in crates:
+        label, licence = f"{crate['name']}-{crate['version']}", crate["license"]
+        files = texts[crate["id"]]
+        if not files and "Apache-2.0" in (licence or ""):
+            files = [apache]
+        if not licence or not files and "CC0-1.0" not in licence:
+            raise ValueError(f"The licence of the crate {label} is not clear. Check it before releasing.")
+        for file in files:
+            (place / label).mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(file, place / label / file.name)
+        listed.append({"type": "library", "name": crate["name"], "version": crate["version"], "licenses": [{"expression": licence.replace("/", " OR ")}]})
+    return listed
+
+
+def dotnet_notices(stage):
+    """Microsoft's own notices for the runtime inside the package."""
+    sdks = run("dotnet", "--list-sdks", capture=True).splitlines()
+    home = Path(re.fullmatch(r"\S+ \[(.+)\]", sdks[-1].strip())[1]).parent
+    place = stage / "Licenses/dotnet"
+    place.mkdir(parents=True)
+    for notice in ("LICENSE.txt", "ThirdPartyNotices.txt"):
+        shutil.copyfile(home / notice, place / notice)
+
+
+def swift_runtime():
+    """The folder with Swift's own libraries, which its installer puts on PATH."""
+    for folder in os.environ["PATH"].split(os.pathsep):
+        if folder and (Path(folder) / "swiftCore.dll").is_file():
+            return Path(folder)
+    raise ValueError("Swift's runtime libraries are not on PATH.")
+
+
+def windows(stage, target):
+    app = stage / "App"
     run("dotnet", "publish", ROOT / "windows/Protoke.Windows/Protoke.Windows.csproj",
-        "-c", "Release", "-r", "win-x64", "--self-contained", "false",
-        "-p:Version=" + version(), "-o", stage / "App")
+        "-c", "Release", "-r", "win-x64", "--self-contained", "true", "-p:Version=" + version(), "-o", app)
+    opts = ["swift", "build", "--package-path", ROOT / "macos", "-c", "release"]
+    for program in ("protoke", "protokealign"):                       # the window looks for the tools beside itself
+        run(*opts, "--product", program)
+    built = Path(run(*opts, "--show-bin-path", capture=True))
+    for program in ("protoke.exe", "protokealign.exe"):
+        shutil.copy2(built / program, app / program)
+    for part in sorted(swift_runtime().glob("*.dll")):
+        if not (app / part.name).exists():
+            shutil.copy2(part, app / part.name)
     bundle_portable_renderer(stage)
-    write_text(stage / "Run-Protoke.cmd",
-               '@echo off\nsetlocal\nset "PROTOKE_BACKEND=%~dp0Backend"\n"%~dp0App\\Protoke.Windows.exe" %*\n')
+    bundle_onnx(stage, stage / "lib/onnxruntime.dll", app / "protoke.exe")
+    dotnet_notices(stage)
+    write_json(app / "build-info.json", {"version": version(), "commit": get_revision(), "variant": target})
+    write_text(stage / "Run-Protoke.cmd", '@echo off\nstart "" "%~dp0App\\Protoke.Windows.exe" %*\n')
+    shutil.copy2(ROOT / "release/SWIFT-LICENSE.txt", stage / "SWIFT-LICENSE.txt")
     thumbprint = os.getenv("PROTOKE_AUTHENTICODE_THUMBPRINT")
     if thumbprint:
+        own = [app / name for name in ("Protoke.Windows.exe", "protoke.exe", "protokealign.exe", "protoke-render.exe")]
         run("signtool", "sign", "/sha1", thumbprint, "/fd", "SHA256", "/tr",
-            "http://timestamp.digicert.com", "/td", "SHA256", stage / "App/Protoke.Windows.exe")
-        run("signtool", "verify", "/pa", stage / "App/Protoke.Windows.exe")
-    return "authenticode" if thumbprint else "unsigned", run("dotnet", "--version", capture=True)
+            "http://timestamp.digicert.com", "/td", "SHA256", *own)
+        run("signtool", "verify", "/pa", *own)
+    tools = run("swift", "--version", capture=True) + "\n.NET " + run("dotnet", "--version", capture=True)
+    return "authenticode" if thumbprint else "unsigned", tools, {}
 
 
-def linux(stage):
+def bundle_onnx(stage, place, tool):
+    """The inference library and its notices, from scripts/fetch_runtime.py. The bundled tool must open it."""
+    named = os.getenv("PROTOKE_ONNX_LIBRARY")
+    if not named or not Path(named).is_file():
+        raise ValueError("Set PROTOKE_ONNX_LIBRARY to the library that scripts/fetch_runtime.py prints.")
+    place.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(named, place)
+    place.chmod(0o755)
+    licences = stage / "Licenses/onnxruntime"
+    licences.mkdir(parents=True)
+    for notice in ("LICENSE", "ThirdPartyNotices.txt"):
+        shutil.copyfile(Path(named).with_name(notice), licences / notice)
+    clean = {key: value for key, value in os.environ.items() if key != "PROTOKE_ONNX_LIBRARY"}
+    found = json.loads(run(tool, "runtime", capture=True, env=clean))
+    if found.get("version") != ONNX_RUNTIME:
+        raise ValueError(f"This package needs ONNX Runtime {ONNX_RUNTIME} and found {found.get('version') or 'none that opens'}.")
+
+
+def linux(stage, target):
     for query in (("--atleast-version=4.4", "gtk4"), ("--exists", "gstreamer-1.0", "libcurl")):
         run("pkg-config", *query)
     opts = ["swift", "build", "--package-path", ROOT / "linux", "-c", "release", "--static-swift-stdlib"]
-    run(*opts, "--product", "ProtokeGTK")
-    bin_path = Path(run(*opts, "--show-bin-path", capture=True)) / "ProtokeGTK"
-    shared = run("ldd", bin_path, capture=True)
-    if "libswift" in shared or "not found" in shared:
-        raise ValueError(f"The Linux binary has a shared Swift runtime or a missing library:\n{shared}")
+    built = Path(run(*opts, "--show-bin-path", capture=True))
     (stage / "App").mkdir()
-    shutil.copy2(bin_path, stage / "App/ProtokeGTK")
+    for program in ("protoke", "protokealign", "ProtokeGTK"):          # the window looks for the tools beside itself
+        run(*opts, "--product", program)
+        shared = run("ldd", built / program, capture=True)
+        if "libswift" in shared or "not found" in shared:
+            raise ValueError(f"{program} has a shared Swift runtime or a missing library:\n{shared}")
+        shutil.copy2(built / program, stage / "App" / program)
     bundle_portable_renderer(stage)
-    copy_backend(stage / "Backend", "linux-" + platform.machine())
+    bundle_onnx(stage, stage / "lib/libonnxruntime.so", stage / "App/protoke")
+    write_json(stage / "App/build-info.json", {"version": version(), "commit": get_revision(), "variant": target})
     write_text(stage / "Run-Protoke.sh", """#!/bin/sh
 set -eu
 here="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
-export PROTOKE_BACKEND="$here/Backend"
 exec "$here/App/ProtokeGTK" "$@"
 """)
     (stage / "Run-Protoke.sh").chmod(0o755)
     shutil.copy2(ROOT / "release/SWIFT-LICENSE.txt", stage / "SWIFT-LICENSE.txt")
-    return "unsigned", run("swift", "--version", capture=True)
+    return "unsigned", run("swift", "--version", capture=True), {}
 
 
-def shell_notices(stage, target, signature, tools):
+def library(name, licence, release=None):
+    return {"type": "library", "name": name, **({"version": release} if release else {}),
+            "licenses": [{"license": {"id": licence}}]}
+
+
+def shell_notices(stage, target, signature, tools, facts):
     shutil.copy2(ROOT / "LICENSE", stage / "LICENSE")
     shutil.copy2(ROOT / "release/THIRD-PARTY-NOTICES.md", stage / "THIRD-PARTY-NOTICES.md")
     guide = (ROOT / "release/GETTING-STARTED.md").read_text(encoding="utf-8")
@@ -181,25 +315,37 @@ def shell_notices(stage, target, signature, tools):
     (stage / "docs").mkdir()
     for document in ("support.md", "project-portability.md", "hardware-qualification.md"):
         shutil.copy2(ROOT / "docs" / document, stage / "docs" / document)
-    bundled = [{"type": "library", "name": "Protoke Python render service", "version": version(),
-                "licenses": [{"license": {"id": "MIT"}}]}]
-    if target.startswith("linux"):
+    mac = target.startswith("macos")
+    bundled = []
+    if target.startswith("windows"):
+        bundled.append(library(".NET Desktop Runtime", "MIT", tools.rsplit(" ", 1)[-1]))
+    if not mac:
         bundled.append({"type": "library", "name": "Swift runtime and standard library",
                         "version": tools.splitlines()[0],
                         "licenses": [{"license": {"name": "Apache 2.0 with Swift runtime exception"}}]})
+    contents = stage / "Protoke.app/Contents"
+    if (contents / "Frameworks/libonnxruntime.dylib").is_file() or (stage / "Licenses/onnxruntime").is_dir():
+        bundled.append(library("ONNX Runtime", "MIT", ONNX_RUNTIME))
+    if (tools_inside := contents / "Resources/media-tools.json").is_file():
+        # FFmpeg with x264 is GPL software: whoever passes this archive on must offer its source.
+        bundled.extend(library(part, "see Resources/Licenses/Media", number)
+                       for part, number in json.loads(tools_inside.read_text())["parts"].items())
+    if (contents / "MacOS/protokehear").is_file():
+        bundled.extend([library("MLX Swift", "MIT", "0.32.3"), library("MLX", "MIT"), library("MLX C", "MIT"),
+                        library("fmt", "MIT"), library("JSON for Modern C++", "MIT"), library("metal-cpp", "Apache-2.0"),
+                        library("Swift Numerics", "Apache-2.0"), library("parakeet-mlx (ported)", "Apache-2.0", "0.8.1")])
     ffmpeg = run(sys.executable, "-c", "import platform_support; print(platform_support.find_ffmpeg() or '')",
                  capture=True)
     build = {"version": version(), "revision": get_revision(), "target": target, "signing": signature,
              "toolchain": tools, "python": platform.python_version(),
              "ffmpeg": run(ffmpeg, "-version", capture=True).splitlines()[0] if ffmpeg else None,
-             "externalRuntime": ["Python >=3.10", "FFmpeg with libass and libx264", "FFprobe"]}
+             "externalRuntime": ["FFmpeg with libass and libx264", "FFprobe",
+                                 *(("libass",) if mac else ()), "eSpeak NG (optional: sounds inside words)"], **facts}
+    if (contents / "Resources/media-tools.json").is_file():
+        build["externalRuntime"] = ["eSpeak NG (optional: sounds inside words)"]
     if target.startswith(("windows", "linux")):
         build["externalRuntime"].append("Optional GPU path: system libass, graphics loader and a supported driver")
-        lock = tomllib.loads((ROOT / "portable/Cargo.lock").read_text(encoding="utf-8"))
-        bundled.extend({"type": "library", "name": item["name"], "version": item["version"]}
-                       for item in lock["package"] if "source" in item)
-    if target.startswith("windows"):
-        build["externalRuntime"].append(".NET 10 Desktop Runtime")
+        bundled.extend(crate_notices(stage, target))
     if target.startswith("linux"):
         build["externalRuntime"].extend(["GTK >=4.4", "GStreamer 1.0 and playback plugins", "libcurl"])
         build["platformLibraries"] = {p: run("pkg-config", "--modversion", p, capture=True)
@@ -221,8 +367,8 @@ def build(target, output):
         stage = Path(work) / "Protoke"
         stage.mkdir()
         signatures = {"macos": macos, "windows": windows, "linux": linux}
-        signature, tools = signatures[target.split("-")[0]](stage)
-        shell_notices(stage, target, signature, tools)
+        signature, tools, facts = signatures[target.split("-")[0]](stage, target)
+        shell_notices(stage, target, signature, tools, facts)
         with tempfile.TemporaryDirectory(dir=output) as staging:
             draft = Path(staging) / artifact.name
             if target.startswith("macos"):
@@ -275,7 +421,7 @@ def verify(artifact, target):
                 raise ValueError("Unexpected special file in archive.")
             entries = archive_entries(((m.name, m.isdir()) for m in members), target)
             metadata = json.load(archive.extractfile("Protoke/BUILD.json"))
-            for entry in ("Run-Protoke.sh", "App/ProtokeGTK"):
+            for entry in ("Run-Protoke.sh", "App/ProtokeGTK", "App/protoke", "App/protokealign", "App/protoke-render"):
                 if not archive.getmember("Protoke/" + entry).mode & stat.S_IXUSR:
                     raise ValueError(f"{entry} must be executable.")
     else:
@@ -287,11 +433,31 @@ def verify(artifact, target):
             if corrupt := archive.testzip():
                 raise ValueError(f"Corrupt archive member: {corrupt}")
             metadata = json.loads(archive.read("Protoke/BUILD.json"))
+            if target.startswith("macos"):
+                verify_mac(archive, entries, metadata, target)
+    if private := sorted(entry for entry in entries if "pilot" in PurePosixPath(entry).name.lower() and not target.startswith("macos")):
+        raise ValueError(f"The experimental pilot is not for release: {private}")
+    if not target.startswith("macos") and not any(entry.startswith("Protoke/Licenses/rust/") for entry in entries):
+        raise ValueError("The archive lacks the licences of the portable renderer's crates.")
+    if python := sorted(entry for entry in entries if entry.endswith(".py")):
+        raise ValueError(f"This package must not contain Python: {python[:3]}")
     if missing := {"Protoke/" + p for p in requirements} - entries:
         raise ValueError(f"Incomplete archive: {sorted(missing)}")
     if metadata["target"] != target or metadata["version"] != version():
         raise ValueError("Build metadata does not match the target or version.")
     return metadata
+
+
+def verify_mac(archive, entries, metadata, target):
+    contents = "Protoke/Protoke.app/Contents/"
+    needed = [name for files in MAC_RUNTIME[target].values() for name in files]
+    if missing := {contents + name for name in needed} - entries:
+        raise ValueError(f"The archive lacks native inference libraries: {sorted(missing)}")
+    pilot, helper = metadata.get("acousticPilot") or {}, contents + "MacOS/protokepilot"
+    if (pilot.get("status") == "qualified") != (helper in entries):
+        raise ValueError("The archive and its build record disagree about the acoustic pilot.")
+    if helper in entries and hashlib.sha256(archive.read(helper)).hexdigest() != pilot["helperSHA256"]:
+        raise ValueError("The acoustic helper in the archive is not the one that was qualified.")
 
 
 def digest(path):
@@ -303,8 +469,8 @@ def assemble(inputs, output, tag):
     validate_tag(tag)
     output.mkdir(parents=True)
     notes = ["# Protoke " + version(), "", "Portable preview packages. See GETTING-STARTED.md in each archive.",
-             "Python and a compatible external FFmpeg installation are required.", "", "## Package signing", ""]
-    for target in TARGETS:
+             "FFmpeg with libass is required, unless a Mac app carries its own. No package uses Python.", "", "## Package signing", ""]
+    for target in PUBLISHED:
         found = list(inputs.glob("*/" + name(target)))
         if len(found) != 1:
             raise ValueError(f"Expected one built archive for {target}, found {len(found)}.")
@@ -313,6 +479,8 @@ def assemble(inputs, output, tag):
             raise ValueError(f"The build for {target} came from a different source revision.")
         shutil.copy2(found[0], output)
         notes.append(f"- {target} uses {metadata['signing']} signing status.")
+        if pilot := metadata.get("acousticPilot"):
+            notes.append(f"  - Experimental acoustic pilot: {pilot['status']}.")
     sums = "".join(f"{digest(path)}  {path.name}\n" for path in sorted(output.iterdir()))
     write_text(output / "SHA256SUMS", sums)
     write_text(output / "release-notes.md", "\n".join(notes) + "\n")

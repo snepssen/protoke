@@ -20,11 +20,11 @@ import argparse
 import contextlib
 import errno
 import hashlib
+import functools
 import json
 import math
 import mimetypes
 import os
-import pickle
 import re
 import secrets
 import signal
@@ -43,6 +43,7 @@ from socketserver import TCPServer
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import audio_decode
 import audio_visuals
 import components
 import diagnostics
@@ -53,6 +54,9 @@ import face_matrix
 import face_presets
 import face_preview
 import face_render
+import face_performance
+import face_visor
+import implementations
 import lyrics_engine
 import lyrics_align
 import lyric_sync
@@ -60,12 +64,20 @@ import ipa_model
 import karaoke_timing
 import party_motion
 import performance_timing
+import performance_evidence
 import acoustic_performance
+import acoustic_pilot
 import artwork
 import director
+import director_inputs
+import native_character
+import native_director
+import native_voice
 import music_structure
+import stage_health
 import platform_support
 import portable_project
+import prepared_song
 import render_composition
 import render_usage
 import separate
@@ -87,7 +99,7 @@ DEFAULTS = {
     "sizeMode": "default",   # big | default | dense
     "smartSize": False,      # pick size mode per track automatically
     "spacing": "tight",      # tight | normal | wide
-    "lineCount": 5,          # stable lyric lines visible together
+    "lineCount": 2,          # stable lyric lines visible together
     "lyricPosition": "lower",  # lower | center
     "lineGap": 1.2,
     "visualMode": "ambient",  # still | ambient | party
@@ -95,7 +107,7 @@ DEFAULTS = {
     "lyricPalette": "custom",
     "motionControls": None,   # older clients and the CLI use the visual mode
     "extremeMode": False,      # explicit photosensitive/strobe opt-in
-    "waveform": "center",     # off | center | bottom | side
+    "waveform": "off",     # off | center | bottom | side
     "bpm": 0,                 # 0 estimates tempo for Party Hard
     "mwCmd": transcribe.macwhisper.DEFAULT_COMMAND,
     "engine": transcribe.AUTOMATIC,
@@ -109,6 +121,11 @@ DEFAULTS = {
     "faceDials": None,          # a face dialled in through the editor
     "faceStyle": face_render.SOLID,   # solid outlines, or an LED cell grid
     "faceColumns": face_matrix.DEFAULT_COLUMNS,
+    "faceVisor": "flat",
+    "visorPerformance": "classic",
+    "visorSeed": 1729,
+    "visorControls": None,
+    "faceSound": False,         # opt-in shared V2 illumination and articulation
     "faceVocals": True,         # animate from audio between timed lyrics
     "separateVocals": True,     # use the cached vocal stem when available
     "separationQuality": separate.FAST,
@@ -128,6 +145,16 @@ DEFAULTS = {
     "directorAesthetic": "elegant",
     "directorSeed": 0,              # 0: derived from the recording; Auto draws a new one
     "directorReducedMotion": False,
+    "directorGeneration": "e27",
+    "compositionMode": "auto",
+    "artworkFraming": "auto",
+    "compositionSide": "auto",
+    "compositionFace": None,
+    "directorProfile": "cinematic",
+    "directorPitch": "subtle",
+    "directorArtwork": "protect",
+    "directorReducedFlashing": True,
+    "directorLocks": [],
     "format": "landscape",
 }
 
@@ -138,7 +165,7 @@ SETTING_KEYS = (
     "spacing", "lineCount", "lyricPosition", "lineGap", "visualMode",
     "lyricPalette", "partyEffect", "motionControls",
     "extremeMode", "waveform", "effectColors", "bpm", "mwCmd", "engine", "face", "faceColor",
-    "facePlacement", "faceScale", "faceGlow", "faceMotion", "faceVocals",
+    "facePlacement", "faceScale", "faceGlow", "faceMotion", "faceVocals", "faceSound",
     "faceStyle", "faceColumns", "faceBlink", "faceDials",
     "separateVocals", "separationQuality", "keepVocalStem", "faceExpression",
     "reuseJson", "outputDir", "lyricsFile", "format", "karaokePresentation", "renderer",
@@ -146,10 +173,58 @@ SETTING_KEYS = (
 
 
 DIRECTOR_KEYS = ("director", "directorIntensity", "directorCreativity", "directorAesthetic",
-                 "directorSeed", "directorReducedMotion")
+                 "directorSeed", "directorReducedMotion", "directorGeneration", "directorProfile", "directorPitch",
+                 "directorArtwork", "directorReducedFlashing", "directorLocks")
+VISOR_KEYS = ("faceVisor", "visorPerformance", "visorSeed", "visorControls")
+COMPOSITION_KEYS = ("compositionMode", "artworkFraming", "compositionSide", "compositionFace")
+APPEARANCE_KEYS = COMPOSITION_KEYS + ("lineCount","facePlacement","faceScale") + VISOR_KEYS
+#: Presentation settings the workspace may change on a prepared song. They
+#: only affect styling, the character track and the composition recipe, so a
+#: change reuses the recognised timing and cached evidence. Analysis settings
+#: (engine, separation, stems, format, BPM) and Extreme Strobe stay with
+#: preparation.
+LIVE_LOOK_KEYS = ("font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount",
+                  "accent", "active", "inactive", "activeColors", "lyricPalette", "effectColors",
+                  "waveform", "motionControls", "partyEffect", "faceStyle", "faceColumns", "faceColor",
+                  "faceGlow", "faceMotion", "faceBlink", "faceDials", "faceExpression", "faceSound",
+                  "faceVocals", "facePlacement", "faceScale")
+#: Live look settings that only style lyrics and lyric effects. The character
+#: track never reads them (tests/test_face_identity.py renders the face with
+#: each one changed and compares bytes), so they are left out of the face
+#: track's cache identity. A change that also moves the director plan still
+#: rebuilds the face, because the plan is part of that identity.
+LYRIC_ONLY_KEYS = ("font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount",
+                   "active", "inactive", "activeColors", "lyricPalette", "effectColors",
+                   "waveform", "motionControls", "partyEffect")
 AUTOMATION_KEYS = ("automationPreset", "automationIntensity", "automationRoutes",
                    "acousticQuality", "stemMode", "lyricFree") + DIRECTOR_KEYS
-SETTING_KEYS += AUTOMATION_KEYS
+SETTING_KEYS += AUTOMATION_KEYS + VISOR_KEYS + COMPOSITION_KEYS
+
+
+def live_value(key, value):
+    """A live look edit keeps the stored type of the setting it replaces."""
+    default = DEFAULTS.get(key)
+    if default is None or value is None:
+        return value is None or isinstance(value, (str, int, float, bool, list, dict))
+    if isinstance(default, bool):
+        return isinstance(value, bool)
+    if isinstance(default, (int, float)):
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, type(default))
+
+
+def apply_look(settings, payload):
+    """The look a client has on screen, written into a prepared song's settings.
+
+    Previews, exports and saved projects all go through here, so an export
+    never depends on whether the last edit was previewed first.
+    """
+    keys = [key for key in VISOR_KEYS + LIVE_LOOK_KEYS if key in payload]
+    settings.update({key: payload[key] for key in keys if live_value(key, payload[key])})
+    if keys:
+        normalise_settings(settings)
+    if payload.get("automationIntensity") is not None:
+        settings["automationIntensity"] = visual_automation.number(payload["automationIntensity"], 1, 0, 1.5)
 
 
 def normalise_settings(settings):
@@ -175,11 +250,34 @@ def normalise_settings(settings):
     seed = settings.get("directorSeed")
     settings["directorSeed"] = seed if isinstance(seed, int) and not isinstance(seed, bool) and 0 <= seed < 2 ** 31 else 0
     settings["directorReducedMotion"] = settings.get("directorReducedMotion") is True
+    for key,options in (("directorGeneration",("e27","e26","classic")),("directorProfile",tuple(director_inputs.PROFILES)),
+                        ("directorPitch",director_inputs.PITCH),("directorArtwork",director_inputs.ART)):
+        if settings.get(key) not in options:
+            settings[key] = DEFAULTS[key]
+    for key,options in (("compositionMode",director.COMPOSITIONS),("artworkFraming",director.FRAMING),
+                        ("compositionSide",("auto","left","right"))):
+        if settings.get(key) not in options:
+            settings[key] = DEFAULTS[key]
+    count = settings.get("lineCount")
+    settings["lineCount"] = int(visual_automation.number(count,2,1,5))
+    settings["faceScale"] = face_performance.number(settings.get("faceScale"),.62,.15,1.2)
+    if not isinstance(settings.get("facePlacement"),str) or settings["facePlacement"] not in face_render.PLACEMENTS:
+        settings["facePlacement"] = face_render.DEFAULT_PLACEMENT
+    if type(settings.get("compositionFace")) is not bool:
+        settings["compositionFace"] = None
+    settings["directorReducedFlashing"] = settings.get("directorReducedFlashing") is not False
+    locks = settings.get("directorLocks")
+    settings["directorLocks"] = [k for k in director_inputs.LOCKS if k in locks] if isinstance(locks,list) else []
+    if settings.get("faceVisor") not in ("flat","curved"):
+        settings["faceVisor"] = "flat"
+    if not isinstance(settings.get("visorPerformance"),str) or settings["visorPerformance"] not in face_performance.PROFILES:
+        settings["visorPerformance"] = "classic"
+    settings["visorSeed"] = int(face_performance.number(settings.get("visorSeed"),1729,0,2**31-1))
     routes = settings.get("automationRoutes")
     settings["automationRoutes"] = ([route for raw in routes[:48]
                                      if (route := visual_automation.sanitise(raw))]
                                     if isinstance(routes, list) else None)
-    if settings.get("face"):
+    if settings.get("face") or settings.get("compositionMode") in ("protogen","hybrid"):
         settings["waveform"] = "off"
     effect = settings.get("partyEffect")
     settings["partyEffect"] = (effect if isinstance(effect, str)
@@ -252,6 +350,14 @@ def support_event(code, **details):
         DIAGNOSTICS.event(code, **details)
 
 
+def analysis_inventory():
+    """What each optional analysis stage could do on this computer now, without running it."""
+    music, version = acoustic_performance.capability()
+    phonemes, _ = ipa_model.capability()
+    return {"onnxRuntime": version, "qualifiedRuntime": ipa_model.runtime_report().get("qualified"),
+            "music": music, "phonemes": phonemes, "pilot": acoustic_pilot.capability()}
+
+
 def diagnostic_snapshot():
     model = ipa_model.status()
     dependencies = diagnostics.dependency_info(FFMPEG, model["installed"], model["revision"]).copy()
@@ -261,6 +367,7 @@ def diagnostic_snapshot():
                                    for engine in transcribe.probe()]
     dependencies["separation"] = [{"engine": engine["name"], "available": engine["available"]}
                                   for engine in separate.probe()]
+    dependencies["analysis"] = analysis_inventory()
     return DIAGNOSTICS.snapshot(render_composition.capabilities(), dependencies, DIAGNOSTIC_FIXTURE_RESULT)
 
 
@@ -342,6 +449,9 @@ def stop_studio_render(job):
 
 
 def audio_duration(path):
+    exact = audio_decode.info(path)
+    if exact:
+        return round(exact["frames"] / exact["sampleRate"], 6)
     try:
         r = subprocess.run(
             [FFPROBE, "-v", "error", "-show_entries", "format=duration",
@@ -371,9 +481,9 @@ class NoTimedWords(RuntimeError):
 
 
 def run_transcription(job, item, settings, source=None, output=None):
-    """Transcribe one track with the chosen engine, saving <audio>.words.json."""
+    """Transcribe one track with the chosen engine, saving <audio>.words.json
+    or the file `output(engine)` names once the engine has finished."""
     audio = item["audio"]
-    out_json = output or os.path.splitext(audio)[0] + ".words.json"
     engine_name = settings.get("engine") or transcribe.AUTOMATIC
     set_state(job, stage="transcribing")
 
@@ -387,6 +497,7 @@ def run_transcription(job, item, settings, source=None, output=None):
     log(job, f"Transcribing with {engine.label}")
 
     def report(fraction, message):
+        check_render_stop(job)
         # Transcription owns the first 35% of the job's progress bar.
         set_state(job, progress=max(0.0, min(1.0, fraction)) * 0.35)
         if message:
@@ -394,26 +505,111 @@ def run_transcription(job, item, settings, source=None, output=None):
 
     words = transcribe.normalise_words(
         engine.transcribe(source or audio, progress=report))
+    out_json = output(engine) if output else os.path.splitext(audio)[0] + ".words.json"
     if not words:
         raise NoTimedWords(
             f"{engine.label} produced no word timings for "
             f"{os.path.basename(audio)}.")
+    runtime = transcribe.cache_identity(engine.name, packages=engine.fell_back)["runtime"]
+    implementations.used("Recognition", implementations.NATIVE if "native" in runtime
+                         else engine.name if engine.name == "macwhisper" else implementations.PYTHON)
     lyric_sync.write_json(out_json, words)
     log(job, f"Transcript saved: {os.path.basename(out_json)} "
              f"({len(words)} words)")
     return out_json
 
 
-def prepare_cover(cover, out_dir, format_name, profile=None):
+def recognise_song(job, item, settings, stages, workspace, vocals):
+    """The transcript for a song and, in the studio, where it is kept for next time."""
+    command = settings.get("mwCmd")
+    chosen, unavailable = settings.get("engine") or transcribe.AUTOMATIC, None
+    try:
+        names = transcribe.candidates(chosen)
+    except transcribe.EngineUnavailable as exc:
+        names, unavailable = [], exc          # saved words need no recogniser
+    kept, facts = None, {}
+
+    def place(identity):
+        key = [performance_timing.identity(item["audio"]), performance_timing.identity(vocals) if vocals else None, identity]
+        return os.path.join(platform_support.cache_dir(), "recognition", "asr",
+                            hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest() + ".json")
+
+    def keep(engine):
+        """Where this engine's words go, under what really made them."""
+        nonlocal kept, facts
+        identity = transcribe.cache_identity(engine.name, command, packages=engine.fell_back)
+        kept, facts = place(identity), recognition_facts(identity)
+        return kept
+
+    saved = []
+    if workspace:
+        os.makedirs(os.path.join(platform_support.cache_dir(), "recognition", "asr"), exist_ok=True)
+        saved = [identity for name in transcribe.remembered(chosen)
+                 for identity in [transcribe.cache_identity(name, command), *transcribe.earlier_identities(name, command)]]
+        if settings.get("reuseJson", True):
+            # Every engine's saved words come before any new run: corrections made by hand belong
+            # to exactly those words, and new ones would lose them. That an engine heard nothing
+            # only settles it for the first choice.
+            found = [identity for identity in saved if os.path.isfile(place(identity))]
+            for identity in sorted(found, key=lambda identity: not has_words(place(identity))):
+                if has_words(place(identity)) or not names or identity["engine"] == names[0]:
+                    log(job, "Reusing recognition for the same recording and engine.")
+                    stages.report("recognition", stage_health.REUSED, "From an earlier recognition of the same recording.",
+                                  **recognition_facts(identity))
+                    return place(identity), place(identity)
+    if unavailable:
+        raise unavailable
+    for name in names:
+        try:
+            transcript = run_transcription(job, item, {**settings, "engine": name}, source=vocals if workspace else None,
+                                           output=keep if workspace else None)
+        except NoTimedWords as exc:
+            exc.output = kept
+            raise
+        except RenderStopped:
+            raise
+        except Exception as exc:
+            if name == names[-1]:
+                raise
+            check_render_stop(job)
+            log(job, f"{str(exc).rstrip('.')}. Trying the next speech recogniser.")
+            continue
+        if workspace:
+            # Asked to recognise again: older words found before these would hide them next time.
+            for older in saved:
+                if place(older) == kept:
+                    break
+                if os.path.isfile(place(older)):
+                    os.replace(place(older), place(older) + ".replaced")
+            stages.report("recognition", stage_health.SUCCEEDED, **facts)
+        return transcript, kept
+
+
+def has_words(path):
+    try:
+        with open(path, encoding="utf-8") as file:
+            return bool(json.load(file))
+    except (OSError, ValueError):
+        return False
+
+
+def recognition_facts(identity):
+    runtime = ", ".join(f"{name} {version}" for name, version in identity["runtime"].items() if version) or None
+    return dict(engine=identity["engine"], model=identity["model"], runtime=runtime)
+
+
+def prepare_cover(cover, out_dir, format_name, profile=None, *, framing="cover"):
     """Centre-crop cover art once, at the selected output dimensions."""
     profile = profile or video_formats.get_video_format(format_name)
     width, height = profile["width"], profile["height"]
     scaled = os.path.join(
         out_dir, f"._cover_{width}x{height}_{uuid.uuid4().hex[:8]}.png")
+    fit = framing == "fit"
+    size = "decrease" if fit else "increase"
+    frame = (f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black" if fit else f"crop={width}:{height}")
     r = subprocess.run(
-        [FFMPEG, "-y", "-i", cover,
-         "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-                f"crop={width}:{height},setsar=1",
+        [FFMPEG, "-y", "-i", cover, "-vf",
+         f"scale={width}:{height}:force_original_aspect_ratio={size},{frame},setsar=1",
          "-frames:v", "1", scaled],
         capture_output=True, text=True)
     if r.returncode != 0:
@@ -434,7 +630,7 @@ def render_video(job, audio, cover, ass_path, out_path, preset="medium",
     settings = settings or DEFAULTS
     profile = profile or video_formats.get_video_format(format_name)
     with tempfile.TemporaryDirectory(prefix="protoke-render-") as directory:
-        prepared_cover = prepare_cover(cover, directory, format_name, profile)
+        prepared_cover = cover if direction else prepare_cover(cover, directory, format_name, profile)
         equaliser_path = None
         equaliser_asset = None
         party_commands = None
@@ -467,6 +663,8 @@ def render_video(job, audio, cover, ass_path, out_path, preset="medium",
                     render_native_video(job, audio, prepared_cover, ass_path, out_path,
                                         dur, profile, face_path, equaliser_asset, words=lyric_words,
                                         settings=settings, evidence=evidence, analysis=analysis, direction=direction)
+                    implementations.used("Rendering", implementations.NATIVE)
+                    implementations.used("Muxing", implementations.FFMPEG)
                     return effects
                 except ExportRetryRequired:
                     raise
@@ -477,9 +675,17 @@ def render_video(job, audio, cover, ass_path, out_path, preset="medium",
                 raise RuntimeError(f"{fallback} Choose the Compatibility renderer to export this composition.")
             if (render_composition.executable() or render_composition.portable_executable()) and not automated:
                 log(job, f"Using the compatibility renderer. {fallback}")
+        if curved_visor(settings):
+            log(job, "Using the flat visor with Compatibility.")
         if automated:
             raise RuntimeError((fallback or "The Compatibility renderer is selected.")
                                + " Musical automation requires Native GPU. Choose a supported Look or turn off musical automation.")
+        if direction and direction["plan"].get("still"):
+            layout = direction["plan"]["layout"]
+            source = cover if layout["artFrame"] is not None else neutral_artwork(directory,black=True)
+            prepared_cover = prepare_cover(source,directory,format_name,profile,framing=layout["framing"])
+        elif direction:
+            prepared_cover = prepare_cover(cover, directory, format_name, profile)
         if settings.get("visualMode") == "party":
             party_commands, motion_map, effects = prepare_party(
                 job, audio, settings, directory, profile, dur, analysis,
@@ -490,6 +696,8 @@ def render_video(job, audio, cover, ass_path, out_path, preset="medium",
                      preset=preset, profile=profile, settings=settings,
                      face_path=face_path, party_commands=party_commands,
                      equaliser_path=equaliser_path, motion_map=motion_map)
+        implementations.used("Rendering", implementations.FFMPEG)
+        implementations.used("Muxing", implementations.FFMPEG)
     return effects
 
 
@@ -501,6 +709,9 @@ def render_native_video(job, audio, cover, lyrics, destination, duration, profil
         raise RuntimeError("The native rendering executable is unavailable.")
     with tempfile.TemporaryDirectory(prefix=".protoke-gpu-", dir=os.path.dirname(os.path.abspath(destination))) as folder:
         scene = os.path.join(folder, "composition.json")
+        if (backend == "metal" and render_composition.capabilities().get("directEncoding") and
+                curved_visor(settings or {}) and face and os.path.isfile(face_visor.path_for(face))):
+            face = face_visor.path_for(face)
         document = render_composition.recipe(profile, duration, cover, lyrics, face, equaliser, words=words,
                                              settings=settings, evidence=evidence, analysis=analysis,
                                              direction=direction)
@@ -508,6 +719,8 @@ def render_native_video(job, audio, cover, lyrics, destination, duration, profil
         muxed = os.path.join(folder, "export.mp4")
         set_state(job, stage="rendering")
         if backend == "webgpu" or not render_composition.capabilities().get("directEncoding"):
+            if curved_visor(settings or {}):
+                log(job, "Using the flat visor with this renderer.")
             render_portable_video(job, cli, scene, document, audio, muxed, duration, backend=backend)
         else:
             video = os.path.join(folder, "video.mp4")
@@ -803,10 +1016,10 @@ def process_item(job, item, settings):
     return render_item(job, prepare_item(job, item, settings))
 
 
-def neutral_artwork(folder):
-    path = os.path.join(folder, "neutral.ppm")
+def neutral_artwork(folder, *, black=False):
+    path = os.path.join(folder, "black.ppm" if black else "neutral.ppm")
     with open(path, "wb") as handle:
-        handle.write(b"P6\n16 16\n255\n" + bytes((17, 22, 36)) * 256)
+        handle.write(b"P6\n16 16\n255\n" + bytes((0,0,0) if black else (17,22,36))*256)
     return path
 
 
@@ -815,7 +1028,128 @@ def automation_active(settings):
             or settings.get("director") is True)
 
 
-def direction_for(job, prepared, settings):
+def direction_for(job,prepared,settings):
+    modern = bool(prepared.get("folder")) and settings.get("compositionMode","legacy") != "legacy"
+    animated = bool(settings.get("director"))
+    if not modern:
+        if not animated:
+            return None
+        if settings.get("directorGeneration") != "e26" or not prepared.get("folder"):
+            return legacy_direction(job,prepared,settings)
+    audio = prepared["audio"]
+    cover = prepared.get("cover") if not prepared.get("defaultCover") else None
+    has_art = bool(cover)
+    if modern and director.composition_mode(settings,has_art) == "protogen":
+        cover = None
+    artwork_id = artwork.input_identity(cover) if cover else None
+    art = None
+    artwork_key = (cover,artwork_id)
+    if cover:
+        cached_art = prepared.get("_directorArtwork")
+        if cached_art and cached_art[0] == artwork_key:
+            art = cached_art[1]
+        else:
+            try:
+                art = artwork.analyse(cover,os.path.join(platform_support.cache_dir(),"artwork"),
+                    FFMPEG,FFPROBE,acoustic_performance.command(),identity=artwork_id)
+            except (OSError,ValueError,subprocess.SubprocessError,KeyError,IndexError) as error:
+                log(job, f"Artwork remains stationary. {error}")
+                art = {"protection":{"plate":cover,"mode":"static"}}
+                try:
+                    width,height = artwork._probe(FFPROBE,cover)
+                    art["source"] = {"width":width,"height":height}
+                except (OSError,ValueError,subprocess.SubprocessError,KeyError,IndexError):
+                    pass
+            prepared["_directorArtwork"] = (artwork_key,art)
+    draft = prepared.get("draft")
+    if draft:
+        words, _ = shown_words(prepared, draft.resolved()[0])
+    elif prepared.get("transcript"):
+        words = lyrics_engine.load_transcript(prepared["transcript"])[0]
+    else:
+        words = []
+    geometry = video_formats.get_video_format(settings["format"])
+    layout = (director.composition_layout(settings,art,words,geometry["width"],geometry["height"],has_artwork=has_art)
+              if modern else None)
+    if not animated:
+        return {"plan":director.static_plan(layout),"structure":{},"artwork":art,"acoustic":False,"cache":None}
+    master = performance_timing.identity(audio)
+    seed = settings.get("directorSeed") or int(master[:8],16)%(2**31)
+    signatures = {k:settings.get(k) for k in DIRECTOR_KEYS+("format","face","faceStyle","faceVisor","faceExpression",
+                                                          "stemMode","acousticQuality")}
+    signatures["directorSeed"] = seed
+    if modern:
+        signatures["composition"] = layout
+        signatures["side"] = settings["compositionSide"]
+        signatures["placement"] = settings["facePlacement"]
+        signatures["scale"] = settings["faceScale"]
+    evidence = prepared.get("evidence")
+    if evidence is None:
+        declared = prepared.get("_projectStems")
+        analysis_settings = settings
+        if modern and settings["stemMode"] in ("two-stem","multi-stem"):
+            # A visual edit can use registered stems and cached features.
+            # Explicit source separation belongs to preparation.
+            analysis_settings = {**settings,"stemMode":"automatic"}
+        evidence,_ = prepare_evidence(job,audio,analysis_settings,
+            vocal=None if declared is not None else prepared.get("companions",{}).get("vocals"),declared_sources=declared)
+        prepared["evidence"] = evidence
+    stems = sorted((s["role"],s["sha256"],s["offsetUs"]) for s in evidence["sources"].values())
+    input_identity = dict(master=master,cover=artwork_id,stems=[list(row) for row in stems],words=director_inputs.identity(
+        [[w.get(k) for k in ("text","start","end","manual","timing_reliable")] for w in words]))
+    key = director_inputs.identity([director_inputs.SNAPSHOT,input_identity,signatures])
+    previous = prepared.get("_directionSnapshot")
+    if previous is None and prepared.get("_projectDirection"):
+        previous = director_inputs.read_snapshot(prepared["_projectDirection"])
+    if director_inputs.valid_snapshot(previous,key):
+        record = previous
+    else:
+        structure = prepared.get("structure")
+        if structure is None:
+            structure = music_structure.analyse(evidence,prepared.get("acoustic"),FFMPEG)
+            prepared["structure"] = structure
+        native = {}
+        if (prepared.get("acousticPilot") or {}).get("freshOwnership") is True:
+            result = performance_timing.read(Path(prepared["folder"])/"native-ownership.json")
+            native = result.get("analysis") or {}
+        character = {"enabled":settings.get("face"),"expression":settings.get("faceExpression")}
+        old = previous.get("plan") if isinstance(previous,dict) else None
+        if not old or old.get("schema")!=director_inputs.PLAN or old.get("inputs",{}).get("keys")!=input_identity:
+            old = None
+        controls = dict(intensity=settings["directorIntensity"],creativity=settings["directorCreativity"],
+            aesthetic=settings["directorAesthetic"],profile=settings["directorProfile"],seed=seed,
+            reducedMotion=settings["directorReducedMotion"],reducedFlashing=settings["directorReducedFlashing"],
+            artwork=settings["directorArtwork"],pitch=settings["directorPitch"],locks=settings["directorLocks"],
+            width=geometry["width"],height=geometry["height"])
+        answer = native_director.plan(dict(structure=structure,words=words,artwork=art,character=character,
+            native=native,identity=input_identity,controls=controls,previous=old,still=False,
+            composition=dict(settings=settings,hasArtwork=has_art) if modern else None))
+        implementations.choose("Director planning", answer)
+        if answer is not None:
+            record = {"schema":director_inputs.SNAPSHOT,"plan":answer["plan"],"structure":answer["structure"],"key":key}
+            log(job,"Creative direction (native): "+answer["summary"])
+        else:
+            spec_key = (input_identity,settings.get("face"),settings.get("faceExpression"),
+                        structure.get("provenance"),(prepared.get("acousticPilot") or {}).get("freshOwnership"))
+            cached_inputs = prepared.get("_directorInputs")
+            if cached_inputs and cached_inputs[0] == spec_key:
+                spec = cached_inputs[1]
+            else:
+                spec = director_inputs.Inputs.from_analysis(structure,words,art,character,native,input_identity)
+                prepared["_directorInputs"] = (spec_key,spec)
+            plan = director.plan26(spec,intensity=controls["intensity"],creativity=controls["creativity"],
+                aesthetic=controls["aesthetic"],profile=controls["profile"],seed=seed,
+                reduced_motion=controls["reducedMotion"],reduced_flashing=controls["reducedFlashing"],
+                artwork_mode=controls["artwork"],pitch=controls["pitch"],locks=controls["locks"],
+                previous=old,width=geometry["width"],height=geometry["height"],composition=layout)
+            record = director_inputs.snapshot(spec,plan,key)
+            log(job,"Creative direction: "+director.summary(plan))
+    prepared["_directionSnapshot"] = record
+    return {"plan":record["plan"],"structure":record["structure"],"artwork":art,"acoustic":record["plan"]["acoustic"],
+            "cache":os.path.join(platform_support.cache_dir(),"director")}
+
+
+def legacy_direction(job, prepared, settings):
     """The scene plan for this song and these controls, reused from `<audio>.scene.json` when it matches.
 
     Analysis (evidence, structure, artwork) is cached separately, so a new seed or other controls only
@@ -831,25 +1165,33 @@ def direction_for(job, prepared, settings):
     if structure is None:
         structure = music_structure.analyse(evidence, prepared.get("acoustic"), FFMPEG)
         prepared["structure"] = structure
-    art = prepared.get("artworkAnalysis")
-    if art is None and prepared.get("cover") and not prepared.get("defaultCover"):
+    cover = prepared.get("cover") if not prepared.get("defaultCover") else None
+    art = None
+    cover_identity = None
+    if cover:
         try:
-            art = artwork.analyse(prepared["cover"], os.path.join(platform_support.cache_dir(), "artwork"),
-                                  FFMPEG, FFPROBE, acoustic_performance.command())
+            cover_identity = artwork.input_identity(cover)
+            art = artwork.analyse(cover, os.path.join(platform_support.cache_dir(), "artwork"),
+                                  FFMPEG, FFPROBE, acoustic_performance.command(), identity=cover_identity)
         except (OSError, ValueError, subprocess.SubprocessError, KeyError, IndexError) as exc:
-            log(job, f"Artwork analysis unavailable; using the artwork as one layer. {exc}")
-            art = {}
-        prepared["artworkAnalysis"] = art
+            log(job, f"Artwork analysis unavailable; keeping the artwork stationary. {exc}")
+            art = {"protection": {"plate": cover, "mode": "static"}}
     identity = performance_timing.identity(audio)
     seed = settings.get("directorSeed") or int(identity[:8], 16) % 2 ** 31
     controls = [settings.get(k) for k in ("directorIntensity", "directorCreativity", "directorAesthetic",
                                           "directorReducedMotion", "format")]
     acoustic = bool(prepared.get("acoustic"))
-    words = prepared["draft"].resolved()[0] if prepared.get("draft") else []
+    words = shown_words(prepared, prepared["draft"].resolved()[0])[0] if prepared.get("draft") else []
     # the saved plan is reused while the song, controls, seed and inputs match, so a reopened project keeps
     # its arrangement exactly even after the analysis code improves
-    key = hashlib.sha256(json.dumps([director.VERSION, round(structure.get("duration", 0), 2), controls,
-                                     seed, (art or {}).get("subject"), acoustic, sorted({w["text"].lower() for w in words})],
+    artwork_state = art or {}
+    protection = artwork_state.get("protection", {})
+    analysis_state = [artwork_state.get(k) for k in ("version", "method", "source", "regions", "palette", "lightPoints",
+                                                     "subjectSHA256")]
+    analysis_state += [bool(artwork_state.get("subject")), protection.get("mode"), protection.get("text")]
+    key = hashlib.sha256(json.dumps([director.VERSION, structure.get("sections"), structure.get("tempo"), controls,
+                                     seed, bool(cover), cover_identity, analysis_state, acoustic,
+                                     [[w["text"].lower(), w.get("start"), w.get("end")] for w in words]],
                                     sort_keys=True, default=str).encode()).hexdigest()
     sidecar = performance_timing.sidecar(audio, ".scene.json")
     saved = performance_timing.read(sidecar)
@@ -859,7 +1201,7 @@ def direction_for(job, prepared, settings):
         profile = video_formats.get_video_format(settings["format"])
         plan = director.plan(structure, intensity=settings["directorIntensity"], creativity=settings["directorCreativity"],
                              aesthetic=settings["directorAesthetic"], seed=seed, words=words,
-                             acoustic=acoustic, artwork=art, has_artwork=not prepared.get("defaultCover"),
+                             acoustic=acoustic, artwork=art, has_artwork=bool(cover),
                              reduced_motion=settings.get("directorReducedMotion"), width=profile["width"],
                              height=profile["height"])
         try:
@@ -867,7 +1209,7 @@ def direction_for(job, prepared, settings):
         except OSError:
             pass  # read-only media: the plan still drives this session
         log(job, "Creative direction: " + director.summary(plan))
-    return {"plan": plan, "structure": structure, "artwork": art if (art or {}).get("subject") else None,
+    return {"plan": plan, "structure": structure, "artwork": art,
             "acoustic": acoustic, "cache": os.path.join(platform_support.cache_dir(), "director")}
 
 
@@ -875,9 +1217,17 @@ def directed_style(settings, direction):
     """Lyric colours follow the plan's palette; everything else stays the user's."""
     if not direction:
         return settings
-    colours = direction["plan"]["typography"]
-    return {**settings, "accent": colours["accent"], "active": colours["active"], "inactive": colours["inactive"],
-            "activeColors": None}
+    result = dict(settings)
+    plan = direction["plan"]
+    if colours := plan.get("typography"):
+        result.update(accent=colours["accent"],active=colours["active"],inactive=colours["inactive"],activeColors=None)
+    if layout := plan.get("layout"):
+        result["_lyricRegion"] = layout.get("lyrics")
+        if layout.get("composition"):
+            result["_karaokeLayout"] = True
+        else:
+            result["smartSize"] = True
+    return result
 
 
 def evidence_cache():
@@ -904,6 +1254,8 @@ def prepare_evidence(job, audio, settings, vocal=None, declared_sources=None):
                 separated, cached = stem_evidence.separate_collection(
                     audio, settings["stemMode"], evidence_cache(), lambda _, message: log(job, message))
                 log(job, "Reusing separated musical stems." if cached else "Prepared musical stems.")
+                if not cached:
+                    implementations.used("Vocal separation", implementations.PYTHON)
                 tracks, warnings = stem_evidence.sources(audio, settings["stemMode"], FFPROBE,
                                                          vocal=vocal, separated=separated, declared_sources=declared_sources)
             except (separate.SeparationUnavailable, ImportError, OSError) as exc:
@@ -915,20 +1267,39 @@ def prepare_evidence(job, audio, settings, vocal=None, declared_sources=None):
                                         lambda _, message: log(job, message))
     except ImportError as exc:
         raise RuntimeError("The musical analysis runtime requires NumPy. Install the Protoke runtime dependencies.") from exc
+    implementations.used("Musical evidence", implementations.PYTHON)
     evidence["warnings"] = warnings
     vocal = next((source["path"] for source in tracks if source["role"] == "vocals"
                   and not source["offsetUs"] and abs(source["durationUs"] - tracks[0]["durationUs"]) < 75_000), None)
     return evidence, vocal
 
 
-def prepare_item(job, item, settings, workspace=None):
+def item_settings(item, settings, workspace=None):
+    """The settings one song is prepared with: the queue's, then its project's, then its own."""
     audio = item["audio"]
     restored = visual_preferences(audio) if workspace and not settings.get("_visualOverride") else {}
     settings = normalise_settings({**DEFAULTS, **settings,
                                   **(item.get("_projectSettings", {}) if not settings.get("_visualOverride") else {}),
                                   **restored, **item.get("settings", {})})
+    project = item.get("_projectSettings")
+    if project and not settings.get("_visualOverride"):
+        # The merged project already passed normalisation. Old manifests
+        # retain their original framing until switched explicitly.
+        if "compositionMode" not in project:
+            settings["compositionMode"] = "legacy"
+    if (project or {}).get("director") and not settings.get("_visualOverride"):
+        for key in DIRECTOR_KEYS:
+            if key in project:
+                settings[key] = project[key]
+        settings["directorGeneration"] = project.get("directorGeneration","classic")
     if item.get("recognise") is not None:
         settings["lyricFree"] = not item["recognise"]
+    return settings
+
+
+def prepare_item(job, item, settings, workspace=None):
+    audio = item["audio"]
+    settings = item_settings(item, settings, workspace)
     companions = track_assets.resolve_track_assets(audio)
     cover = settings.get("cover") or companions["cover"]
     default_cover = not cover and workspace is not None
@@ -962,6 +1333,7 @@ def prepare_item(job, item, settings, workspace=None):
         track = track_assets.parse_track_lyrics(lyric_path)
 
     set_state(job, current=os.path.basename(audio), stage="preparingAudio", progress=0.0)
+    stages = stage_health.Stages()
     duration = audio_duration(audio)
     if workspace and (not duration or not math.isfinite(duration) or duration <= 0):
         raise ValueError("This song has no readable audio.")
@@ -976,19 +1348,30 @@ def prepare_item(job, item, settings, workspace=None):
         # Legacy companion discovery must not reintroduce it into the word clock.
         stem = (prepared_vocal if evidence and settings["stemMode"] != "master"
                 else item.get("vocals") or companions["vocals"])
+        mismatched = False
         if stem:
             stem_duration = audio_duration(stem)
             if not stem_duration or abs(stem_duration - duration) > 0.075:
                 log(job, "The vocal stem has a different length. Using the original song instead.")
-                stem = None
-        if not stem and not settings["lyricFree"]:
+                stem, mismatched = None, True
+        if stem:
+            stages.report("vocals", stage_health.SUCCEEDED, "A vocal stem was used.")
+        elif not settings["lyricFree"]:
             stem = vocal_stem_for(job, audio, settings)
+            if stem:
+                stages.report("vocals", stage_health.SUCCEEDED, "The voice was separated from the mix.")
+            elif mismatched or settings.get("separateVocals"):
+                stages.report("vocals", stage_health.FALLBACK, "The vocal stem has a different length, so the full mix was used."
+                              if mismatched else "The voice could not be separated, so the full mix was used.")
+            else:
+                stages.report("vocals", stage_health.DISABLED, "The full mix was used.")
         companions["vocals"] = stem
 
     # 1. transcript — reuse a .json next to the audio, then a previous
     # MacWhisper session on macOS, then transcribe fresh
     tjson = None
     if settings["lyricFree"] and workspace:
+        stages.report("recognition", stage_health.DISABLED, "Lyrics are switched off for this song.")
         tjson = os.path.join(workspace, "lyric-free.json")
         lyric_sync.write_json(tjson, [])
         track = None
@@ -1005,6 +1388,7 @@ def prepare_item(job, item, settings, workspace=None):
         if existing:
             log(job, f"Using existing transcript: {os.path.basename(existing)}")
             tjson = existing
+            stages.report("recognition", stage_health.REUSED, "The transcript beside the song was used.")
         elif not workspace:
             try:
                 words = transcribe.macwhisper.words_from_database(audio)
@@ -1017,23 +1401,11 @@ def prepare_item(job, item, settings, workspace=None):
                          f"({len(words)} words from history)")
     if not tjson:
         cached_asr = None
-        if workspace:
-            raw_dir = os.path.join(platform_support.cache_dir(), "recognition", "asr")
-            os.makedirs(raw_dir, exist_ok=True)
-            engine = transcribe.resolve(settings.get("engine") or transcribe.AUTOMATIC).name
-            key = hashlib.sha256(json.dumps([performance_timing.identity(audio),
-                                            performance_timing.identity(companions["vocals"]) if companions["vocals"] else None,
-                                            transcribe.cache_identity(engine, settings.get("mwCmd"))],
-                                           sort_keys=True).encode()).hexdigest()
-            cached_asr = os.path.join(raw_dir, key + ".json")
         try:
-            if cached_asr and settings.get("reuseJson", True) and os.path.isfile(cached_asr):
-                tjson = cached_asr
-                log(job, "Reusing recognition for the same recording and engine.")
-            else:
-                tjson = run_transcription(job, item, settings, source=companions["vocals"] if workspace else None,
-                                          output=cached_asr)
-        except NoTimedWords:
+            tjson, cached_asr = recognise_song(job, item, settings, stages, workspace, companions["vocals"])
+        except NoTimedWords as exc:
+            cached_asr = getattr(exc, "output", None)
+            stages.report("recognition", stage_health.FALLBACK, "No timed words were found in this recording.")
             if track:
                 log(job, "No timed words from ASR. The lyric sheet is available for manual sync.")
             else:
@@ -1045,7 +1417,19 @@ def prepare_item(job, item, settings, workspace=None):
     raw_transcript = tjson
     asr_words = raw_words
     acoustic = acoustic_path = None
-    if workspace:
+    # Saved timing stays as it was: a project from before the acoustic pass could run, or hand
+    # corrections, which belong to exactly these recognised words.
+    keeps_timing = workspace and not settings["lyricFree"] and saved_timing(
+        audio, companions["vocals"], raw_words, track, duration, bool(item.get("_project")))
+    # Kept words can still have fresh vocal evidence. A saved project that was made without it
+    # keeps its look as well, so the evidence is only added to songs opened from their audio file.
+    refinement, keep_performance = None, False
+    evidence_only = bool(keeps_timing) and (not item.get("_project") or performance_timing.has_evidence(audio))
+    if keeps_timing:
+        log(job, keeps_timing)
+    if keeps_timing and not evidence_only:
+        stages.report("music", stage_health.KEPT, keeps_timing)
+    if workspace and (not keeps_timing or evidence_only):
         # 1a. the native acoustic pass: music-model evidence fused with the recogniser's words, plus the
         # lyric-independent performance timeline the director consumes. Cached; skipped if not set up.
         lyric_text = "\n".join(track_assets.clean_reference_lines(track["lines"])) if track else ""
@@ -1053,14 +1437,28 @@ def prepare_item(job, item, settings, workspace=None):
             audio, companions["vocals"], raw_words, lyric_text,
             stage=lambda name: set_state(job, stage="acoustic", progress=0.36),
             progress=lambda fraction: set_state(job, stage="acoustic", progress=0.36 + 0.08 * max(0, min(1, fraction))),
-            diagnostic=lambda line: None)
+            diagnostic=lambda line: None, health=stages.reporter("music"))
         if acoustic:
             log(job, "Acoustic performance: " + acoustic_performance.summary(acoustic))
-            fused = acoustic_performance.fused_words(acoustic)
+            fused = acoustic_performance.fused_words(acoustic) if not evidence_only else []
+            if evidence_only:
+                record = stages.records["music"]
+                record["detail"] = (record["detail"] + " " + keeps_timing + " Vocal events were still measured.").strip()
             if raw_words and fused:
-                raw_words = fused
-                tjson = os.path.join(workspace, "fused.json")
-                lyric_sync.write_json(tjson, fused)
+                refinement = performance_timing.refinement(audio, asr_words, lyric_text, fused)
+        elif raw_words and not evidence_only:
+            # The analysis cannot run now. What it found for this song before stays.
+            refinement = performance_timing.refined(audio, asr_words, lyric_text)
+            keep_performance = (not refinement and bool(item.get("_project")) and (not track or bool(pasted or lyric_path))
+                                and performance_timing.as_saved(audio, item.get("_projectInputs", {}), raw_transcript, lyric_path, bool(pasted)))
+            if refinement or keep_performance:
+                record = stages.records["music"]
+                record["detail"] = (record["detail"].replace("The speech recogniser's own timing is used.", "").strip()
+                                    + " This song keeps the timing it was saved with.").strip()
+        if refinement:
+            raw_words = refinement["words"]
+            tjson = os.path.join(workspace, "fused.json")
+            lyric_sync.write_json(tjson, raw_words)
 
     # 1b. correct the words against the reference lyric sheet, if provided
     if track:
@@ -1104,7 +1502,11 @@ def prepare_item(job, item, settings, workspace=None):
                 "articulation": 0.45, "reconstructing": 0.72, "refining": 0.78, "karaoke": 0.85}[stage]),
             lambda message: log(job, message),
             lambda fraction: set_state(job, stage="articulation", progress=0.45 + 0.25 * max(0, min(1, fraction))),
-            portable=bool(item.get("_project")))
+            portable=bool(item.get("_project")), keep=keep_performance, health=stages.reporter("phonemes"))
+        facts = {"refined": refinement} if refinement and (not item.get("_project") or not acoustic) else {}
+        if acoustic and not item.get("_project"):
+            facts["evidence"] = True
+        performance_timing.mark(audio, generated, **facts)
         result["performance"] = generated
         overlay = karaoke_timing.read_overlay(audio)
         published_legacy = False
@@ -1116,13 +1518,46 @@ def prepare_item(job, item, settings, workspace=None):
             settings["karaokePresentation"] = saved["presentation"]
         if generated.get("lines") and not (draft and (draft.edits or published_legacy)):
             result["performanceDraft"] = lyric_sync.Draft(edits, generated["lines"], duration)
-            asr, _ = performance_timing.project({}, asr_words, asr_words, duration)
-            if asr:
-                asr_edits = performance_timing.sidecar(audio, ".observation.sync.json")
-                result["observationDraft"] = lyric_sync.Draft(asr_edits, asr, duration)
+            observed = performance_timing.observed(
+                performance_timing.sidecar(audio, ".observation.sync.json"), asr_words, duration)
+            if observed:
+                result["observationDraft"] = observed
             result["transcript"] = os.path.join(workspace, "performed.json")
             use_timing_source(result, saved.get("source", "performance"))
+    if item.get("_projectDirection"):
+        result["_projectDirection"] = item["_projectDirection"]
+    if item.get("_projectStems"):
+        result["_projectStems"] = item["_projectStems"]
+    if acoustic:
+        # Project the completed native pass once. No user project paths,
+        # experimental checkpoints or appearance choices in its cache key.
+        if evidence and settings.get("director"):
+            result["structure"] = music_structure.analyse(evidence, acoustic_path, FFMPEG)
+        result["shared"] = performance_evidence.project(
+            acoustic, companions.get("vocals"), evidence, result.get("structure"))
+        if result["shared"]:
+            log(job, "Linked acoustic events to lyric review and visor.")
+    if workspace:
+        result["stages"] = stages.rows()
     return result
+
+
+def saved_timing(audio, stem, words, track, duration, project):
+    """Why these recognised words must not be re-timed, or None."""
+    if track:
+        lines = track_assets.clean_reference_lines(track["lines"])
+        reference = [line["words"] for line in lyrics_align.corrected_json(words, lines)[0]["lines"]]
+        length = duration or max((word["end"] for word in words), default=0.0)
+        draft = lyric_sync.Draft(os.path.splitext(audio)[0] + ".sync.json", reference, length)
+        if draft.edits:
+            return "Keeping your timing corrections, so music-aware timing was not applied."
+        baseline, text = draft.resolved()[0], "\n".join(lines)
+    else:
+        baseline = words
+        text = "\n".join(" ".join(w["text"] for w in line["words"]) for line in lyrics_engine.group_lines(words))
+    if project and performance_timing.made_from(audio, stem, words, text, baseline):
+        return "Keeping this project's saved word timing. Add the original song again for music-aware timing."
+    return None
 
 
 def render_item(job, prepared):
@@ -1154,7 +1589,7 @@ def render_item(job, prepared):
 
     # 2b. animated face, on its own subtitle track under the lyrics
     face_path = None
-    if settings.get("face"):
+    if face_in_scene(settings,direction):
         face_path = os.path.join(
             out_dir, name + profile["suffix"] + ".face.ass")
         # The head bobs to the beat, so the face wants a tempo whether or not
@@ -1165,7 +1600,9 @@ def render_item(job, prepared):
         events, performance = build_face_track(
             job, audio, tjson, face_path, settings, format_name,
             tempo=tempo, beat_phase=beat_phase, vocals=vocals,
-            beat_confidence=beat_confidence)
+            beat_confidence=beat_confidence, prepared=prepared,direction=direction,
+            native_surface=curved_visor(settings) and settings.get("renderer") != "compatibility"
+                and render_composition.selected_renderer()[0] == "metal")
         log(job, f"Face: {events} events · "
                  f"{settings.get('faceStyle', DEFAULTS['faceStyle'])} · "
                  f"{settings.get('faceExpression', DEFAULTS['faceExpression'])}"
@@ -1200,20 +1637,35 @@ def style_lyrics(tjson, ass_path, settings, seed, timeline=None):
         spacing=settings["spacing"], smart=settings["smartSize"],
         gap_break=settings["lineGap"], line_count=settings["lineCount"],
         lyric_position=settings["lyricPosition"], video_format=settings["format"],
-        waveform=settings["waveform"], timeline=timeline)
+        waveform=settings["waveform"], timeline=timeline,region=settings.get("_lyricRegion"),
+        karaoke=settings.get("_karaokeLayout",False))
 
 
 def face_observations(job, prepared):
     audio, settings, companions = (prepared[k] for k in ("audio", "settings", "companions"))
-    key = (settings.get("bpm"), settings.get("faceVocals"), companions.get("vocals"),
+    shared = prepared.get("shared") if settings.get("faceSound") or expressive_visor(settings) else None
+    sources = (prepared.get("evidence") or {}).get("sources",{})
+    evidence_key = tuple((source.get("signature"),source["role"],source.get("offsetUs",0))
+                         for source in sources.values() if source["role"] in ("vocals","backing-vocals"))
+    key = (settings.get("bpm"), settings.get("faceVocals"), companions.get("vocals"), bool(shared),evidence_key,
            settings.get("separateVocals"), settings.get("separationQuality"))
     existing = prepared.get("_face_observations")
     if existing is None or existing[0] != key:
-        tempo = face_tempo(job, audio, settings)
+        structure = prepared.get("structure")
+        if shared and structure and not settings.get("bpm"):
+            tempo = (structure["tempo"]["bpm"], 0., 1.7)
+        else:
+            tempo = face_tempo(job, audio, settings)
         check_render_stop(job)
-        vocals = evidence_for_visor(job, prepared)
-        if vocals is None:
-            vocals = face_vocals(job, audio, companions, settings)
+        if shared:
+            from copy import copy
+            vocals = copy(shared)
+            vocals.include_gaps = bool(settings.get("faceVocals"))
+        else:
+            vocals = evidence_for_visor(job, prepared)
+            if vocals is None:
+                face_settings = {**settings,"separateVocals":False} if prepared.get("folder") else settings
+                vocals = face_vocals(job, audio, companions, face_settings)
         existing = prepared["_face_observations"] = (key, (tempo, vocals))
     return existing[1]
 
@@ -1226,13 +1678,13 @@ def evidence_for_visor(job, prepared):
                    for source in evidence["sources"].values() if source["role"] == role), None)
     if source is None:
         return None
-    import numpy as np
-    interval = 1e6 / face_audio.FRAME_RATE
-    clock = np.arange(0, evidence["durationUs"], interval)
-    levels = visual_automation.signal(evidence, source, "intensity", clock).tolist()
-    strengths = visual_automation.signal(evidence, source, "activity", clock).tolist()
+    track = implementations.choose("Voice measurement", native_voice.shared(evidence, source))
+    if track is None:
+        import numpy as np
+        clock = np.arange(0, evidence["durationUs"], 1e6 / face_audio.FRAME_RATE)
+        track = [visual_automation.signal(evidence, source, key, clock).tolist() for key in ("intensity", "activity")]
     log(job, f"Vocal movement: from shared musical evidence ({source['id']})")
-    return face_audio.VocalTrack(levels, strengths, threshold=face_audio.STEM_THRESHOLD)
+    return face_audio.VocalTrack(*track, threshold=face_audio.STEM_THRESHOLD)
 
 
 def face_tempo(job, audio, settings):
@@ -1315,6 +1767,8 @@ def vocal_stem_for(job, audio, settings):
             quality=quality,
             model_dir=os.path.join(cache_root, "models"),
             progress=lambda fraction, message: log(job, message))
+        if not reused:
+            implementations.used("Vocal separation", implementations.PYTHON)
     except separate.SeparationUnavailable as exc:
         log(job, f"Vocal separation unavailable: {exc}")
         return None
@@ -1338,39 +1792,146 @@ def vocal_stem_for(job, audio, settings):
     return path
 
 
+def face_in_scene(settings, direction):
+    layout = ((direction or {}).get("plan") or {}).get("layout") or {}
+    return bool(layout.get("visor")) if layout.get("composition") else bool(settings.get("face"))
+
+
+def face_settings(settings):
+    """The settings the character track can depend on (its cache identity)."""
+    return {key: value for key, value in settings.items() if key not in LYRIC_ONLY_KEYS}
+
+
+def placed_face_settings(settings, direction):
+    """Settings with the director's visor region applied, as the face track sees them."""
+    region = ((((direction or {}).get("plan") or {}).get("layout")) or {}).get("visor")
+    if not region:
+        return settings
+    return {**settings, "_directorVisor": region,
+            "faceScale": min(float(settings.get("faceScale", DEFAULTS["faceScale"])), region[2])}
+
+
+def visor_motion_identity(words, settings, direction):
+    """What the curved visor's compiled motion depends on.
+
+    Header-only settings (colour, glow, placement, scale) and the plan's
+    layout regions are left out: the performance reads only the plan's
+    scenes and whether a layout exists.
+    """
+    plan = (direction or {}).get("plan") or {}
+    scenes = [(scene.get("start"), scene.get("character")) for scene in plan.get("scenes", [])]
+    kept = {key: value for key, value in face_settings(settings).items() if key not in face_visor.HEADER_KEYS}
+    return director_inputs.identity([words, kept, bool(plan.get("layout")), scenes])
+
+
+def curved_visor(settings):
+    return settings.get("faceVisor") == "curved" and settings.get("faceStyle") == face_render.MATRIX
+
+
+def expressive_visor(settings):
+    return (settings.get("visorPerformance", "classic") != "classic" or curved_visor(settings))
+
+
 def build_face_track(job, audio, transcript_json, face_path, settings,
                      format_name, tempo=None, beat_phase=0.0,
-                     vocals=None, beat_confidence=1.0):
+                     vocals=None, beat_confidence=1.0, prepared=None,
+                     native_surface=False, native_only=False, direction=None, reuse=None):
     """Write the face's .ass track.
 
-    Returns ``(event_count, performance)``.
+    Returns ``(event_count, performance)``. ``reuse`` is an optional dict: a
+    ``"flat"`` entry (a face_render.FaceMotion from an earlier call with the
+    same visor_motion_identity) skips recomputing the flat face's motion, and
+    on return it holds the motion that was used, for the caller to cache.
     """
     set_state(job, stage="face")
-    words, _ = lyrics_engine.load_transcript(transcript_json)
+    published, _ = lyrics_engine.load_transcript(transcript_json)
+    words, _ = shown_words(prepared, published)
+    projection = acoustic_pilot.shown((prepared or {}).get("pilotProjection"), published, words)
     duration = audio_duration(audio) or (
         max((word["end"] for word in words), default=0.0) + 2.0)
 
     colour = settings.get("faceColor") or settings.get("accent") \
         or DEFAULTS["accent"]
-    return face_render.write_face_ass(
-        face_path, words, duration,
-        colour=colour,
-        video_format=format_name,
+    character = None
+    intent = (direction or {}).get("plan") or {}
+    placement_region = (intent.get("layout") or {}).get("visor")
+    settings = placed_face_settings(settings, direction)
+    flat = (reuse or {}).get("flat") if not native_surface else None
+    if flat is None:
+        resting = face_presets.resolve(settings.get("faceDials"),settings.get("faceExpression"))
+        checkpoint = lambda: check_render_stop(job)
+        performance = character = None      # the native tool's inputs, and what callers read
+        python_character = lambda: None
+        if expressive_visor(settings):
+            context = prepared or {}
+            clock = context.get("duration") or duration
+            pilot = (context.get("acousticPilot") or {}).get("status") == "ready"
+            native = context.get("_visorAcoustic")
+            if pilot and native is None and context.get("folder"):
+                data = performance_timing.read(Path(context["folder"])/"native-ownership.json")
+                native = context["_visorAcoustic"] = data.get("analysis") or {}
+            inputs = (resting,words,clock,settings,face_performance.Cues(vocals,context.get("analysis"),
+                native if pilot else None,context.get("evidence")),(tempo,beat_phase,beat_confidence),
+                projection if pilot else None)
+            scenes = intent if intent.get("layout") else None
+
+            @functools.cache
+            def python_character():
+                return face_performance.Performance(*inputs,checkpoint=checkpoint,intent=scenes)
+
+            if native_surface:
+                answer = implementations.choose("Character performance", native_character.visor(*inputs,intent=scenes))
+                check_render_stop(job)
+                if answer:
+                    track, performance = answer
+                    character = native_character.Performer(clock,settings,track)
+                else:
+                    character = python_character()
+                    character.visor_motion = face_visor.compile_motion(character,settings,checkpoint=checkpoint)
+                face_visor.write_track(face_visor.path_for(face_path),character.visor_motion,
+                                       face_visor.header(character.config,settings))
+                if native_only:
+                    return character.count,character
+            else:
+                performance = native_character.performance_inputs(*inputs[1:],intent=scenes)
+                character = performance and native_character.Performer(clock,settings,None)
+        options = dict(
+            blink_every=float(settings.get("faceBlink", DEFAULTS["faceBlink"])),
+            style=settings.get("faceStyle", DEFAULTS["faceStyle"]),
+            columns=int(settings.get("faceColumns", DEFAULTS["faceColumns"])),
+            motion=(float(settings.get("faceMotion", DEFAULTS["faceMotion"]))
+                    * face_expression.resting_motion(
+                        settings.get("faceExpression",
+                                     DEFAULTS["faceExpression"]))),
+            tempo=tempo, beat_phase=beat_phase,
+            reduced=bool(settings.get("directorReducedMotion") or
+                         settings.get("automationPreset") == "reduced-motion"),
+            manual_tempo=bool(settings.get("bpm")), beat_confidence=beat_confidence)
+
+        def python_flat():
+            return face_render.face_motion(words, duration, vocals=vocals, checkpoint=checkpoint,
+                                           character=python_character(), dials=settings.get("faceDials"),
+                                           expression=settings.get("faceExpression",DEFAULTS["faceExpression"]), **options)
+
+        if performance or not expressive_visor(settings):
+            flat = native_character.flat(
+                resting, words, duration, face_render.unit_scale_for(format_name, float(settings.get("faceScale", DEFAULTS["faceScale"]))),
+                python_flat, performance=performance, performer=character, vocals=vocals, **options)
+            check_render_stop(job)
+        implementations.choose("Character performance", flat is not None)
+        if flat is None:
+            flat = python_flat()
+    if reuse is not None:
+        reuse["flat"] = flat
+    document, count = face_render.render_face_ass(
+        flat, colour=colour, video_format=format_name,
         placement=settings.get("facePlacement", DEFAULTS["facePlacement"]),
         scale=float(settings.get("faceScale", DEFAULTS["faceScale"])),
         glow=bool(settings.get("faceGlow", True)),
-        blink_every=float(settings.get("faceBlink", DEFAULTS["faceBlink"])),
-        dials=settings.get("faceDials"),
-        style=settings.get("faceStyle", DEFAULTS["faceStyle"]),
-        columns=int(settings.get("faceColumns", DEFAULTS["faceColumns"])),
-        motion=(float(settings.get("faceMotion", DEFAULTS["faceMotion"]))
-                * face_expression.resting_motion(
-                    settings.get("faceExpression",
-                                 DEFAULTS["faceExpression"]))),
-        tempo=tempo, beat_phase=beat_phase, vocals=vocals,
-        beat_confidence=beat_confidence, checkpoint=lambda: check_render_stop(job),
-        expression=settings.get("faceExpression",
-                                DEFAULTS["faceExpression"]))
+        placement_region=placement_region)
+    with open(face_path, "w", encoding="utf-8") as handle:
+        handle.write(document)
+    return count, flat.performance
 
 
 def worker(job, settings):
@@ -1451,7 +2012,9 @@ def studio_inputs(payload):
         item = {"audio": audio, "settings": {"face": bool(entry.get("face"))}}
         if project:
             item.update(_project=True, _projectSettings={k: v for k, v in restored.items() if k in DEFAULTS or k in SETTING_KEYS},
-                        _projectStems=project_stems)
+                        _projectStems=project_stems,_projectDirection=assets.get("direction"),
+                        _projectInputs={key: row["sha256"] for key, row in portable_project.read(project)["assets"].items()},
+                        _projectPrepared=portable_project.prepared(project))
         if isinstance(payload.get("recognise"), bool):
             item["recognise"] = payload["recognise"]
         if entry.get("lyricsText") is not None:
@@ -1513,6 +2076,8 @@ def studio_summary(prepared):
             "face": bool(settings.get("face")), "vocals": bool(prepared["companions"].get("vocals")),
             "remaining": remaining, "timed": timed, "plain": plain,
             "performance": prepared.get("performance", {}).get("summary"),
+            "stages": prepared.get("stages", []),
+            "stageSummary": stage_health.summary(prepared["stages"]) if prepared.get("stages") else None,
             "acousticSources": [
                 {"id": source["id"], "role": source["role"], "origin": source["origin"],
                  "file": os.path.basename(source["path"]), "features": sorted(source["features"]),
@@ -1521,7 +2086,80 @@ def studio_summary(prepared):
             "acousticWarnings": (prepared.get("evidence") or {}).get("warnings", [])}
 
 
+#: Settings that decide what preparation measures, and so whether a saved one still answers for it.
+ANALYSIS_KEYS = ("lyricFree", "stemMode", "acousticQuality")
+#: A project's files that preparation starts from. Hand timing is read again on every opening.
+PREPARED_FROM = (".words.json", ".json", ".corrected.json", ".performance.json", ".written-lyrics.json")
+
+
+def reopened(job, item, settings, folder):
+    """The song as its project was saved, without analysing it again, or None to prepare it.
+
+    Only when everything the saved preparation started from is still the same. Anything else, or
+    a document that cannot be read, is prepared in the ordinary way, which keeps saved timing.
+    """
+    saved, audio = item.get("_projectPrepared"), item["audio"]
+    if not saved or settings.get("reuseJson") is False:
+        return None
+    effective = item_settings(item, settings, folder)
+    wanted = saved["assets"]
+    chosen = {"cover": effective.get("cover"), "lyrics": item.get("lyrics"), "vocals": item.get("vocals")}
+    if any(path and os.path.realpath(path) != os.path.realpath(wanted.get(key, "")) for key, path in chosen.items()):
+        return None
+    for suffix in PREPARED_FROM:
+        path = wanted.get("timing" + suffix) or str(Path(audio).with_suffix(suffix))
+        digest = item["_projectInputs"].get("timing" + suffix)
+        if (performance_timing.identity(path) if os.path.isfile(path) else None) != digest:
+            return None
+    if "lyricsText" in item:
+        written = performance_timing.read(performance_timing.sidecar(audio, ".written-lyrics.json"))
+        if (written.get("text") or "").strip() != item["lyricsText"]:
+            return None
+    try:
+        prepared = prepared_song.read(saved["document"], wanted, settings=effective, song=audio, checksum=saved["sha256"])
+    except (prepared_song.Unsupported, OSError) as reason:
+        log(job, f"Preparing this project again. {reason}")
+        return None
+    before = prepared.pop("_preparedWith")
+    if any(effective.get(key) != before.get(key) for key in ANALYSIS_KEYS) \
+            or automation_active(effective) and not prepared.get("evidence") \
+            or settings.get("_acousticPilot") is True and not prepared.get("acousticPilot") and not effective["lyricFree"]:
+        return None
+    if prepared["defaultCover"]:
+        prepared["cover"] = neutral_artwork(folder)
+    prepared.update(audio=audio, folder=folder, out_dir=effective.get("outputDir") or os.path.dirname(audio))
+    # A song with hand timing has no transcript of its own: the export writes the approved words here.
+    prepared["transcript"] = prepared.get("transcript") or os.path.join(folder, "performed.json")
+    # The pilot's own evidence is read from the song's folder, by the face, the scenes and the next save.
+    ownership = Path(saved["document"]).parent / prepared_song.OWNERSHIP
+    if prepared.get("acousticPilot") and ownership.is_file():
+        shutil.copyfile(ownership, Path(folder) / prepared_song.OWNERSHIP)
+    prepared["out_path"] = os.path.join(prepared["out_dir"], video_formats.output_name(audio, effective["format"]))
+    preferences = performance_timing.preferences(audio)
+    if preferences.get("presentation") in performance_timing.MODES:
+        effective["karaokePresentation"] = preferences["presentation"]
+    if item.get("_projectDirection"):
+        prepared["_projectDirection"] = item["_projectDirection"]
+    if item.get("_projectStems"):
+        prepared["_projectStems"] = item["_projectStems"]
+    mix = os.path.join(folder, "mix.wav")
+    audio_visuals.decode_wav(audio, mix, FFMPEG)
+    prepared["mix"] = mix
+    prepared["artwork"] = prepare_cover(prepared["cover"], folder, effective["format"])
+    if prepared.get("vocalWave") is not None and (vocal := preview_vocal(job, prepared["companions"].get("vocals"), folder)):
+        prepared["vocalPreview"] = vocal
+    # A waveform or a party effect chosen after preparation needs more of the sound than was measured for it.
+    measured = prepared["analysis"]
+    if (effective["waveform"] != "off") != bool(measured.bands) or party_bpm(effective) \
+            or (effective["visualMode"] == "party") != (measured.motion is not None):
+        prepared["analysis"] = analyse_track(mix, effective, prepared.get("vocalPreview"))
+    log(job, "Opened as it was saved, without analysing the song again.")
+    return prepared
+
+
 def prepare_studio_track(job, item, settings, folder):
+    if prepared := reopened(job, item, settings, folder):
+        return prepared
     prepared = prepare_item(job, item, settings, workspace=folder)
     mix_path = os.path.join(folder, "mix.wav")
     set_state(job, stage="karaoke", progress=0.90)
@@ -1541,6 +2179,29 @@ def prepare_studio_track(job, item, settings, folder):
     prepared["duration"] = prepared["analysis"].duration
     if draft:
         draft.duration = min(draft.duration, prepared["duration"])
+    stages = stage_health.Stages()
+    if settings.get("_acousticPilot") is not True:
+        stages.report("pilot", stage_health.DISABLED, "Switched off.")
+    elif prepared["settings"].get("lyricFree"):
+        stages.report("pilot", stage_health.NOT_NEEDED, "Lyrics are switched off for this song.")
+    else:
+        set_state(job, stage="acousticPilot", progress=0.97)
+        words = draft.resolved()[0] if draft else lyrics_engine.load_transcript(prepared["transcript"])[0]
+        raw = (lyrics_engine.load_words(prepared["rawTranscript"])
+               if prepared.get("reference") and prepared.get("rawTranscript") else [])
+        prepared["acousticPilot"], prepared["pilotProjection"] = acoustic_pilot.prepare_fresh(
+            prepared["audio"], prepared["companions"].get("vocals"), folder,
+            words, raw, supplied=bool(prepared.get("reference")), health=stages.reporter("pilot"))
+        log(job, "Native acoustic pilot: " + prepared["acousticPilot"]["status"] + ".")
+    if acoustic_pilot.executable() is not None:
+        prepared.setdefault("stages", []).extend(stages.rows())
+    for row in prepared.get("stages", []):
+        if row["stage"] in ("music", "phonemes", "pilot") and row["status"] == stage_health.SUCCEEDED:
+            implementations.used("Acoustic analysis", implementations.NATIVE)
+    log(job, stage_health.summary(prepared.get("stages", [])))
+    if prepared["settings"].get("director") or (not prepared["defaultCover"] and prepared["settings"]["compositionMode"] != "legacy"):
+        set_state(job,stage="direction",progress=.985)
+        direction_for(job,prepared,prepared["settings"])
     return prepared
 
 
@@ -1553,12 +2214,11 @@ def run_prepare_worker(request_file):
     def report(event):
         print(json.dumps(event), file=output, flush=True)
 
+    implementations.listen(lambda part, who: report({"implementation": [part, who]}))
     try:
         with contextlib.redirect_stdout(sys.stderr):
             track = prepare_studio_track({"log": [], "_report": report}, item, settings, directory)
-        # Only the parent reads this file from its own private temporary directory.
-        with open(os.path.join(directory, "prepared.bin"), "wb") as handle:
-            pickle.dump(track, handle)
+        prepared_song.write(track, directory)
     except Exception as exc:
         report({"error": str(exc)})
         return 1
@@ -1567,7 +2227,6 @@ def run_prepare_worker(request_file):
 
 def prepare_interruptibly(job, item, settings, folder):
     request = os.path.join(folder, "prepare.json")
-    result = os.path.join(folder, "prepared.bin")
     lyric_sync.write_json(request, [item, settings])
     with open(os.path.join(folder, "worker.log"), "w+", encoding="utf-8") as diagnostics:
         with JOBS_LOCK:
@@ -1592,6 +2251,8 @@ def prepare_interruptibly(job, item, settings, folder):
                         set_state(job, **event["state"])
                     if event.get("message"):
                         log(job, event["message"])
+                    if "implementation" in event:
+                        implementations.used(*event["implementation"])
                     if "error" in event:
                         error = event["error"]
             worker.wait()
@@ -1605,8 +2266,7 @@ def prepare_interruptibly(job, item, settings, folder):
         if worker.returncode:
             diagnostics.seek(0)
             raise RuntimeError(error or diagnostics.read()[-500:] or "Preparation worker exited.")
-    with open(result, "rb") as handle:
-        return pickle.load(handle)
+    return prepared_song.read(os.path.join(folder, prepared_song.DOCUMENT))
 
 
 def track_state(job, index, state, **values):
@@ -1657,15 +2317,32 @@ def studio_prepare(job, settings, indices=None):
               progress=1.0, preparing=False, errors=errors)
 
 
+def shown_words(prepared, words, lines=None):
+    """Published words without the overlaps that one highlight, or one mouth, cannot show."""
+    if "timingSource" not in (prepared or {}):
+        return words, lines         # a hand-corrected lyric draft or a plain transcript
+    return performance_timing.display(words, lines)
+
+
 def project_presentation(prepared, words, lines):
+    published = words
+    words, lines = shown_words(prepared, words, lines)
+    pilot = prepared.get("acousticPilot")
+    mode = pilot.get("mode") if pilot and pilot.get("status") == "ready" else None
+    projection = acoustic_pilot.shown(prepared.get("pilotProjection"), published, words) if mode else None
     overlay = karaoke_timing.read_overlay(prepared["audio"])
     if overlay:
         projected = karaoke_timing.project_timeline(words, lines, overlay, prepared["duration"])
         if projected[0] is not words or not prepared.get("generatedTimeline"):
-            return projected
+            return acoustic_pilot.word_only(*projected) if mode == "word" else projected
     if prepared.get("performance"):
-        return performance_timing.presentation(words, lines, prepared["settings"].get("karaokePresentation") or "adaptive")
-    return words, lines
+        fallback_mode = "syllable" if mode in ("syllable", "sound") else (
+            prepared["settings"].get("karaokePresentation") or "adaptive")
+        words, lines = performance_timing.presentation(
+            words, lines, fallback_mode)
+    if not mode:
+        return words, lines
+    return acoustic_pilot.project(words, lines, projection, mode)
 
 
 def use_timing_source(prepared, source):
@@ -1690,7 +2367,15 @@ def studio_track(prepared, selected=None):
         smart=settings["smartSize"], gap_break=settings["lineGap"], video_format=settings["format"])
     baseline = lyrics_engine.reading_baseline(
         video_formats.get_video_format(settings["format"]), active_size, settings["waveform"])
-    return {"words": words, "sourceWords": source_words if words is not source_words else None,
+    shared = prepared.get("shared")
+    evidence = None
+    if shared:
+        evidence = {"schema": performance_evidence.SCHEMA, "rate": shared.rate,
+                    "sources": shared.sources, "events": len(shared.timeline["events"]),
+                    "occurrences": [performance_evidence.occurrence(w, shared.rate, i)
+                                    for i, w in enumerate(source_words)]}
+    return {"evidence": evidence, "words": words, "sourceWords": source_words if words is not source_words else None,
+            "acousticPilot": prepared.get("acousticPilot"),
             "karaokeMode": overlay["mode"] if overlay and not prepared.get("generatedTimeline") else
             settings.get("karaokePresentation") or ("adaptive" if prepared.get("performance") else "word"),
             "analysisReport": prepared.get("performance", {}).get("report"),
@@ -1719,7 +2404,32 @@ def cut_media(source, target, start, duration):
         raise RuntimeError("Could not read the selected audio excerpt.")
 
 
+class _StepClock:
+    """Opt-in timing of preview steps (PROTOKE_PREVIEW_PROFILE=path.csv). Development only."""
+
+    def __init__(self):
+        self.path = os.environ.get("PROTOKE_PREVIEW_PROFILE")
+        self.last = time.perf_counter()
+        self.rows = []
+
+    def __call__(self, step):
+        now = time.perf_counter()
+        self.rows.append((step, now - self.last))
+        self.last = now
+
+    def write(self, label):
+        if not self.path:
+            return
+        new = not os.path.exists(self.path)
+        with open(self.path, "a", encoding="utf-8") as out:
+            if new:
+                out.write("label,step,seconds\n")
+            for step, seconds in self.rows:
+                out.write(f"{label},{step},{seconds:.4f}\n")
+
+
 def studio_gpu_preview(prepared, words, lines, position, renderer, *, portable=False):
+    clock = _StepClock()
     settings = prepared["settings"]
     if renderer == "compatibility":
         return {"fallback": "Compatibility preview selected."}
@@ -1737,41 +2447,63 @@ def studio_gpu_preview(prepared, words, lines, position, renderer, *, portable=F
     try:
         job = {"log": []}
         geometry = settings["format"]
-        profile = ({"width": 540, "height": 960} if geometry == "portrait"
-                   else {"width": 960, "height": 540})
+        profile = video_formats.get_video_format(geometry) if not portable else (
+            {"width": 540, "height": 960} if geometry == "portrait" else {"width": 960, "height": 540})
         transcript = os.path.join(folder, "preview.words.json")
         lyric_sync.write_json(transcript, {"lines": [{"words": line} for line in lines]}
                               if lines is not None else words)
+        clock("transcript")
         projected = project_presentation(prepared, words, lines)
+        clock("project_presentation")
         lyrics = os.path.join(folder, "lyrics.ass")
         direction = direction_for(job, prepared, settings)
+        clock("direction_for")
         style_lyrics(transcript, lyrics, directed_style(settings, direction), prepared["colour_seed"], timeline=projected)
+        clock("style_lyrics")
         audio = prepared["audio"]
         face = None
-        if settings.get("face"):
+        if face_in_scene(settings,direction):
             old = prepared.get("_preview_face")
-            # Colour, expression and manual timing can change the drawings.
-            # Acoustic observations remain keyed to audio and analysis inputs.
-            identity = hashlib.sha256(json.dumps([words, settings], sort_keys=True).encode()).hexdigest()
+            native_surface = not portable and render_composition.selected_renderer()[0]=="metal" and curved_visor(settings)
+            identity = director_inputs.identity([words,face_settings(settings),native_surface,(direction or {}).get("plan")])
+            flat = os.path.join(folder,"visor.ass")
+            face = face_visor.path_for(flat) if native_surface else flat
+            motion = prepared.get("_preview_visor_motion")
+            motion_identity = visor_motion_identity(words,settings,direction)
+            flat_motion = prepared.get("_preview_flat_motion")
             if old and old[0] == identity and os.path.isfile(old[1]):
-                face = os.path.join(folder, "visor.ass")
-                shutil.copyfile(old[1], face)
+                shutil.copyfile(old[1],face)
+            elif native_surface and motion and motion[0] == motion_identity:
+                # Only header inputs changed (colour, glow, placement, scale).
+                face_visor.write_track(face,motion[1],face_visor.header(motion[2],placed_face_settings(settings,direction)))
             else:
-                face = os.path.join(folder, "visor.ass")
-                (tempo, phase, confidence), vocals = face_observations(job, prepared)
-                build_face_track(job, audio, transcript, face, settings, geometry, tempo=tempo,
-                                 beat_phase=phase, beat_confidence=confidence, vocals=vocals)
-            prepared["_preview_face"] = (identity, face)
+                # A flat face whose motion is unchanged only redraws its
+                # colour, glow, placement and size.
+                reuse = {"flat": flat_motion[1]} if (not native_surface and flat_motion
+                                                     and flat_motion[0] == motion_identity) else {}
+                (tempo,phase,confidence), vocals = face_observations(job,prepared)
+                _, character = build_face_track(job,audio,transcript,flat,settings,geometry,tempo=tempo,
+                    beat_phase=phase,beat_confidence=confidence,vocals=vocals,prepared=prepared,
+                    native_surface=native_surface,native_only=native_surface,direction=direction,reuse=reuse)
+                if native_surface:
+                    prepared["_preview_visor_motion"] = (motion_identity,character.visor_motion,character.config)
+                else:
+                    prepared["_preview_flat_motion"] = (motion_identity,reuse["flat"])
+            prepared["_preview_face"] = (identity,face)
+        clock("face")
         equaliser = None
         if settings.get("waveform", "off") != "off" and prepared.get("analysis") is not None:
             equaliser = os.path.join(folder, "equaliser.ass")
             # Generate at the export composition size. libass scales the track at preview time.
             audio_visuals.write_equaliser(equaliser, prepared["analysis"],
                                           video_formats.get_video_format(geometry), settings, projected[0])
-        artwork_path = prepare_cover(prepared["cover"], folder, geometry, profile)
+        clock("equaliser")
+        artwork_path = prepared["cover"] if direction else prepare_cover(prepared["cover"], folder, geometry, profile)
+        clock("cover")
         result = render_composition.recipe(profile, prepared["duration"], artwork_path, lyrics, face, equaliser,
                                            words=projected[0], settings=settings, evidence=prepared.get("evidence"),
                                            analysis=prepared.get("analysis"), direction=direction)
+        clock("recipe")
     except Exception:
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -1787,6 +2519,8 @@ def studio_gpu_preview(prepared, words, lines, position, renderer, *, portable=F
                 "width": result["width"], "height": result["height"],
                 "intensity": result.get("automationIntensity", 1),
                 "software": (probe.get("renderer") or {}).get("software") is True}
+    clock("cleanup")
+    clock.write(os.environ.get("PROTOKE_PREVIEW_LABEL", ""))
     return {"composition": result, "audio": audio, "position": position}
 
 
@@ -1802,6 +2536,7 @@ def studio_clip(prepared, words, lines, position, *, portable_fallback=False):
             return studio_portable_clip(prepared, proof)
         if automation_active(settings) or settings.get("renderer") == "native":
             raise RuntimeError(proof["fallback"])
+    published = words
     if audio:
         words, lines = project_presentation(prepared, words, lines)
     duration = prepared["duration"]
@@ -1818,45 +2553,41 @@ def studio_clip(prepared, words, lines, position, *, portable_fallback=False):
         lyric_sync.write_json(transcript, {"lines": [{"words": line} for line in lines]}
                               if lines is not None else words)
         styled = os.path.join(directory, "lyrics.ass")
-        style_lyrics(transcript, styled, settings, prepared["colour_seed"])
+        direction = direction_for(preview_job,prepared,settings) if audio else None
+        style_lyrics(transcript, styled, directed_style(settings,direction), prepared["colour_seed"],timeline=(words,lines))
         with open(styled, encoding="utf-8") as handle:
             document = lyrics_engine.ass_excerpt(handle.read(), start, length)
         with open(styled, "w", encoding="utf-8") as handle:
             handle.write(document)
 
-        visible_words = [dict(word, start=max(0.0, word["start"] - start),
-                              end=min(length, word["end"] - start))
-                         for word in words if word["end"] > start and word["start"] < start + length]
-        for word in visible_words:
-            if "acousticPhones" in word:
-                word["acousticPhones"] = [dict(phone, start=max(0.0, phone["start"] - start),
-                                               end=min(length, phone["end"] - start))
-                                           for phone in word["acousticPhones"]
-                                           if phone["end"] > start and phone["start"] < start + length]
         face = None
-        if settings["face"]:
-            lyric_sync.write_json(transcript, {"lines": [{"words": visible_words}]})
-            voice = None
-            if settings["faceVocals"]:
-                stem = prepared["companions"].get("vocals")
-                source = mix
-                if stem:
-                    source = os.path.join(directory, "voice.wav")
-                    cut_media(stem, source, start, length)
-                voice = face_audio.VocalTrack.measure(
-                    source, FFMPEG, isolated=bool(stem),
-                    threshold=face_audio.STEM_THRESHOLD if stem else face_audio.MIX_THRESHOLD)
+        if face_in_scene(settings,direction):
+            # Generate on the same absolute clock as export. This also keeps
+            # blink, head phase and articulation context across excerpt starts.
             face = os.path.join(directory, "face.ass")
-            build_face_track(preview_job, mix, transcript, face, settings, settings["format"],
-                             vocals=voice)
+            (tempo, phase, confidence), voice = face_observations(preview_job, prepared)
+            sung = os.path.join(directory, "sung.json")
+            lyric_sync.write_json(sung, {"lines": [{"words": published}]})
+            build_face_track(preview_job, prepared["audio"], sung, face, settings,
+                             settings["format"], tempo=tempo, beat_phase=phase,
+                             beat_confidence=confidence, vocals=voice, prepared=prepared,direction=direction)
+            with open(face, encoding="utf-8") as handle:
+                document = lyrics_engine.ass_excerpt(handle.read(), start, length)
+            with open(face, "w", encoding="utf-8") as handle:
+                handle.write(document)
         profile = ({"width": 360, "height": 640} if settings["format"] == "portrait"
                    else {"width": 640, "height": 360})
         output = os.path.join(directory, "preview.mp4")
+        # Background motion takes excerpt-local lyric windows even though
+        # face and subtitle tracks are sampled on the original clock.
+        visible_words = [dict(word, start=max(0.0, word["start"] - start),
+                              end=min(length, word["end"] - start))
+                         for word in words if word["end"] > start and word["start"] < start + length]
         analysis = audio_visuals.excerpt(prepared["analysis"], start, length)
-        render_video(preview_job, mix, prepared["artwork"], styled, output,
+        render_video(preview_job, mix, prepared["cover"] if direction else prepared["artwork"], styled, output,
                      preset="ultrafast", settings=settings, format_name=settings["format"],
                      face_path=face, analysis=analysis, profile=profile,
-                     lyric_words=visible_words, motion_seed=prepared["colour_seed"], allow_native=False)
+                     lyric_words=visible_words, motion_seed=prepared["colour_seed"], allow_native=False,direction=direction)
         os.replace(output, target)
     return target
 
@@ -2024,6 +2755,12 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(503, {"error": "The local diagnostics folder is unavailable."})
                 else:
                     self._send(200, diagnostic_snapshot())
+            elif parsed.path == "/api/implementations":
+                with JOBS_LOCK:
+                    busy = any(job.get("status") == "running" for job in JOBS.values())
+                self._send(200, {"busy": busy, "parts": implementations.counted()})
+            elif parsed.path == "/api/analysis-capabilities":
+                self._send(200, analysis_inventory())
             elif parsed.path == "/api/render-capabilities":
                 self._send(200, render_composition.capabilities())
             elif parsed.path == "/api/defaults":
@@ -2038,11 +2775,14 @@ class Handler(BaseHTTPRequestHandler):
                     "facePlacements": list(face_render.PLACEMENTS),
                     "facePlacementRatios": face_render.PLACEMENTS,
                     "faceStyles": list(face_render.STYLES),
+                    "directorProfiles": list(director_inputs.PROFILES),
+                    "visorProfiles": list(face_performance.PROFILES),
                     "faceExpressions": face_presets.catalogue(),
                     "faceDials": {"eye": face_presets.EYE_DIALS,
                                   "mouth": face_presets.MOUTH_DIALS,
                                   "face": face_presets.FACE_DIALS},
                     "fonts": platform_support.font_choices(),
+                    "acousticPilotAvailable": acoustic_pilot.executable() is not None,
                     "ffmpeg": bool(FFMPEG),
                     "ffmpegHint": platform_support.ffmpeg_install_hint(),
                 })
@@ -2135,12 +2875,28 @@ class Handler(BaseHTTPRequestHandler):
         try:
             action = self.path.rsplit("/", 1)[-1]
             if action == "component-status":
-                self._send(200, {name: components.status(name) for name in components.SETUP})
+                self._send(200, {name: components.status(name) for name in components.offered()})
                 return
             if action == "component-setup":
                 if payload.get("confirmed") is not True:
                     raise ValueError("Confirm the component setup first.")
-                self._send(200, components.start(str(payload.get("component"))))
+                answer = components.start(str(payload.get("component")))
+                implementations.used("Model management", implementations.PYTHON)
+                self._send(200, answer)
+                return
+            if action == "component-check":
+                self._send(200, components.start(str(payload.get("component")), "check"))
+                return
+            if action == "component-stop":
+                self._send(200, components.stop(str(payload.get("component"))))
+                return
+            if action == "component-remove":
+                if payload.get("confirmed") is not True:
+                    raise ValueError("Confirm the removal first.")
+                with JOBS_LOCK:
+                    if any(job.get("status") == "running" for job in JOBS.values()):
+                        raise ValueError("Wait for the current preparation or export before removing models.")
+                self._send(200, components.remove(str(payload.get("component"))))
                 return
             if action == "ipa-status":
                 self._send(200, ipa_model.status())
@@ -2165,6 +2921,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if action == "prepare":
                 settings = studio_settings(payload)
+                settings["_acousticPilot"] = payload.get("experimentalAcousticPilot") is True and bool(acoustic_pilot.executable())
                 items = studio_inputs(payload)
                 jid = uuid.uuid4().hex
                 job = {"id": jid, "status": "running", "stage": "queued",
@@ -2188,6 +2945,7 @@ class Handler(BaseHTTPRequestHandler):
             project_options = None
             discard = None
             worker = None
+            visual_edit = None
             with JOBS_LOCK:
                 job = JOBS.get(payload.get("jobId"))
                 if not job or "_prepared" not in job:
@@ -2199,6 +2957,8 @@ class Handler(BaseHTTPRequestHandler):
                     info = {"jobId": job["id"]}
                 elif running:
                     raise ValueError("This queue is still running.")
+                elif job.get("editingDirection"):
+                    raise ValueError("Wait for the composition update to finish.")
                 elif action in ("automation", "automation-save", "automation-preset", "automation-curve",
                                 "automation-defaults", "automation-state"):
                     track = job["_prepared"].get(payload.get("track"))
@@ -2244,19 +3004,30 @@ class Handler(BaseHTTPRequestHandler):
                     if track is None:
                         raise ValueError("Choose a prepared song.")
                     candidate = dict(track["settings"])
-                    for name in DIRECTOR_KEYS:
+                    for name in DIRECTOR_KEYS + APPEARANCE_KEYS:
                         if name in payload:
                             candidate[name] = payload[name]
+                    profile = payload.get("applyProfile")
+                    if isinstance(profile,str) and profile in director_inputs.PROFILES:
+                        axes = director_inputs.PROFILES[profile]
+                        candidate.update(directorGeneration="e27" if candidate.get("compositionMode") != "legacy" else "e26",
+                                         directorProfile=profile,director=True)
+                        candidate.update(zip(("directorIntensity","directorCreativity","directorAesthetic"),axes))
+                        candidate["directorPitch"] = "off" if profile=="precision" else "subtle"
+                        candidate["directorArtwork"] = "static" if profile=="precision" else "depth"
                     if payload.get("regenerate") is True:
                         candidate["director"] = True
                         candidate["directorSeed"] = secrets.randbelow(2 ** 31 - 1) + 1
                     normalise_settings(candidate)
-                    track["settings"].update({key: candidate[key] for key in DIRECTOR_KEYS})
-                    direction = direction_for({"log": []}, track, track["settings"])
-                    info = {"settings": {key: track["settings"][key] for key in AUTOMATION_KEYS},
-                            "plan": director.summary(direction["plan"]) if direction else None,
-                            "scenes": [{k: scene[k] for k in ("start", "end", "label", "role", "motif", "camera")}
-                                       for scene in direction["plan"]["scenes"]] if direction else []}
+                    visual_edit = (track, {**track, "settings": candidate})
+                    job["editingDirection"] = True
+                elif action == "artwork":
+                    track = job["_prepared"].get(payload.get("track"))
+                    cover = payload.get("cover")
+                    if track is None or (cover is not None and (not isinstance(cover, str) or not os.path.isfile(cover))):
+                        raise ValueError("Choose an artwork file for the prepared song.")
+                    visual_edit = (track, {**track, "cover": cover, "defaultCover": cover is None})
+                    job["editingDirection"] = True
                 elif action == "automation-switch":
                     track = job["_prepared"].get(payload.get("track"))
                     name = payload.get("preset")
@@ -2273,8 +3044,17 @@ class Handler(BaseHTTPRequestHandler):
                     destination = payload.get("destination")
                     if not isinstance(destination, str) or not destination:
                         raise ValueError("Choose a new project folder.")
+                    apply_look(project_track["settings"], payload)
                     project_options = (destination, project_track, {
                         k: v for k, v in project_track["settings"].items() if k in DEFAULTS or k in SETTING_KEYS})
+                elif action == "pilot-presentation":
+                    track = job["_prepared"].get(payload.get("track"))
+                    pilot = track.get("acousticPilot") if track else None
+                    mode = payload.get("mode")
+                    if not pilot or pilot.get("status") != "ready" or mode not in acoustic_pilot.MODES:
+                        raise ValueError("The native acoustic pilot has no prepared display mode for this song.")
+                    pilot["mode"] = mode
+                    info = studio_track(track, payload.get("word"))
                 elif action == "presentation":
                     mode = payload.get("mode")
                     track = job["_prepared"].get(payload.get("track"))
@@ -2312,6 +3092,11 @@ class Handler(BaseHTTPRequestHandler):
                     job.update(status="running", stage="queued", progress=0.0, preparing=True,
                                cancelRequested=False, _cancel=threading.Event())
                     worker = (studio_prepare, (job, active_settings, indices))
+                elif action == "look":
+                    track = job["_prepared"].get(payload.get("track"))
+                    if track is not None:  # a retried preparation may have dropped it
+                        apply_look(track["settings"], payload)
+                    info = {}
                 elif action == "discard":
                     job.update(status="discarded", stage="finished")
                     job["_prepared"].clear()
@@ -2319,14 +3104,13 @@ class Handler(BaseHTTPRequestHandler):
                     discard = job["_folder"]
                 elif action == "render":
                     plan = studio_render_plan(job, payload)
-                    if payload.get("renderer") in ("automatic", "native", "compatibility"):
-                        for index, _ in plan:
-                            job["_prepared"][index]["settings"]["renderer"] = payload["renderer"]
-                    if payload.get("automationIntensity") is not None:
-                        index = payload.get("track")
-                        if index in job["_prepared"]:
-                            job["_prepared"][index]["settings"]["automationIntensity"] = visual_automation.number(
-                                payload["automationIntensity"], 1, 0, 1.5)
+                    for index, _ in plan:
+                        active = job["_prepared"][index]["settings"]
+                        if payload.get("renderer") in ("automatic","native","compatibility"):
+                            active["renderer"] = payload["renderer"]
+                        normalise_settings(active)
+                    if payload.get("track") in job["_prepared"]:
+                        apply_look(job["_prepared"][payload["track"]]["settings"], payload)
                     job.update(status="running", stage="queued", progress=0.0, rendering=True,
                                cancelRequested=False, _cancel=threading.Event())
                     worker = (studio_render, (job, plan))
@@ -2360,14 +3144,38 @@ class Handler(BaseHTTPRequestHandler):
                         words, lines = draft.resolved(tentative, revisit=payload.get("revisit") is True)
                     else:
                         words, lines = lyrics_engine.load_transcript(prepared["transcript"])
-                    if payload.get("automationIntensity") is not None:
-                        prepared["settings"]["automationIntensity"] = visual_automation.number(payload["automationIntensity"], 1, 0, 1.5)
+                    apply_look(prepared["settings"], payload)
                     clip = (prepared, words, lines, position)
                     gpu_preview = action != "clip"
                 else:
                     raise ValueError("Unknown studio action.")
-            if project_options is not None:
-                project_file = portable_project.create(*project_options,
+            if visual_edit is not None:
+                track, updated = visual_edit
+                try:
+                    if action == "artwork":
+                        source = updated["cover"] or neutral_artwork(updated["folder"])
+                        updated["artwork"] = prepare_cover(source, updated["folder"], updated["settings"]["format"])
+                        updated["cover"] = source
+                    direction = direction_for(job, updated, updated["settings"])
+                    info = {"settings": {key: updated["settings"][key] for key in AUTOMATION_KEYS},
+                            "plan": director.summary(direction["plan"]) if direction and not direction["plan"].get("still") else None,
+                            "scenes": [{k: scene[k] for k in ("start", "end", "label", "role", "motif", "camera")}
+                                       for scene in direction["plan"].get("scenes",[])] if direction else []}
+                    info["settings"].update({key: updated["settings"][key] for key in APPEARANCE_KEYS})
+                    with JOBS_LOCK:
+                        track.update(updated)
+                finally:
+                    with JOBS_LOCK:
+                        job.pop("editingDirection", None)
+            elif project_options is not None:
+                _, saved_track, saved_settings = project_options
+                direction_for(job, saved_track, saved_settings)
+                try:
+                    document = prepared_song.write(saved_track, saved_track["folder"]) if saved_track.get("folder") else None
+                except (OSError, TypeError, ValueError) as reason:
+                    log(job, f"The project will be prepared again when it opens. {reason}")
+                    document = None
+                project_file = portable_project.create(*project_options, document=document,
                     packed=payload.get("referenceMedia") is not True,
                     include_evidence=payload.get("includeEvidence") is True, ffprobe=FFPROBE)
                 if DIAGNOSTICS is not None:

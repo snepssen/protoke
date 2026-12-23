@@ -6,6 +6,10 @@ import math
 import struct
 import subprocess
 
+import audio_decode
+import implementations
+import native_voice
+
 
 VISUAL_MODES = ("still", "ambient", "party")
 WAVEFORM_MODES = ("off", "center", "bottom", "side")
@@ -269,21 +273,12 @@ def _tempo_and_phase(novelty, frame_rate, minimum, maximum):
 
 def decode_for_tempo(audio_path, ffmpeg, seconds=90, sample_rate=400):
     """A low-rate PCM decode. Pass no time limit for track-wide analysis."""
-    cmd = [ffmpeg, "-v", "error"]
-    if seconds is not None:
-        cmd += ["-t", str(seconds)]
-    cmd += ["-i", audio_path, "-ac", "1", "-ar", str(sample_rate),
-            "-f", "f32le", "pipe:1"]
     try:
-        result = subprocess.run(cmd, capture_output=True,
-                                timeout=seconds + 30 if seconds is not None else 900)
-    except (OSError, subprocess.TimeoutExpired):
+        samples = audio_decode.decode(audio_path, ffmpeg, sample_rate, seconds=seconds,
+                                      timeout=seconds + 30 if seconds is not None else 900)
+    except (OSError, subprocess.TimeoutExpired, audio_decode.DecodeError):
         return []
-    if result.returncode or len(result.stdout) < 4:
-        return []
-    count = len(result.stdout) // 4
-    return [value[0] for value in struct.iter_unpack(
-        "<f", result.stdout[:count * 4])]
+    return [value[0] for value in struct.iter_unpack("<f", samples)]
 
 
 def estimate_bpm(audio_path, ffmpeg, seconds=90):
@@ -294,6 +289,9 @@ def estimate_bpm(audio_path, ffmpeg, seconds=90):
 
 def estimate_tempo(audio_path, ffmpeg, seconds=90):
     """``(bpm, phase_seconds, confidence)`` for a track."""
+    native = implementations.choose("Voice measurement", native_voice.tempo(audio_path, seconds))
+    if native:
+        return native
     return estimate_tempo_and_phase(
         decode_for_tempo(audio_path, ffmpeg, seconds), 400.0)
 

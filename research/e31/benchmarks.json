@@ -1,0 +1,51 @@
+{
+ "machine": "M1 MacBook Pro",
+ "song": "Maybe One More, 4:03, Artwork, Auto Director",
+ "increment2": {
+  "composeStepSeconds": {
+   "python": [
+    0.142,
+    0.16
+   ],
+   "native": [
+    0.056,
+    0.062
+   ]
+  },
+  "directorEditSeconds": {
+   "python": [
+    0.165,
+    0.181
+   ],
+   "native": [
+    0.104,
+    0.115
+   ]
+  },
+  "cachedEditSeconds": [
+   0.021,
+   0.029
+  ],
+  "compositionOracle": {
+   "cases": 262,
+   "identical": 262
+  }
+ },
+ "increment1": {
+  "plannerOracle": {
+   "cases": 198,
+   "identical": 198
+  },
+  "plannerSeconds": {
+   "python": 0.007,
+   "nativeCLI": 0.034,
+   "nativeInProcess": 0.025
+  }
+ },
+ "tests": {
+  "python": 336,
+  "pythonSkipped": 1,
+  "swift": 62,
+  "releaseAuditFindings": 22
+ }
+}

@@ -13,6 +13,7 @@ sys.path.insert(0, str(TOOL))
 import app  # noqa: E402
 import lyrics_align  # noqa: E402
 import lyrics_engine  # noqa: E402
+import track_assets  # noqa: E402
 import video_effects  # noqa: E402
 import video_formats  # noqa: E402
 
@@ -292,6 +293,17 @@ class LyricsAlignmentTests(unittest.TestCase):
     def test_rtf_conversion_discards_font_table(self):
         rtf = r"{\rtf1{\fonttbl{\f0 Helvetica;}}Hello\par world}"
         self.assertEqual(lyrics_align.rtf_to_text(rtf).strip(), "Hello\nworld")
+
+    def test_rtf_unicode_keeps_neither_its_codes_nor_its_substitutes(self):
+        # TextEdit, then Word: \\uc0 names no substitute, otherwise one follows each character.
+        self.assertEqual(lyrics_align.rtf_to_text(r"{\rtf1 it\uc0\u8217 s \u-10179 \u-8704 }"), "it’s \U0001F600")
+        self.assertEqual(lyrics_align.rtf_to_text(r"{\rtf1 it\u8217?s {\uc2 \u233\'e9xt} \u322l}"), "it’s ét ł")
+
+    def test_a_companion_rtf_is_read_as_text(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = str(Path(folder) / "Song.rtf")
+            Path(path).write_text(r"{\rtf1 Song\par [Verse]\par It\uc0\u8217 s here\par}")
+            self.assertEqual(track_assets.parse_track_lyrics(path), {"title": "Song", "lines": ["It's here"]})
 
     def test_title_match_ignores_track_number_and_punctuation(self):
         tracks = {"shadow at the gates": {"title": "Shadow At The Gates", "lines": ["x"]}}

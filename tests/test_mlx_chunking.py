@@ -20,6 +20,7 @@ class MLXChunkingTests(unittest.TestCase):
         fake_module = SimpleNamespace(from_pretrained=lambda _: FakeModel())
         progress = []
         with patch.object(MlxParakeetEngine, "availability", return_value=(True, "")), \
+                patch("transcribe.mlx_parakeet.native.mlx_version", return_value=None), \
                 patch.dict(sys.modules, {"parakeet_mlx": fake_module}), \
                 patch("transcribe.mlx_parakeet.hub.pinned_snapshot", return_value=None):
             words = MlxParakeetEngine().transcribe("long.wav", lambda fraction, message: progress.append((fraction, message)))

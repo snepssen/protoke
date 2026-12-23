@@ -1,7 +1,10 @@
+import SwiftUI
 import AppKit
 import AVFoundation
 import Observation
+import ProtokeBackend
 import ProtokeCore
+import ProtokeProject
 import UniformTypeIdentifiers
 
 enum StudioStep: Int, CaseIterable {
@@ -9,10 +12,10 @@ enum StudioStep: Int, CaseIterable {
 
     var title: String {
         switch self {
-        case .files: "Files"
-        case .look: "Look"
+        case .files: "Media"
+        case .look: "Studio"
         case .sync: "Sync"
-        case .review: "Review & Export"
+        case .review: "Export"
         }
     }
 
@@ -21,13 +24,17 @@ enum StudioStep: Int, CaseIterable {
         case .files: "music.note.list"
         case .look: "paintpalette"
         case .sync: "waveform"
-        case .review: "film"
+        case .review: "square.and.arrow.up"
         }
     }
+
+    /// Workspace order in the toolbar: what a song needs, then timing, then
+    /// the creative stage, then the file.
+    static let workspaces: [StudioStep] = [.files, .sync, .look, .review]
 }
 
 enum StudioSheet: String, Identifiable {
-    case settings, stats, face, preview, diagnostics
+    case settings, stats, face, preview, diagnostics, relink
     var id: String { rawValue }
 }
 
@@ -35,16 +42,19 @@ enum StudioSheet: String, Identifiable {
 @Observable
 final class StudioModel {
     let service = NativeService()
-    private(set) var api: StudioAPI?
+    private(set) var api: StudioClient?
     private(set) var defaults: StudioSettings = [:]
     var settings: StudioSettings = [:]
     var songs: [Song] = []
+    /// Masters of projects imported from a folder, by real path.
+    var projectImports: [String: URL] = [:]
     var previewSongID: String?
-    private var lookProofID: String?
     var outputChoices: [Int: String] = [:]
     var retryingExports = false
     var step: StudioStep = .files
     var sheet: StudioSheet?
+    /// The project that is waiting for files that moved.
+    var relinking: (manifest: URL, missing: [ProjectRelink.Missing])?
     var alert: String?
     var startupError: String?
     var launching = false
@@ -79,12 +89,25 @@ final class StudioModel {
         didSet { if playing { player.rate = playbackRate } }
     }
     var vocals = false
+    var experimentalAcousticPilot = false
     var playing = false
     var player = AVPlayer()
     var proof: AVPlayer?
     var gpuProof: RenderProof?
     var proofFallback: String?
     var visualOverride = false
+    /// The permanent preview's state. None of these are project settings.
+    var previewLoading = false
+    var previewIssue: String?
+    var focusPreview = false
+    var facePresets: [FacePreset] = []
+    @ObservationIgnored var previewRequest: Task<Void, Never>?
+    @ObservationIgnored let previewRequests = RequestCoalescer()
+    @ObservationIgnored var lookDebounce: Task<Void, Never>?
+    @ObservationIgnored var directionDebounce: Task<Void, Never>?
+    /// The look and direction values the current preview was built from.
+    @ObservationIgnored var appliedLook: StudioSettings = [:]
+    @ObservationIgnored var appliedDirection: StudioSettings = [:]
     var intensity = 1.0
     var automationRevision = 0
 
@@ -101,26 +124,70 @@ final class StudioModel {
     }
 
     var directorSummary: String?
+    private let directorKeys = WorkspaceRules.directorKeys
+    private let compositionKeys = WorkspaceRules.compositionKeys
 
     /// Auto: a new seeded arrangement from the cached analysis (no recognition or acoustic inference).
-    func redirect() async {
+    func redirect(regenerate: Bool = true, previewPosition: Double? = nil, profile: String? = nil) async {
+        guard !working else { return }
         guard let api, var command = trackCommand() else {
+            guard regenerate else { return }
             settings["director"] = .bool(true)
             settings["directorSeed"] = .number(Double(Int.random(in: 1..<2_147_483_647)))
             directorSummary = "A new arrangement will be made when the song is prepared."
             return
         }
-        for key in ["director", "directorIntensity", "directorCreativity", "directorAesthetic", "directorReducedMotion"] {
+        for key in directorKeys + compositionKeys + Self.visorKeys {
             if let value = settings[key] { command[key] = value }
         }
-        command["regenerate"] = .bool(true)
+        working = true
+        defer { working = false }
+        command["regenerate"] = .bool(regenerate)
+        if let profile { command["applyProfile"] = .string(profile) }
         do {
+            let began = ProcessInfo.processInfo.systemUptime
             let response: DirectorResponse = try await api.request("api/studio/director", command)
-            if let seed = response.settings["directorSeed"] { settings["directorSeed"] = seed }
+            let seconds = ProcessInfo.processInfo.systemUptime - began
+            recordRequest(kind: regenerate ? "regenerate" : "direction", server: seconds, total: seconds)
+            for key in directorKeys + compositionKeys + Self.visorKeys {
+                if let value = response.settings[key] { settings[key] = value }
+            }
             directorSummary = response.plan
-            if gpuProof != nil { await preview() }
+            appliedDirection = liveDirection
         } catch {
             directorSummary = error.localizedDescription
+            return
+        }
+        // Direction is regenerated from cached evidence. The preview then
+        // takes the new recipe; recognition and acoustic analysis do not run.
+        _ = previewPosition
+        schedulePreview(after: .zero)
+    }
+
+    func selectDirectorProfile(_ name: String, previewPosition: Double? = nil) async {
+        guard WorkspaceRules.directorProfiles[name] != nil else { return }
+        WorkspaceRules.applyDirectorProfile(name, to: &settings)
+        if track != nil { await redirect(regenerate:false,previewPosition:previewPosition,profile:name) }
+    }
+
+    func directorLock(_ choice: String) -> Binding<Bool> {
+        Binding(get:{ self.settings["directorLocks"]?.array?.contains(.string(choice)) == true },
+                set:{ active in
+                    var locks = Set(self.settings["directorLocks"]?.array?.compactMap(\.text) ?? [])
+                    if active { locks.insert(choice) } else { locks.remove(choice) }
+                    self.settings["directorLocks"] = .array(locks.sorted().map(JSONValue.string))
+                })
+    }
+
+    func replaceArtwork(_ path: String?) async {
+        guard !working, let api, var command = trackCommand() else { return }
+        working = true
+        defer { working = false }
+        command["cover"] = path.map(JSONValue.string) ?? .null
+        await report {
+            let response: StudioSettings = try await api.request("api/studio/artwork", command)
+            directorSummary = response["plan"]?.text
+            schedulePreview(after: .zero)
         }
     }
 
@@ -198,7 +265,7 @@ final class StudioModel {
         startupError = nil
         defer { launching = false }
         do {
-            let client = try await service.start()
+            let client = await service.start()
             let data: StudioSettings = try await client.request("api/defaults")
             defaults = data
             settings = data.filter { key, _ in !Self.catalogueKeys.contains(key) }
@@ -206,11 +273,25 @@ final class StudioModel {
                 settings["renderer"] = .string(renderer)
             }
             settings["motionControls"] = data["motionDefaults"]
+            if var quiet = settings["motionControls"]?.fields {
+                quiet["lights"] = .bool(false)
+                settings["motionControls"] = .object(quiet)
+            }
             settings["reuseJson"] = .bool(true)
             api = client
+            service.opened()
         } catch {
             startupError = error.localizedDescription
             service.stop()
+        }
+    }
+
+    /// Setting up or removing a model changes which recognisers can run.
+    func refreshEngines() async {
+        guard let api else { return }
+        await report {
+            let fresh: StudioSettings = try await api.request("api/defaults")
+            defaults["engines"] = fresh["engines"]
         }
     }
 
@@ -221,13 +302,24 @@ final class StudioModel {
     }
 
     func addSongs(_ paths: [String]) async {
-        guard let api, !working, canEditFiles, !paths.isEmpty else { return }
+        guard api != nil, !working, canEditFiles, !paths.isEmpty else { return }
+        for path in paths {
+            let folder = URL(fileURLWithPath: path).deletingLastPathComponent()
+            if await asksForMissingFiles(projectImports[ProjectManifest.realPath(path)] ?? folder.appendingPathComponent(ProjectManifest.fileName)) { return }
+        }
         working = true
         defer { working = false }
         await report {
-            let response: Assets = try await api.request("api/assets", ["files": .strings(paths)])
+            // Native discovery: no service round-trip. Hashing a project's master
+            // can take a moment, so it runs off the main actor.
+            let imports = projectImports
+            let found = try await Task.detached(priority: .userInitiated) {
+                try paths.map { path -> Song in
+                    Song(try TrackDiscovery.assets(for: path, imports: imports))
+                }
+            }.value
             var seen = Set(songs.map(\.audio))
-            songs.append(contentsOf: response.items.filter { seen.insert($0.audio).inserted })
+            songs.append(contentsOf: found.filter { seen.insert($0.audio).inserted })
         }
     }
 
@@ -241,16 +333,43 @@ final class StudioModel {
         await addSongs(paths.filter { FilePicker.audio.contains(URL(fileURLWithPath: $0).pathExtension.lowercased()) })
     }
 
+    /// Asks for the files a project is missing instead of refusing to open it.
+    private func asksForMissingFiles(_ manifest: URL) async -> Bool {
+        guard TrackDiscovery.isFile(manifest.path),
+              let missing = try? await Task.detached(priority: .userInitiated, operation: { try ProjectRelink.missing(in: manifest) }).value, !missing.isEmpty else { return false }
+        relinking = (manifest, missing)
+        sheet = .relink
+        return true
+    }
+
+    /// A file the person pointed out. The rest of the project's files are looked for beside it.
+    func locate(_ asset: String, at file: String) async throws {
+        guard let manifest = relinking?.manifest else { return }
+        let missing = try await Task.detached(priority: .userInitiated) { try ProjectRelink.locate(asset, at: file, in: manifest) }.value
+        relinking = (manifest, missing)
+        guard missing.isEmpty else { return }
+        sheet = nil
+        relinking = nil
+        await addFolder(manifest.deletingLastPathComponent().path)
+    }
+
     func addFolder(_ path: String) async {
-        guard let api else { return }
+        guard api != nil else { return }
+        if await asksForMissingFiles(URL(fileURLWithPath: path).appendingPathComponent(ProjectManifest.fileName)) { return }
         await report {
-            let response: StudioSettings = try await api.request("api/expand", [
-                "kind": .string("audioFolder"), "path": .string(path)
-            ])
-            let files = response["paths"]?.array?.compactMap(\.text) ?? []
-            if files.isEmpty {
-                throw StudioAPI.Failure.request(response["error"]?.text ?? "No supported audio files.")
+            var directory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &directory) else {
+                throw StudioAPI.Failure.request("No such file or folder: \(path)")
             }
+            guard directory.boolValue else { throw StudioAPI.Failure.request("That path is not a folder.") }
+            let (files, project) = try await Task.detached(priority: .userInitiated) { try TrackDiscovery.scanFolder(path) }.value
+            if let project, let master = files.first {
+                // A referenced project's master lives elsewhere; remember who owns it.
+                projectImports[ProjectManifest.realPath(master)] = project
+                if projectImports.count > 64, let oldest = projectImports.keys.first { projectImports[oldest] = nil }
+                Locations.rememberProject(project)
+            }
+            if files.isEmpty { throw StudioAPI.Failure.request("No supported audio files.") }
             await addSongs(files)
         }
     }
@@ -271,7 +390,7 @@ final class StudioModel {
         }
         if target == .sync, !canReviewTiming || track == nil { return }
         if target == .review, job == nil { return }
-        if target == .look, songs.isEmpty { return }
+        if target == .look, songs.isEmpty && track == nil { return }
         if target != .sync { pause() }
         step = target
     }
@@ -286,6 +405,9 @@ final class StudioModel {
             command["interruptible"] = .bool(true)
             command["visualOverride"] = .bool(visualOverride)
             command["recognise"] = .bool(recognise)
+            if recognise && experimentalAcousticPilot && defaults["acousticPilotAvailable"]?.flag == true {
+                command["experimentalAcousticPilot"] = .bool(true)
+            }
             let response: JobID = try await api.request("api/studio/prepare", command)
             batchID = response.jobId
             step = .sync
@@ -309,10 +431,13 @@ final class StudioModel {
         }
         if job?.status == "review", let next = nextPending(after: -1)
             ?? job?.review.firstIndex(where: { $0?.state == "ready" }) {
-            step = .sync
-            try await loadTrack(next)
-        } else {
+            // Uncertain words go to Sync first; otherwise the song is ready
+            // for the creative stage.
+            try await loadTrack(next, reveal: pending > 0 ? .sync : .look)
+        } else if job?.rendering == true || job?.preparing != true {
             step = .review
+        } else {
+            step = .files
         }
     }
 
@@ -325,6 +450,7 @@ final class StudioModel {
 
     func openTrack(_ index: Int) async {
         guard !working else { return }
+        await settleDirection()
         working = true
         defer { working = false }
         await report {
@@ -333,19 +459,41 @@ final class StudioModel {
         }
     }
 
-    func loadTrack(_ index: Int) async throws {
+    func loadTrack(_ index: Int, reveal: StudioStep = .sync) async throws {
         guard let api, let batchID else { return }
         pause()
+        try await commitLook()
         let value: Track = try await api.request("api/studio/\(batchID)/\(index)/track")
         trackIndex = index
         intensity = value.settings["automationIntensity"]?.number ?? 1
+        // Every song keeps its own look, so a reopened project is shown,
+        // exported and saved the way it was left.
+        for key in directorKeys + compositionKeys + Self.visorKeys + Self.liveLookKeys {
+            settings[key] = value.settings[key]
+        }
+        directorSummary = nil
+        appliedDirection = liveDirection
+        appliedLook = liveLook
         fittedSpan = nil
         vocals = value.vocalPreview && vocals
         manuallySelectedWord = false
         cursor = 0
         updateTrack(value)
         replaceAudio()
-        step = .sync
+        step = reveal
+        gpuProof = nil
+        proofFallback = nil
+        schedulePreview(after: .zero)
+    }
+
+    /// Hands the look on screen to the open song before another one replaces
+    /// it: an edit may still be waiting for its preview, and Compatibility
+    /// rendering never asks for one.
+    func commitLook() async throws {
+        guard let api, track != nil, var command = trackCommand() else { return }
+        command.merge(liveCommand()) { value, _ in value }
+        command["automationIntensity"] = .number(intensity)
+        let _: StudioSettings = try await api.request("api/studio/look", command)
     }
 
     func reloadTimingPresentation() async {
@@ -457,6 +605,7 @@ final class StudioModel {
         if advance { manuallySelectedWord = false }
         updateTrack(saved, centreSelection: advance)
         try await refreshReview()
+        schedulePreview(after: .zero)
     }
 
     func refreshReview() async throws {
@@ -470,48 +619,46 @@ final class StudioModel {
             ["code": .string("PREVIEW.RENDER_FAILED")])
     }
 
-    func preview() async {
+    static var visorKeys: [String] { WorkspaceRules.visorKeys }
+
+    func visorDial(_ key: String, fallback: Double) -> Binding<Double> {
+        Binding(get: { self.settings["visorControls"]?.fields?[key]?.number ?? fallback },
+                set: { self.setVisor(key,.number($0)) })
+    }
+
+    func visorFlag(_ key: String, fallback: Bool) -> Binding<Bool> {
+        Binding(get: { self.settings["visorControls"]?.fields?[key]?.flag ?? fallback },
+                set: { self.setVisor(key,.bool($0)) })
+    }
+
+    private func setVisor(_ key: String, _ value: JSONValue) {
+        var fields = settings["visorControls"]?.fields ?? [:]
+        fields[key] = value
+        settings["visorControls"] = .object(fields)
+    }
+
+    func regenerateVisor(position: Double? = nil, newSeed: Bool = true) async {
+        guard !working else { return }
+        if newSeed { settings["visorSeed"] = .number(Double(Int.random(in:1..<2_147_483_647))) }
+        _ = position
+        guard track != nil else { return }
+        await refreshPreview()
+    }
+
+    /// The rendered proof clip for installations without a live native
+    /// preview (Compatibility renderer, or a Metal device that failed). It is
+    /// the existing FFmpeg path and stays a separate, explicit action.
+    func renderProofClip() async {
         guard let api, let batchID, var command = trackCommand(), !working else { return }
         pause()
         working = true
         defer { working = false }
         await report {
             command["position"] = .number(cursor)
-            if let timing, timing.canSave, let focus = track?.focus {
-                command["word"] = .number(Double(focus.index))
-                command["revisit"] = .bool(true)
-                command["start"] = .number(timing.start)
-                command["end"] = .number(timing.end)
-            }
-            command["renderer"] = settings["renderer"]
-            command["automationIntensity"] = .number(intensity)
-            proofFallback = nil
-            if settings["renderer"]?.text != "compatibility" {
-                do {
-                    let recipe: NativePreviewRecipe = try await api.request("api/studio/gpu-preview", command)
-                    if let native = try RenderProof(recipe) {
-                        proof = nil
-                        gpuProof = native
-                        sheet = .preview
-                        return
-                    }
-                    proofFallback = recipe.fallback
-                } catch {
-                    proofFallback = "Using rendered preview. \(error.localizedDescription)"
-                    await recordPreviewFailure()
-                }
-            }
+            command.merge(liveCommand()) { _, value in value }
             command["portableFallback"] = .bool(proofFallback != nil)
-            do {
-                let _: StudioSettings = try await api.request("api/studio/clip", command)
-            } catch {
-                if let reason = proofFallback {
-                    throw StudioAPI.Failure.request(reason + " The rendered proof could not open this look. Retry Render Preview to initialise a fresh device.")
-                }
-                throw error
-            }
-            gpuProof = nil
-            proof = AVPlayer(url: api.media(batchID, trackIndex, "preview", version: UUID().uuidString))
+            let _: StudioSettings = try await api.request("api/studio/clip", command)
+            proof = api.media(batchID, trackIndex, "preview", version: UUID().uuidString).map { AVPlayer(url: $0) }
             sheet = .preview
             proof?.play()
         }
@@ -520,17 +667,26 @@ final class StudioModel {
     func render() async {
         guard let api, let batchID, !exportIndices.isEmpty,
               !unresolvedConflicts, !working else { return }
+        await settleDirection()
         working = true
         defer { working = false }
         await report {
             let choices = Dictionary(uniqueKeysWithValues: exportIndices.compactMap { index in
                 outputChoices[index].map { (String(index), JSONValue.string($0)) }
             })
-            let _: JobID = try await api.request("api/studio/render", [
+            var request: StudioSettings = [
                 "jobId": .string(batchID), "protectOutputs": .bool(true), "outputs": .object(choices),
-                "retryFailed": .bool(retryingExports), "renderer": settings["renderer"] ?? .string("automatic"),
-                "track": .number(Double(trackIndex)), "automationIntensity": .number(intensity)
-            ])
+                "retryFailed": .bool(retryingExports), "renderer": settings["renderer"] ?? .string("automatic")
+            ]
+            // The look on screen, whether or not its preview has been drawn.
+            // Without an open song every song exports as it was prepared.
+            if track != nil {
+                request["track"] = .number(Double(trackIndex))
+                request["automationIntensity"] = .number(intensity)
+                request.merge(liveCommand()) { value, _ in value }
+            }
+            pause()
+            let _: JobID = try await api.request("api/studio/render",request)
             retryingExports = false
             try await poll()
         }
@@ -542,7 +698,8 @@ final class StudioModel {
         defer { working = false }
         await report {
             try await commitTiming()
-            var value: Track = try await api.request("api/studio/presentation", [
+            let route = track?.acousticPilot?.status == "ready" ? "pilot-presentation" : "presentation"
+            var value: Track = try await api.request("api/studio/\(route)", [
                 "jobId": .string(batchID), "track": .number(Double(trackIndex)), "mode": .string(mode),
                 "word": track?.focus.map { .number(Double($0.index)) } ?? .null
             ])
@@ -591,35 +748,9 @@ final class StudioModel {
         }
     }
 
-    func previewLook(position: Double, includeStrobe: Bool = false) async {
-        guard let api, let song = previewSong, fileIssue(song) == nil, !working else { return }
-        working = true
-        defer { working = false }
-        await report {
-            var command = settings
-            command["tracks"] = .array([song.input])
-            command["position"] = .number(position)
-            command["previewStrobe"] = .bool(includeStrobe)
-            let response: JobID = try await api.request("api/studio/look-clip", command)
-            lookProofID = response.jobId
-            proof = AVPlayer(url: api.media(response.jobId, 0, "preview"))
-            sheet = .preview
-            proof?.play()
-        }
-    }
-
     func closeProof() {
         proof?.pause()
         proof = nil
-        gpuProof?.player.pause()
-        gpuProof = nil
-        proofFallback = nil
-        if let api, let id = lookProofID {
-            lookProofID = nil
-            Task {
-                let _: StudioSettings? = try? await api.request("api/studio/discard", ["jobId": .string(id)])
-            }
-        }
     }
 
     func reset(keepSongs: Bool) async {
@@ -628,10 +759,16 @@ final class StudioModel {
         defer { working = false }
         await report {
             if let api, let batchID, job != nil {
-                let _: StudioSettings = try await api.request("api/studio/discard", ["jobId": .string(batchID)])
+                // A queue that the service no longer has must not hold the window.
+                let _: StudioSettings? = try? await api.request("api/studio/discard", ["jobId": .string(batchID)])
             }
             pause()
             player.replaceCurrentItem(with: nil)
+            previewRequest?.cancel()
+            gpuProof = nil
+            proofFallback = nil
+            previewIssue = nil
+            focusPreview = false
             track = nil
             outputChoices = [:]
             retryingExports = false
@@ -646,7 +783,7 @@ final class StudioModel {
                 visualOverride = false
                 songs = []
             }
-            step = keepSongs ? .look : .files
+            step = .files
         }
     }
 
@@ -658,9 +795,9 @@ final class StudioModel {
     }
 
     func replaceAudio() {
-        guard let api, let batchID else { return }
+        guard let batchID, let address = api?.media(batchID, trackIndex, vocals ? "vocals" : "audio") else { return }
         pause()
-        let item = AVPlayerItem(url: api.media(batchID, trackIndex, vocals ? "vocals" : "audio"))
+        let item = AVPlayerItem(url: address)
         item.audioTimePitchAlgorithm = .timeDomain
         player.replaceCurrentItem(with: item)
         seek(cursor, exact: true)
@@ -720,13 +857,13 @@ final class StudioModel {
         sheet = nil
     }
 
-    private func trackCommand() -> StudioSettings? {
+    func trackCommand() -> StudioSettings? {
         batchID.map { ["jobId": .string($0), "track": .number(Double(trackIndex))] }
     }
 
     private static let catalogueKeys: Set<String> = [
         "formats", "motionDefaults", "motionOptions", "engines", "separators", "facePlacements",
-        "faceStyles", "faceExpressions", "faceDials", "facePlacementRatios", "fonts", "ffmpeg", "ffmpegHint"
+        "faceStyles", "faceExpressions", "faceDials", "facePlacementRatios", "visorProfiles", "directorProfiles", "fonts", "ffmpeg", "ffmpegHint"
     ]
 }
 

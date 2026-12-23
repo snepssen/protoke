@@ -34,10 +34,15 @@ def rtf_to_text(data):
     i, n = 0, len(data)
     skip_depth = 0
     depth = 0
+    # After \\uN come this many plain substitutes for old readers; TextEdit writes none.
+    substitutes, outer, waiting = 1, [], 0
     while i < n:
         c = data[i]
+        if c in "{}" or c == "\\" and data[i + 1:i + 2] != "'":
+            waiting = 0
         if c == "{":
             depth += 1
+            outer.append(substitutes)
             # destination group we should skip entirely?
             m = re.match(r"\{\\\*?\\?([a-z]+)", data[i:i + 24])
             if skip_depth == 0 and m and m.group(1) in _RTF_DESTINATIONS:
@@ -47,11 +52,14 @@ def rtf_to_text(data):
             if skip_depth and depth == skip_depth:
                 skip_depth = 0
             depth -= 1
+            substitutes = outer.pop() if outer else 1
             i += 1
         elif c == "\\":
             nxt = data[i + 1] if i + 1 < n else ""
             if nxt == "'":
-                if not skip_depth:
+                if waiting:
+                    waiting -= 1
+                elif not skip_depth:
                     try:
                         out.append(bytes([int(data[i + 2:i + 4], 16)])
                                    .decode("cp1252", errors="replace"))
@@ -66,15 +74,12 @@ def rtf_to_text(data):
                 if not skip_depth:
                     out.append("\n")
                 i += 2
-            elif nxt == "u":
-                m = re.match(r"\\u(-?\d+)\s?", data[i:])
-                if m:
-                    if not skip_depth:
-                        cp = int(m.group(1))
-                        out.append(chr(cp + 65536 if cp < 0 else cp))
-                    i += m.end()
-                else:
-                    i += 2
+            elif m := re.match(r"\\u(-?\d+)\s?", data[i:i + 16]):
+                if not skip_depth:
+                    cp = int(m.group(1))
+                    out.append(chr(cp + 65536 if cp < 0 else cp))
+                waiting = substitutes
+                i += m.end()
             else:
                 m = re.match(r"\\([a-z]+)(-?\d+)?[ ]?", data[i:])
                 if m:
@@ -83,16 +88,21 @@ def rtf_to_text(data):
                         out.append("\n")
                     elif word == "tab" and not skip_depth:
                         out.append("\t")
+                    elif word == "uc" and m.group(2):
+                        substitutes = max(0, int(m.group(2)))
                     i += m.end()
                 else:
                     i += 2
         elif c in "\r\n":
             i += 1
         else:
-            if not skip_depth:
+            if waiting:
+                waiting -= 1
+            elif not skip_depth:
                 out.append(c)
             i += 1
-    return "".join(out)
+    # An emoji is written as two halves.
+    return "".join(out).encode("utf-16", "surrogatepass").decode("utf-16", "replace")
 
 
 # ------------------------------------------------------------------ lyric sheet
@@ -105,18 +115,21 @@ def _norm_title(t):
     return " ".join(t.split())
 
 
+def read_text(path):
+    """A lyric file's text, whether plain or RTF."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    text = raw.decode("utf-8", errors="replace")
+    return rtf_to_text(raw) if text.lstrip().startswith("{\\rtf") else text
+
+
 def parse_lyric_sheet(path):
     """Parse a lyric sheet (.rtf or plain text) into {title: [lines]}.
 
     Tracks are separated by a line consisting of 3+ underscores (or dashes).
     The first non-empty line of each block is the track title.
     """
-    with open(path, "rb") as f:
-        raw = f.read()
-    text = raw.decode("utf-8", errors="replace")
-    if text.lstrip().startswith("{\\rtf"):
-        text = rtf_to_text(raw)
-
+    text = read_text(path)
     tracks = {}
     for block in re.split(r"^\s*[_\-]{3,}\s*$", text, flags=re.M):
         lines = [ln.strip() for ln in block.splitlines()]

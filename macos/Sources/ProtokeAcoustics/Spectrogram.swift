@@ -1,5 +1,8 @@
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import Foundation
+import ProtokeNumerics
 import ProtokePhonetics
 
 public struct Spectrogram: Codable, Sendable {
@@ -68,26 +71,38 @@ public struct Spectrogram: Codable, Sendable {
 
     private static func visit(_ audio: AnalysisAudio, range: Range<Int64>, rate: Int, size fftSize: Int, hop: Int,
                               keepSpectrum: Bool, measureArticulation: Bool = false, consume: (Frame) -> Void) throws {
+        #if canImport(Accelerate)
         guard let setup = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(fftSize), .FORWARD) else {
             throw PhoneticError.invalid("Could not initialise the spectral analyser.")
         }
         defer { vDSP_DFT_DestroySetup(setup) }
+        #else
+        let transform = RealTransform(size: fftSize)
+        #endif
 
         let bins = fftSize / 2 + 1
         let frequencyStep = Float(rate) / Float(fftSize)
+        #if canImport(Accelerate)
         let zeros = [Float](repeating: 0, count: fftSize)
         var real = zeros
         var imaginary = zeros
         var window = zeros
         vDSP_hann_window(&window, vDSP_Length(fftSize), Int32(vDSP_HANN_DENORM))
+        #else
+        let window = (0..<fftSize).map { Float(0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(fftSize))) }
+        #endif
         var previous: [Float]?
         for (index, centre) in stride(from: range.lowerBound, to: range.upperBound, by: hop).enumerated() {
             if index.isMultiple(of: 64) { try Task.checkCancellation() }
             let samples = audio.window(start: centre - Int64(fftSize / 2), count: fftSize, normalize: false)
             let rms = sqrt(samples.reduce(Float(0)) { $0 + $1 * $1 } / Float(fftSize))
             let tapered = zip(samples, window).map(*)
+            #if canImport(Accelerate)
             vDSP_DFT_Execute(setup, tapered, zeros, &real, &imaginary)
             let power = (0..<bins).map { (real[$0] * real[$0] + imaginary[$0] * imaginary[$0]) }
+            #else
+            let power = transform.power(tapered.map(Double.init)).map { Float($0) }
+            #endif
             let total = power.reduce(0, +)
             let distribution = power.map { total > 0 ? $0 / total : 0 }
             let centroid = distribution.enumerated().reduce(Float(0)) { $0 + Float($1.offset) * frequencyStep * $1.element }

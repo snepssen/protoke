@@ -7,15 +7,9 @@ struct ReviewView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                PageHeading(title: "Review & export", subtitle: "Check what each song will render and where it will go.")
+            VStack(alignment: .leading, spacing: 12) {
                 if let job = studio.job {
                     overview(job)
-                    if job.running {
-                        StudioCard(title: job.cancelRequested == true ? "Stopping" : "Batch progress") {
-                            JobProgress(studio: studio)
-                        }
-                    }
                     if !job.results.isEmpty {
                         StudioCard(title: "Exported videos") {
                             ForEach(job.results, id: \.self) { path in
@@ -38,15 +32,15 @@ struct ReviewView: View {
                             }
                         }
                     }
-                    if !job.log.isEmpty {
-                        StudioCard(title: "") { DisclosureGroup("Render log") { JobProgress(studio: studio) } }
-                    }
-                } else {
+                } else if studio.batchID != nil {
                     Button("Refresh Status") { Task { await studio.report { try await studio.poll() } } }
+                } else {
+                    Text("Prepare the queue in Media before exporting.").foregroundStyle(.secondary)
                 }
             }
-            .padding(24)
+            .padding(14)
         }
+        .background(StudioStyle.background)
     }
 
     private func overview(_ job: Job) -> some View {
@@ -205,7 +199,7 @@ struct JobProgress: View {
             if job.running {
                 let position = Double(job.itemIndex) + min(1, max(0, job.progress))
                 ProgressView(value: position, total: Double(max(1, job.review.count))) {
-                    Text("\(stageName(job.stage)) · Song \(job.itemIndex + 1) of \(job.review.count) · \(job.current)")
+                    Text("\(Self.stageName(job.stage)) · Song \(job.itemIndex + 1) of \(job.review.count) · \(job.current)")
                 }
             }
             if job.preparing == true {
@@ -215,7 +209,7 @@ struct JobProgress: View {
                             Text(row.name).lineLimit(1)
                             Spacer()
                             Text(row.state == "ready" ? "Ready" : row.state == "failedPrepare"
-                                 ? "Failed" : index == job.itemIndex ? stageName(job.stage) : "Queued")
+                                 ? "Failed" : index == job.itemIndex ? Self.stageName(job.stage) : "Queued")
                         }
                         .font(.caption)
                     }
@@ -236,13 +230,15 @@ struct JobProgress: View {
         }
     }
 
-    private func stageName(_ stage: String) -> String {
+    static func stageName(_ stage: String) -> String {
         switch stage {
         case "queued", "preparingAudio": "Preparing audio"
         case "separating": "Isolating vocals"
         case "transcribing": "Recognising vocals"
         case "matching": "Matching lyrics"
         case "acoustic": "Listening to the performance"
+        case "acousticPilot": "Running the native acoustic pilot"
+        case "direction": "Planning visual direction"
         case "articulation": "Analysing articulation"
         case "reconstructing": "Reconstructing the performance"
         case "refining": "Refining timing"
@@ -257,26 +253,17 @@ struct EngineSettings: View {
     @State private var advanced = false
     @State private var setup: StudioSettings = [:]
     @State private var confirmSetup: String?
+    @State private var confirmRemoval: String?
     @State private var musicCache: StudioSettings?
+    @State private var work: StudioSettings?
+    @State private var analysis: [AnalysisStage] = []
     @State private var confirmCache = false
 
     var body: some View {
         VStack(spacing: 0) {
         ScrollView {
         VStack(alignment: .leading, spacing: 16) {
-            PageHeading(title: "Render settings", subtitle: "Manage local transcription and render tools.")
-            StudioCard(title: "Video renderer") {
-                Picker("Renderer", selection: studio.text("renderer", fallback: "automatic")) {
-                    Text("Automatic").tag("automatic")
-                    Text("Native GPU").tag("native")
-                    Text("Compatibility").tag("compatibility")
-                }
-                .onChange(of: studio.settings["renderer"]?.text) { _, value in
-                    UserDefaults.standard.set(value, forKey: "renderBackend")
-                }
-                Text("Native GPU supports ambient motion, edge lighting, hue and musical presets. Frame warps and Extreme Strobe use Compatibility.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
+            PageHeading(title: "Render settings", subtitle: "Local recognition components, FFmpeg and caches. The video renderer is chosen in Export.")
             StudioCard(title: "Transcription") {
                 Picker("Engine", selection: studio.text("engine", fallback: "auto")) {
                     Text("Automatic").tag("auto")
@@ -284,6 +271,11 @@ struct EngineSettings: View {
                         Text(engine.label + (engine.available ? "" : " · Unavailable")).tag(engine.name)
                             .disabled(!engine.available && studio.settings["engine"]?.text != engine.name)
                     }
+                    if let missingEngine { Text("\(missingEngine) · Unavailable").tag(missingEngine) }
+                }
+                if missingEngine != nil {
+                    Text("The recogniser these settings ask for is not part of Protoke. Words it recognised before are still used. Choose Automatic to recognise new songs.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if let selected = engines.first(where: { $0.name == studio.settings["engine"]?.text }),
                    !selected.reason.isEmpty {
@@ -306,17 +298,47 @@ struct EngineSettings: View {
             StudioCard(title: "Recognition components") {
                 componentRow("speech", title: "Speech recognition",
                              ready: "Words are recognised locally with \(setup["speech"]?.fields?["engine"]?.text ?? "Parakeet").",
-                             missing: "Installs the speech recognition runtime and its pinned model once.")
+                             missing: setup["speech"]?.fields?["runtime"]?.flag == true
+                             ? "Downloads the pinned 2.5 GB speech model once."
+                             : "Installs the speech recognition runtime and its pinned model once.")
+                if setup["speechBackup"] != nil {
+                    Divider()
+                    componentRow("speechBackup", title: "Second speech recogniser",
+                                 ready: "Parakeet (ONNX) takes over when the first recogniser fails.",
+                                 missing: "Optional. Downloads another pinned 2.5 GB model that takes over when the first recogniser fails.")
+                }
                 Divider()
                 componentRow("acoustic", title: "Acoustic recognition",
-                             ready: "Music-aware word timing, vocal activity and phoneme timing run after every recognition.",
+                             ready: "Music-aware word timing and vocal activity run after every recognition. Some words also get the sounds inside them.",
                              missing: "Installs eSpeak NG, the 318 MB phoneme model and the 588 MB music-lyrics model once.")
                 Divider()
                 componentRow("separation", title: "Vocal separation",
-                             ready: "Voices can be separated from the mix with Demucs or MDX-Net.",
-                             missing: "Installs the separation runtime (about 1 GB, including PyTorch) and its models once.")
-                Text("Downloaded parts are kept and reused offline. Pressing Set Up again only repairs what is missing.")
+                             ready: setup["separation"]?.fields?["demucs"]?.flag == true ? "Voices are separated from the mix with MDX-Net, or with Demucs when Fast is chosen." : "Voices are separated from the mix with MDX-Net when no stem is supplied.",
+                             missing: "Optional. Downloads the pinned 67 MB MDX-Net model once. Without it, supplied stems or the full mix are used.")
+                if !analysis.isEmpty {
+                    Divider()
+                    ForEach(analysis) { stage in
+                        LabeledContent(stage.title) {
+                            Text(stage.statusText).foregroundStyle(["ready", "not-included"].contains(stage.status) ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                        }
+                        .font(.callout)
+                    }
+                }
+                Text("Downloaded parts are kept and reused offline. A download that stops continues where it was.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if let work {
+                StudioCard(title: "How this session ran") {
+                    if work["nativeOnly"]?.flag != true {
+                        Text(work["serviceRunning"]?.flag == true ? "The Python service named in PROTOKE_BACKEND is running."
+                             : work["serviceStopped"]?.flag == true ? "The Python service stopped by itself. What it did before that is not listed here."
+                             : "A Python service is named in PROTOKE_BACKEND. It has not been needed yet.").foregroundStyle(.secondary)
+                    }
+                    let parts = work["parts"]?.fields ?? [:]
+                    ForEach(parts.keys.sorted(), id: \.self) { part in
+                        LabeledContent(part) { Text(Self.implementers(parts[part]?.fields ?? [:])).foregroundStyle(.secondary) }.font(.callout)
+                    }
+                }
             }
             StudioCard(title: "FFmpeg") {
                 Label(studio.ffmpeg ? "Available" : "Setup required",
@@ -350,6 +372,8 @@ struct EngineSettings: View {
         .task {
             await pollComponents()
             await loadMusicCache(clear: false)
+            await loadAnalysis()
+            await studio.report { work = try await studio.api?.request("api/implementations") }
         }
         .confirmationDialog("Clear decoded audio, observations, events and curves?", isPresented: $confirmCache) {
             Button("Clear Evidence", role: .destructive) { Task { await loadMusicCache(clear: true) } }
@@ -362,10 +386,22 @@ struct EngineSettings: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(confirmSetup == "speech"
-                 ? "Protoke installs its speech recognition runtime and downloads the pinned model from Hugging Face."
+                 ? (setup["speech"]?.fields?["runtime"]?.flag == true
+                    ? "Protoke downloads the pinned 2.5 GB Parakeet model (CC BY 4.0) from Hugging Face."
+                    : "Protoke installs its speech recognition runtime and downloads the pinned model from Hugging Face.")
+                 : confirmSetup == "speechBackup"
+                 ? "Protoke downloads the pinned 2.5 GB Parakeet model for ONNX Runtime (CC BY 4.0) from Hugging Face."
                  : confirmSetup == "separation"
-                 ? "Protoke installs audio-separator with PyTorch (about 1 GB) and downloads the Demucs and MDX-Net models it does not already have."
+                 ? "Protoke downloads the pinned 67 MB MDX-Net model of Ultimate Vocal Remover from GitHub. Its authors have published no licence for the model."
                  : "Protoke installs eSpeak NG with your package manager and downloads the pinned 318 MB phoneme model and the 588 MB music-lyrics model (MIT licence) from Hugging Face.")
+        }
+        .confirmationDialog("Remove the downloaded files?", isPresented: Binding(
+            get: { confirmRemoval != nil }, set: { if !$0 { confirmRemoval = nil } }), titleVisibility: .visible) {
+            Button("Remove", role: .destructive) {
+                if let name = confirmRemoval { Task { await change(name, "component-remove", confirmed: true) } }
+            }
+        } message: {
+            Text("This frees \(removable(confirmRemoval).formatted(.byteCount(style: .file))). Prepared songs keep their timing. Set Up downloads the files again.")
         }
     }
 
@@ -378,18 +414,45 @@ struct EngineSettings: View {
                 .font(.headline)
             Spacer()
             if running {
-                ProgressView().controlSize(.small)
-            } else if state?["ready"]?.flag != true {
-                Button("Set Up…") { confirmSetup = name }.disabled(state == nil)
+                if state?["progress"]?.number != nil {
+                    Button("Stop") { Task { await change(name, "component-stop") } }
+                } else {
+                    ProgressView().controlSize(.small)
+                }
+            } else {
+                // Also for a stopped download or a component that lacks something else.
+                if state?["canCheck"]?.flag == true, state?["ready"]?.flag == true || removable(name) > 0 {
+                    Menu("Manage") {
+                        Button("Check Files") { Task { await change(name, "component-check") } }
+                        Button("Remove Downloaded Files…") { confirmRemoval = name }.disabled(removable(name) == 0)
+                    }
+                    .fixedSize()
+                }
+                if state?["ready"]?.flag != true && !(name == "acoustic" && state?["musicRuntime"]?.flag == false) {
+                    Button("Set Up…") { confirmSetup = name }.disabled(state == nil)
+                }
             }
         }
         if let state {
-            if running, let line = state["log"]?.array?.last?.text {
+            if running, let fraction = state["progress"]?.number {
+                ProgressView(value: fraction)
+                Text(state["message"]?.text ?? "Downloading").font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            } else if running, let line = state["log"]?.array?.last?.text {
                 Text(line).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else if name == "acoustic", state["musicRuntime"]?.flag == false {
+                Text("Native acoustic inference is unavailable in this build. Lyrics use the selected speech recogniser.")
+                    .font(.caption).foregroundStyle(.secondary)
             } else if let error = state["error"]?.text {
                 Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             } else {
                 Text(state["ready"]?.flag == true ? ready : missing).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if let partial = state["partial"]?.number, partial > 0 {
+                    Text("\(Int64(partial).formatted(.byteCount(style: .file))) of an unfinished download is kept.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let note = state["note"]?.text {
+                    Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
             }
             if name != "acoustic", state["ready"]?.flag == true, state["restartNeeded"]?.flag == true {
                 Text("Restart Protoke to start using it.")
@@ -400,13 +463,25 @@ struct EngineSettings: View {
         }
     }
 
-    private func startComponent(_ name: String) async {
+    private func startComponent(_ name: String) async { await change(name, "component-setup", confirmed: true) }
+
+    private func change(_ name: String, _ action: String, confirmed: Bool = false) async {
         guard let api = studio.api else { return }
         await studio.report {
-            setup[name] = .object(try await api.request("api/studio/component-setup",
-                                                        ["component": .string(name), "confirmed": .bool(true)]))
+            setup[name] = .object(try await api.request("api/studio/\(action)",
+                                                        ["component": .string(name), "confirmed": .bool(confirmed)]))
         }
-        await pollComponents()
+        // Stopping is seen by the loop that already follows the download.
+        if action != "component-stop" {
+            await pollComponents()
+            await loadAnalysis()
+            await studio.refreshEngines()
+        }
+    }
+
+    /// Bytes of this component that belong to Protoke alone.
+    private func removable(_ name: String?) -> Int64 {
+        Int64(name.flatMap { setup[$0]?.fields?["removable"]?.number } ?? 0)
     }
 
     private func pollComponents() async {
@@ -416,6 +491,28 @@ struct EngineSettings: View {
             if !setup.values.contains(where: { $0.fields?["running"]?.flag == true }) { break }
             try? await Task.sleep(for: .seconds(1))
         } while !Task.isCancelled
+    }
+
+    /// "Native", or every implementation with its count when it was not only that.
+    private static func implementers(_ counts: StudioSettings) -> String {
+        let names = ["native": "Native", "python": "Python", "ffmpeg": "FFmpeg", "macwhisper": "MacWhisper"]
+        let used = counts.keys.sorted { (counts[$0]?.number ?? 0, $1) > (counts[$1]?.number ?? 0, $0) }
+        return used.count == 1 ? names[used[0]] ?? used[0]
+            : used.map { "\(names[$0] ?? $0) \(Int(counts[$0]?.number ?? 0))" }.joined(separator: " · ")
+    }
+
+    /// What each analysis stage can do on this computer now.
+    private func loadAnalysis() async {
+        guard let api = studio.api else { return }
+        await studio.report {
+            let found: StudioSettings = try await api.request("api/analysis-capabilities")
+            analysis = [("music", "Music-aware timing"), ("phonemes", "Sounds inside words"), ("pilot", "Acoustic pilot")].compactMap { key, title in
+                found[key]?.text.map {
+                    // The pilot's models cannot be downloaded, so there is nothing for the person to set up.
+                    AnalysisStage(stage: key, title: title, status: key == "pilot" && $0 == "model-absent" ? "not-included" : $0)
+                }
+            }
+        }
     }
 
     private func loadMusicCache(clear: Bool) async {
@@ -431,6 +528,12 @@ struct EngineSettings: View {
         let available: Bool
         let reason: String
         var id: String { name }
+    }
+
+    /// A recogniser chosen before, that this build does not have.
+    private var missingEngine: String? {
+        guard let name = studio.settings["engine"]?.text, name != "auto", !name.isEmpty, !engines.contains(where: { $0.name == name }) else { return nil }
+        return name
     }
 
     private var engines: [Engine] {

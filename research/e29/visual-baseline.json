@@ -1,0 +1,113 @@
+{
+ "renderer": "6874f688a4adcfa4ac0499bdf95881b8005ab09a4ce4d9b23b03e46f6b6bbbac",
+ "cases": {
+  "artwork-mom-two-line": {
+   "recipe": "e27/full/composition.json",
+   "recipeSHA256": "8dbfc0609280edc27366363594e4d719ce5df35bae6a5c210d629bb9700ccff6",
+   "purpose": "Maybe One More full-frame artwork, protected title, two-line default",
+   "frames": {
+    "0": "b24e72ebba1ae675da565feb64c0525d4099263e5b16344ae98e753570c52b07",
+    "1460": "ddd44751d062957539b23fbc94e4e4a90ddd58613041618ca6157968f6d96c55",
+    "7301": "2c92fd8ad90ae9e50c6239d7f2656bc0423255245bfced9b9a65ade854f52acf",
+    "13141": "4c8815abb69d578c6a0ff3ba6988ea48d20e7701da5c14ba334c8c3c68e9ed42",
+    "14601": "9de6954ec86a8df3f357f39ece98ed44e4002dec1ac255cd9e193d36bada19e0"
+   }
+  },
+  "artwork-one-line": {
+   "recipe": "e27/first-surface/proof/one-line.json",
+   "recipeSHA256": "38a70e181af56baf2076721b4d9fe230af63435d52df921f44dec79671e12a78",
+   "purpose": "one-line karaoke",
+   "frames": {
+    "0": "8238d156adf9473b11e0ee92e04e096e7c0590d90bd0acfe196d13b9eeb7a9ce",
+    "54": "fe9e846b6d4e61e6c4e975127bdea8cd138363636d9f2e80d9f6d510afdd6129",
+    "270": "fe9e846b6d4e61e6c4e975127bdea8cd138363636d9f2e80d9f6d510afdd6129",
+    "486": "8238d156adf9473b11e0ee92e04e096e7c0590d90bd0acfe196d13b9eeb7a9ce",
+    "539": "8238d156adf9473b11e0ee92e04e096e7c0590d90bd0acfe196d13b9eeb7a9ce"
+   }
+  },
+  "artwork-two-line": {
+   "recipe": "e27/first-surface/proof/two-line.json",
+   "recipeSHA256": "b210f55a0bc2118256cb1b41c097e344e17c600de1355eeb1b4c4aede557f837",
+   "purpose": "two-line karaoke",
+   "frames": {
+    "0": "8238d156adf9473b11e0ee92e04e096e7c0590d90bd0acfe196d13b9eeb7a9ce",
+    "54": "5eda0be087f419d49f03663f0bcfdcff2485c57e2b07292cbca146eac39af55a",
+    "270": "5eda0be087f419d49f03663f0bcfdcff2485c57e2b07292cbca146eac39af55a",
+    "486": "8238d156adf9473b11e0ee92e04e096e7c0590d90bd0acfe196d13b9eeb7a9ce",
+    "539": "8238d156adf9473b11e0ee92e04e096e7c0590d90bd0acfe196d13b9eeb7a9ce"
+   }
+  },
+  "protogen-matrix-curved": {
+   "recipe": "e27/first-surface/proof/matrix-black.json",
+   "recipeSHA256": "16cb33d3a4f157c33321798249587324ff248bc878d971c5b43ead6ac58ae748",
+   "purpose": "curved Matrix on black, invisible visor, turning head",
+   "frames": {
+    "0": "56184f4b90cf3a8787e074cffd340fe11aafac42181e7d722fdaf5dc0de09c1e",
+    "54": "59cfdd5f49369c4ce3dce1030c36059c9ced2a73286ee8dfdded7b2a1c432b95",
+    "270": "081fd5f93ed91a65673f8224dbd81d805374745ccb12e7e1ca34ceadaf957cd9",
+    "486": "7f58dbac68a29dbbcdb51d05b388379745157bd90dfce311f405c0a9aa8d26e3",
+    "539": "7f58dbac68a29dbbcdb51d05b388379745157bd90dfce311f405c0a9aa8d26e3"
+   }
+  },
+  "hybrid-curved": {
+   "recipe": "e27/first-surface/proof/hybrid.json",
+   "recipeSHA256": "9ba377e22323d9dd3a32a1d7218b461e7a08e348e38a7f3307edeb69cbbdaf51",
+   "purpose": "deliberate Hybrid composition",
+   "frames": {
+    "0": "2c8b904fdb3f1895736918f9530e1185da31e869f554186f313b0d307d80c2a8",
+    "54": "e26983c5fdab08d1fc5caa70878973bb9276139cd13a6702fe8c9291b19f9357",
+    "270": "2cf297ae379363566e59ba2198b5f67ab1e30473d4fe8c79b3b81f99c1b09488",
+    "486": "654240552bbc7ffc675552a071f337908b9ba48d988d299355c9bbd70473c5da",
+    "539": "ca4901f7c0595435f8046ac3a68d6b986e44216c1d2afd5c93eac951a0c85bd2"
+   }
+  },
+  "director-electronic": {
+   "recipe": "e27/first-surface/proof/electronic.json",
+   "recipeSHA256": "f70c8b68d21e7ce729e26c801fb2e8a95d4284190ebfd1070d522309b5b472b6",
+   "purpose": "Auto Director electronic",
+   "frames": {
+    "0": "4f52c3913236dcbc68b300e04837cdd05f94511d88d854c5314c0f2b32b85d89",
+    "54": "6a292cadba13f20b89a8ee8145d8c56765d1b652147da49d9a4f4821b6c356e8",
+    "270": "af8cc546bb24a396541b3f8f35af12899bc88ed697280bfb834d15dcec9ff040",
+    "486": "101a3a3a7867af360717209b700f63384a512515f989259b0dcfe57adb6918a8",
+    "539": "7ca1d5f9045219adee8c08ab72297a9ff37d52e21642007d4ab02e4cde53db42"
+   }
+  },
+  "director-elegant": {
+   "recipe": "e27/first-surface/proof/elegant.json",
+   "recipeSHA256": "65a4af249cb5192ca5ff2d934737da33d3c9ecf888b54589661e1cb1d4029912",
+   "purpose": "Auto Director elegant",
+   "frames": {
+    "0": "b0af90e20d70707954d2a091b6664d782aab6bb194c14ab2a116f8211bd3718a",
+    "54": "1a33c6f1de19cae1435b52a076fb6fa699b8310e0e4030d8727cfa5f645c8888",
+    "270": "13212ba30ce496805d1d4d114e2e04622a081f97cf0b74d7f091795dc715d437",
+    "486": "b55e045ba36b66bea326e5d9acaa3fe2da8cfe98a59df198dd5485b377ff32c3",
+    "539": "dfa4fedfbfb960416371f92a2a61db2ca8965957230a17c555272a8f632fbb73"
+   }
+  },
+  "for-posting-flat": {
+   "recipe": "e29/glow/flat.json",
+   "recipeSHA256": "b86cdfbba4dd40fcc26153dc7f9adfed53f9a4aa28e7e3332412c2cd14f3ee87",
+   "purpose": "For Posting flat Matrix, asymmetric smile",
+   "frames": {
+    "0": "0fb4ed8f0c7e24eafa128d317a6492ba152c1d9d39551918b57c29e43923cda7",
+    "1458": "0fb4ed8f0c7e24eafa128d317a6492ba152c1d9d39551918b57c29e43923cda7",
+    "7290": "0fb4ed8f0c7e24eafa128d317a6492ba152c1d9d39551918b57c29e43923cda7",
+    "13122": "86ceee432ab1990358fe1572f7b5ad1ced4410f6bd1ad1ce798c306a49f652f6",
+    "14579": "0fb4ed8f0c7e24eafa128d317a6492ba152c1d9d39551918b57c29e43923cda7"
+   }
+  },
+  "for-posting-curved": {
+   "recipe": "e29/glow/curved.json",
+   "recipeSHA256": "d99ef77689842b80c3962662e95f53feac4cfa08e5e46eb3b3a3aac1acc4c162",
+   "purpose": "For Posting curved Matrix glow",
+   "frames": {
+    "0": "2ac9e752a0f48f04f57227563b66bcab5f08b893f73b390370622a05710003cb",
+    "1458": "2ac9e752a0f48f04f57227563b66bcab5f08b893f73b390370622a05710003cb",
+    "7290": "2ac9e752a0f48f04f57227563b66bcab5f08b893f73b390370622a05710003cb",
+    "13122": "b707a78d53faa020f27ba35075aae070317e3c0538b54c3bfc4b31c596526b40",
+    "14579": "2ac9e752a0f48f04f57227563b66bcab5f08b893f73b390370622a05710003cb"
+   }
+  }
+ }
+}

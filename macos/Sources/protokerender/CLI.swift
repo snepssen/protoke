@@ -69,12 +69,12 @@ struct RenderCLI {
             return
         }
         guard let path = args.first, !path.hasPrefix("-"), (args.count - 1).isMultiple(of: 2) else {
-            throw RenderFailure.resource("Usage: protokerender COMPOSITION [--output VIDEO|-] [--codec h264|hevc] [--bitrate BPS] [--metrics JSON]")
+            throw RenderFailure.resource("Usage: protokerender COMPOSITION [--output VIDEO|-] [--frame INDEX] [--codec h264|hevc] [--bitrate BPS] [--metrics JSON]")
         }
         var options: [String: String] = [:]
         for index in stride(from: 1, to: args.count, by: 2) {
             let key = args[index]
-            guard ["--output", "--codec", "--bitrate", "--metrics"].contains(key), options[key] == nil else {
+            guard ["--output", "--frame", "--codec", "--bitrate", "--metrics"].contains(key), options[key] == nil else {
                 throw RenderFailure.resource("Unknown or repeated export option \(key).")
             }
             options[key] = args[index + 1]
@@ -82,6 +82,10 @@ struct RenderCLI {
         let file = URL(fileURLWithPath: path)
         let composition = try JSONDecoder().decode(Composition.self, from: Data(contentsOf: file))
         let stream = options["--output"] == "-"
+        let rawFrame = options["--frame"].flatMap(Int.init)
+        if options["--frame"] != nil && (!stream || rawFrame == nil) {
+            throw RenderFailure.resource("--frame requires an integer index and --output - for raw BGRA.")
+        }
         let output = stream ? nil : options["--output"].map { URL(fileURLWithPath: $0) }
         guard let codec = VideoCodec(rawValue: options["--codec"] ?? "h264"),
               let bitrate = Int(options["--bitrate"] ?? "12000000"), (100_000...100_000_000).contains(bitrate) else {
@@ -99,7 +103,8 @@ struct RenderCLI {
         }
         let metrics = try VideoExport.run(composition: composition, baseURL: file.deletingLastPathComponent(),
                                            output: output, codec: codec, bitrate: bitrate,
-                                           cancelled: { cancellation.stopped }, consumeFrame: outputFrames, progress: { time in
+                                           cancelled: { cancellation.stopped }, rawFrame: rawFrame,
+                                           consumeFrame: outputFrames, progress: { time in
             if !stream { FileHandle.standardOutput.write(Data("out_time_ms=\(time)\n".utf8)) }
         })
         if let metricsPath = options["--metrics"] {

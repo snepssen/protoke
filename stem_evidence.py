@@ -14,6 +14,8 @@ import tempfile
 import time
 import zipfile
 
+import audio_decode
+
 VERSION = 3
 RATE = 24_000
 QUALITIES = {"standard": 480, "detailed": 240}
@@ -56,6 +58,10 @@ def label(name):
 
 
 def probe(path, ffprobe):
+    exact = audio_decode.info(path)
+    if exact:
+        return {"durationUs": round(exact["frames"] / exact["sampleRate"] * 1e6), "sampleRate": exact["sampleRate"],
+                "channels": exact["channels"], "encodedOriginUs": 0}
     result = subprocess.run([ffprobe, "-v", "error", "-select_streams", "a:0", "-show_entries",
                              "stream=sample_rate,channels,start_time,duration:format=duration",
                              "-of", "json", str(path)], capture_output=True, check=True, timeout=30)
@@ -288,11 +294,8 @@ def decoded(source, cache, ffmpeg):
     with tempfile.NamedTemporaryFile(dir=directory, delete=False) as handle:
         temporary = handle.name
     try:
-        subprocess.run([ffmpeg, "-y", "-v", "error", "-i", source["path"], "-map", "0:a:0",
-                        "-ac", "1", "-ar", str(RATE), "-f", "f32le", temporary],
-                       capture_output=True, check=True)
-        if os.path.getsize(temporary) < 4:
-            raise ValueError("No audio samples were decoded.")
+        # Both decoders give the same samples, so they share cached results.
+        Path(temporary).write_bytes(audio_decode.decode(source["path"], ffmpeg, RATE))
         os.replace(temporary, destination)
     finally:
         Path(temporary).unlink(missing_ok=True)

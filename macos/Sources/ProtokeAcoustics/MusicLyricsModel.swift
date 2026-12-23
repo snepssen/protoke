@@ -1,9 +1,9 @@
+#if canImport(CryptoKit)
 import CryptoKit
-import Foundation
-import ProtokePerformance
-#if canImport(OnnxRuntimeBindings)
-import OnnxRuntimeBindings
 #endif
+import Foundation
+import ProtokeOnnx
+import ProtokePerformance
 
 /// The music-lyrics character CTC model (redbaty/ytm-lyrics-aligner int8 ONNX, MIT, weights from
 /// mrfakename/w2v-bert-2.0-music-lyrics-ctc). Frozen research configuration: master mix, 30 s windows,
@@ -14,14 +14,31 @@ public struct MusicLyricsModel: Sendable {
     public static let modelSHA256 = "5bb8ae0e6ce301e366514c2210912d5454fd4e8433c76084d3932a1f1e481c20"
     public static let vocabularySHA256 = "d5cfe4824d661f406b027e7ffcaa0847de938a0590fb78f148862c1d53309b27"
     public static let revision = "5a75dac46091289a9040ac88fca5cf288ea85699"
+    /// The timing was measured with this ONNX Runtime. Others round the quantised model differently.
+    public static let runtimeVersion = "1.24.2"
     static let hop = 320
 
-    public static var isAvailable: Bool {
-        #if canImport(OnnxRuntimeBindings)
-        true
-        #else
-        false
-        #endif
+    /// Whether the app's ONNX Runtime opens. It is loaded at run time, never linked.
+    public static var isAvailable: Bool { (try? openRuntime()) != nil }
+
+    static func openRuntime() throws -> OnnxRuntime {
+        guard let library = OnnxRuntime.library(besides: Bundle.main.executableURL) else {
+            throw PerformanceError.model("This build has no ONNX Runtime.")
+        }
+        return try OnnxRuntime(library: library)
+    }
+
+    /// What a client needs to tell a missing runtime from one that does not open.
+    public struct RuntimeStatus: Codable, Sendable {
+        public let found: Bool
+        public let version: String?
+        public let qualified: String
+    }
+
+    public static func runtimeStatus() -> RuntimeStatus {
+        let library = OnnxRuntime.library(besides: Bundle.main.executableURL)
+        return RuntimeStatus(found: library.map { FileManager.default.fileExists(atPath: $0.path) } ?? false,
+                             version: (try? openRuntime())?.version, qualified: runtimeVersion)
     }
 
     public struct Report: Codable, Sendable {
@@ -76,18 +93,21 @@ public struct MusicLyricsModel: Sendable {
     /// Runs (or reuses) inference on 16 kHz mono samples of the master mix.
     public func posteriors(samples: [Float], identity: String, progress: (Double) -> Void) throws -> (CharacterPosteriors, Report) {
         let (labels, blank, separator) = try labels()
-        let key = CoreMLPhonemeModel.hex(SHA256.hash(data: Data("music-lyrics/\(Self.revision)/int8/\(window)-\(context)-crop/\(identity)".utf8)))
+        // Saved posteriors can be reused without a runtime; another version keeps its own.
+        let runtime = Result { try Self.openRuntime() }
+        let version = (try? runtime.get())?.version ?? Self.runtimeVersion
+        let variant = version == Self.runtimeVersion ? "" : "/onnxruntime-\(version)"
+        let key = CoreMLPhonemeModel.hex(SHA256.hash(data: Data("music-lyrics/\(Self.revision)/int8/\(window)-\(context)-crop/\(identity)\(variant)".utf8)))
         let file = cache?.appendingPathComponent(key).appendingPathExtension("f16")
         let frames = samples.count / Self.hop
         var report = Report()
         if let file, let data = try? Data(contentsOf: file), data.count == frames * labels.count * 2 {
-            let values = data.withUnsafeBytes { Array($0.bindMemory(to: Float16.self)).map(Float.init) }
+            let values = data.withUnsafeBytes { $0.bindMemory(to: UInt16.self).map { HalfFloat.value(UInt16(littleEndian: $0)) } }
             report.cacheHit = true
             progress(1)
             return (CharacterPosteriors(logProbs: values, frames: frames, labels: labels, blank: blank, separator: separator,
                                         origin: 0, hop: Double(Self.hop) / 16_000), report)
         }
-        #if canImport(OnnxRuntimeBindings)
         let model = directory.appendingPathComponent(Self.modelFile)
         guard try CoreMLPhonemeModel.fileDigest(model) == Self.modelSHA256 else {
             throw PerformanceError.model("The music-lyrics model checksum differs from the pinned int8 file.")
@@ -95,17 +115,7 @@ public struct MusicLyricsModel: Sendable {
         var logProbs = [Float](repeating: 0, count: frames * labels.count)
         try autoreleasepool {
             let started = Date()
-            let environment = try ORTEnv(loggingLevel: .warning)
-            let options = try ORTSessionOptions()
-            try options.setIntraOpNumThreads(4)
-            try options.setGraphOptimizationLevel(.all)
-            let session = try ORTSession(env: environment, modelPath: model.path, sessionOptions: options)
-            guard try Set(session.inputNames()) == ["features", "attention_mask"], try session.outputNames().contains("log_probs") else {
-                throw PerformanceError.model("The music-lyrics ONNX graph has unexpected input or output names.")
-            }
-            let run = try ORTRunOptions()
-            // return activation memory to the system after each window (bounded peak on long songs)
-            try run.addConfigEntry(withKey: "memory.enable_memory_arena_shrinkage", value: "cpu:0")
+            let session = try OnnxSession(runtime.get(), model: model, threads: 4)
             report.loadSeconds = Date().timeIntervalSince(started)
             let frontend = SeamlessFrontend()
             let rate = SeamlessFrontend.sampleRate
@@ -122,29 +132,21 @@ public struct MusicLyricsModel: Sendable {
                 report.featureSeconds += Date().timeIntervalSince(t0)
                 if stacked > 0 {
                     let t1 = Date()
-                    try autoreleasepool {
-                        let input = features.withUnsafeBytes { NSMutableData(bytes: $0.baseAddress, length: $0.count) }
-                        let maskData = mask.withUnsafeBytes { NSMutableData(bytes: $0.baseAddress, length: $0.count) }
-                        let featureTensor = try ORTValue(tensorData: input, elementType: .float, shape: [1, NSNumber(value: stacked), 160])
-                        let maskTensor = try ORTValue(tensorData: maskData, elementType: .int64, shape: [1, NSNumber(value: stacked)])
-                        guard let output = try session.run(withInputs: ["features": featureTensor, "attention_mask": maskTensor],
-                                                           outputNames: ["log_probs"], runOptions: run)["log_probs"] else {
-                            throw PerformanceError.model("The music-lyrics model returned no posteriors.")
-                        }
-                        let shape = try output.tensorTypeAndShapeInfo().shape.map(\.intValue)
-                        guard shape.count == 3, shape[2] == labels.count else {
-                            throw PerformanceError.model("The music-lyrics posteriors have an unexpected shape.")
-                        }
-                        let data = try output.tensorData() as Data
-                        data.withUnsafeBytes { raw in
-                            let values = raw.bindMemory(to: Float.self)
-                            let fa = a / Self.hop
-                            let f0 = (k0 - a) / Self.hop, f1 = min(shape[1], (k1 - a) / Self.hop)
-                            guard f1 > f0 else { return }
-                            for f in f0..<f1 where fa + f < frames {
-                                let src = f * labels.count, dst = (fa + f) * labels.count
-                                for k in 0..<labels.count { logProbs[dst + k] = values[src + k] }
-                            }
+                    // Working memory goes back to the system after each window: a bounded peak on long songs.
+                    let output = try session.run([
+                        ("features", Tensor(session.runtime, features, shape: [1, stacked, 160])),
+                        ("attention_mask", Tensor(session.runtime, mask, shape: [1, stacked])),
+                    ], outputs: ["log_probs"], releasingMemory: true)[0]
+                    guard output.shape.count == 3, output.shape[2] == labels.count else {
+                        throw PerformanceError.model("The music-lyrics posteriors have an unexpected shape.")
+                    }
+                    try output.withElements(Float.self) { values in
+                        let fa = a / Self.hop
+                        let f0 = (k0 - a) / Self.hop, f1 = min(output.shape[1], (k1 - a) / Self.hop)
+                        guard f1 > f0 else { return }
+                        for f in f0..<f1 where fa + f < frames {
+                            let src = f * labels.count, dst = (fa + f) * labels.count
+                            for k in 0..<labels.count { logProbs[dst + k] = values[src + k] }
                         }
                     }
                     report.inferenceSeconds += Date().timeIntervalSince(t1)
@@ -156,17 +158,14 @@ public struct MusicLyricsModel: Sendable {
             }
         }
         // the cache stores float16; round every run the same way so cached and fresh results agree
-        for i in logProbs.indices { logProbs[i] = Float(Float16(logProbs[i])) }
+        for i in logProbs.indices { logProbs[i] = HalfFloat.value(HalfFloat.bits(logProbs[i])) }
         if let file {
             try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            let half = logProbs.map(Float16.init)
+            let half = logProbs.map { HalfFloat.bits($0).littleEndian }
             try half.withUnsafeBytes { try Data($0).write(to: file, options: .atomic) }
         }
         return (CharacterPosteriors(logProbs: logProbs, frames: frames, labels: labels, blank: blank, separator: separator,
                                     origin: 0, hop: Double(Self.hop) / 16_000), report)
-        #else
-        throw PerformanceError.model("This build has no native ONNX Runtime backend.")
-        #endif
     }
 }
 

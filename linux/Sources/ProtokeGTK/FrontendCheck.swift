@@ -1,16 +1,99 @@
 #if PROTOKE_FRONTEND_CHECK
 import CGtk
 import Foundation
+import ProtokeCore
 
 /// Drives the real GTK widgets under Xvfb with a generated project.
 final class FrontendCheck {
-    private weak var studio: LinuxStudio?
+    private unowned let studio: LinuxStudio
     private let output: URL
-    private let started = Date()
-    private var phase = 0
+    private var began = Date()
+    private var step = 0
     private var at = 0.0
     private var previous: Data?
-    private var requestedTiming = false
+    private var baseline: StudioSettings = [:]
+    private var word = 0
+
+    /// Each step waits until it returns true.
+    private lazy var steps: [(String, (LinuxStudio) -> Bool)] = [
+        ("add a song", { $0.songs.count == 1 && !$0.busy }),
+        ("prepare", { [unowned self] in picture("media") && activate($0.window, "Prepare") }),
+        ("open the prepared song", { $0.track != nil && !$0.busy && $0.liveFrame != nil && !$0.previewBusy }),
+        ("play", { [unowned self] in
+            previous = $0.liveFrame?.pixels
+            at = $0.cursor
+            $0.togglePlayback()
+            return $0.playback?.playing == true
+        }),
+        ("move the picture", { [unowned self] in $0.cursor > at + 0.2 && $0.liveFrame?.pixels != previous }),
+        ("keep playing in another workspace", { [unowned self] studio in
+            at = studio.cursor
+            studio.changeStage(studio.stage == .studio ? .sync : .studio)
+            return studio.playback?.playing == true && studio.liveRenderer != nil
+        }),
+        ("play on", { [unowned self] in $0.cursor > at + 0.1 }),
+        ("pause and seek", { $0.scrubForCheck(0.55) }),
+        ("open Studio", { $0.changeStage(.studio); return $0.stage == .studio && abs($0.cursor - 0.55) < 0.02 }),
+        ("change the look", { [unowned self] studio in
+            guard !studio.livePending, !studio.previewBusy, picture("studio") else { return false }
+            previous = studio.liveFrame?.pixels
+            baseline = studio.settings
+            studio.set("lineCount", .number(1))
+            studio.set("sizeMode", .string("big"), rebuild: true)
+            return true
+        }),
+        ("draw the new look", { [unowned self] in !$0.previewBusy && $0.liveLook == $0.appliedLook && $0.liveFrame?.pixels != previous }),
+        ("turn on the director", { studio in
+            guard !studio.previewBusy else { return false }
+            studio.set("director", .bool(true), rebuild: true)
+            studio.inspectorTab = "direction"
+            return true
+        }),
+        ("regenerate", { [unowned self] studio in
+            guard !studio.directing, !studio.previewBusy, studio.directorSummary != nil, picture("direction") else { return false }
+            at = studio.settings["directorSeed"]?.number ?? 0
+            return activate(studio.window, "Regenerate")
+        }),
+        ("get another arrangement", { [unowned self] in !$0.directing && !$0.previewBusy && $0.settings["directorSeed"]?.number != at }),
+        ("show the character", { studio in
+            studio.set("compositionMode", .string("protogen"), rebuild: true)
+            studio.set("faceStyle", .string("matrix"))
+            studio.set("faceVisor", .string("curved"))
+            studio.inspectorTab = "character"
+            return true
+        }),
+        ("draw the character", { [unowned self] in
+            !$0.directing && !$0.previewBusy && !$0.livePending && $0.liveLook == $0.appliedLook && $0.liveDirection == $0.appliedDirection && picture("character")
+        }),
+        ("show effects", { [unowned self] in $0.inspectorTab = "effects"; $0.refresh(); return true }),
+        ("select a word", { [unowned self] studio in
+            guard picture("effects") else { return false }
+            studio.changeStage(.sync)
+            word = (studio.track?.focus?.index == 1) ? 0 : 1
+            studio.selectWord(word)
+            return true
+        }),
+        ("move and save it", { [unowned self] studio in
+            guard !studio.busy, let focus = studio.track?.focus, focus.index == word, picture("sync") else { return false }
+            studio.scrub(focus.start + 0.01)
+            guard activate(studio.window, "Set Start at Playhead") else { return false }
+            at = studio.timing?.start ?? 0
+            return at > focus.start && (activate(studio.window, "Save Timing") || activate(studio.window, "Save & Next"))
+        }),
+        ("keep the correction", { [unowned self] in !$0.busy && abs(($0.track?.words[word].start ?? 0) - at) < 0.002 }),
+        ("full screen", { $0.toggleFocus(); return $0.focused }),
+        ("leave full screen", { $0.toggleFocus(); return !$0.focused }),
+        ("open Export", { $0.changeStage(.export); return $0.stage == .export }),
+        ("export", { [unowned self] in picture("export") && activate($0.window, "Export 1 Video") }),
+        ("finish the video", { [unowned self] studio in
+            guard studio.job?.status == "done", !studio.busy, let video = studio.job?.review.first??.output, picture("exported") else { return false }
+            return (FileManager.default.contents(atPath: video)?.count ?? 0) > 10_000 && find(studio.window, named: "Open Video") != nil
+        }),
+        ("open Render Settings", { [unowned self] in guard picture("export") else { return false }; $0.showSettings(); return true }),
+        ("close Render Settings", { [unowned self] _ in panel("Render Settings") { self.picture("settings") } }),
+        ("open Diagnostics", { $0.showDiagnostics(); return true }),
+        ("close Diagnostics", { [unowned self] _ in panel("Diagnostics") { true } }),
+    ]
 
     init(studio: LinuxStudio, output: String) {
         self.studio = studio
@@ -19,14 +102,14 @@ final class FrontendCheck {
 
     private func find(_ root: Widget, named title: String) -> Widget? {
         if g_type_check_instance_is_a(gtkTyped(root), gtk_button_get_type()) != 0,
-           let label = gtk_button_get_label(gtkTyped(root)), String(cString: label) == title {
-            return root
-        }
+           let label = gtk_button_get_label(gtkTyped(root)), String(cString: label) == title { return root }
         var child = gtk_widget_get_first_child(root)
         while let item = child {
             if let found = find(item, named: title) { return found }
             child = gtk_widget_get_next_sibling(item)
         }
+        // The header is not a child of the window's content.
+        if root == studio.window, let bar = gtk_window_get_titlebar(gtkTyped(root)) { return find(bar, named: title) }
         return nil
     }
 
@@ -35,73 +118,58 @@ final class FrontendCheck {
         return gtk_widget_activate(item) != 0
     }
 
-    private func finish(_ passed: Bool, message: String) -> Int32 {
+    private var photographed: Set<String> = []
+
+    /// Asks the script outside for a picture of the screen, and gives it time to take one.
+    private func picture(_ name: String) -> Bool {
+        let request = output.deletingLastPathComponent().appendingPathComponent("picture-\(name)")
+        if photographed.insert(name).inserted { try? Data().write(to: request) }
+        return Date().timeIntervalSince(began) > 1.2
+    }
+
+    private func panel(_ title: String, _ ready: () -> Bool) -> Bool {
+        let windows = gtk_window_get_toplevels()
+        for index in 0..<g_list_model_get_n_items(windows) {
+            guard let window = g_list_model_get_item(windows, index) else { continue }
+            defer { g_object_unref(window) }
+            let typed = window.assumingMemoryBound(to: GtkWindow.self)
+            guard let name = gtk_window_get_title(typed), String(cString: name) == title, ready() else { continue }
+            gtk_window_destroy(typed)
+            return true
+        }
+        return false
+    }
+
+    private func finish(_ passed: Bool, _ message: String) -> Int32 {
+        let performed = Dictionary(uniqueKeysWithValues: (studio.api?.performed ?? [:]).map { ($0.key.rawValue, $0.value.rawValue) })
         let data = try? JSONSerialization.data(withJSONObject: [
-            "passed": passed, "phase": phase, "result": message
+            "passed": passed, "steps": step, "result": message, "nativeOnly": studio.api?.isNativeOnly ?? false, "performed": performed,
         ], options: [.prettyPrinted, .sortedKeys])
         try? data?.write(to: output, options: .atomic)
         exit(passed ? 0 : 1)
     }
 
-    func step() -> Int32 {
-        guard let studio else { return finish(false, message: "Window closed.") }
-        guard Date().timeIntervalSince(started) < 70 else {
-            return finish(false, message: studio.error ?? studio.playback?.error ??
-                          "Timed out in \(studio.stage.rawValue), job \(studio.job?.status ?? "pending"), renderer \(studio.liveRenderer != nil), frame \(studio.liveFrame != nil), pending \(studio.livePending).")
+    func advance() -> Int32 {
+        guard step < steps.count else { return finish(true, "Every step passed: " + steps.map(\.0).joined(separator: ", ") + ".") }
+        let (name, attempt) = steps[step]
+        if Date().timeIntervalSince(began) > (step == 2 || name == "finish the video" ? 45 : 20) {
+            return finish(false, "Could not \(name). Stage \(studio.stage.rawValue), job \(studio.job?.status ?? "none"), busy \(studio.busy), "
+                + "preview \(studio.previewFallback ?? studio.previewIssue ?? "no message"), sound \(studio.playback?.error ?? "no message"), notice \(studio.noticeForCheck).")
         }
-        switch phase {
-        case 0:
-            if studio.songs.count == 1, !studio.busy, activate(studio.window, "Continue to Look") { phase = 1 }
-        case 1:
-            if studio.stage == .look, !studio.busy {
-                if !activate(studio.window, "Recognise Lyrics") { studio.prepare() }
-                phase = 2
-            }
-        case 2:
-            if studio.stage == .review, !requestedTiming {
-                requestedTiming = activate(studio.window, "Inspect Timing")
-            }
-            if studio.track != nil, studio.playback != nil,
-               activate(studio.window, "Live Preview") { phase = 3 }
-        case 3:
-            if let frame = studio.liveFrame, activate(studio.window, "Play") {
-                previous = frame.pixels
-                at = studio.cursor
-                phase = 4
-            }
-        case 4:
-            if studio.cursor > at + 0.2, let frame = studio.liveFrame, frame.pixels != previous {
-                guard studio.playback?.playing == true else { break }
-                studio.timeline?.checkLiveIntensity(0.39)
-                phase = 5
-            }
-        case 5:
-            if studio.liveIntensity == 0.39, activate(studio.window, "Pause") {
-                studio.timeline?.checkLiveSeek(0.55)
-                phase = 6
-            }
-        case 6:
-            if abs(studio.cursor - 0.55) < 0.02, studio.liveFrame != nil,
-               !studio.livePending, activate(studio.window, "Close Live Preview") {
-                phase = 7
-            }
-        case 7:
-            if studio.liveRenderer == nil, activate(studio.window, "Diagnostics…") {
-                phase = 8
-            }
-        case 8:
-            let windows = gtk_window_get_toplevels()
-            for index in 0..<g_list_model_get_n_items(windows) {
-                guard let window = g_list_model_get_item(windows, index) else { continue }
-                defer { g_object_unref(window) }
-                if let title = gtk_window_get_title(window.assumingMemoryBound(to: GtkWindow.self)),
-                   String(cString: title) == "Diagnostics" {
-                    return finish(true, message: "GTK prepared the fixture, played live Vulkan readback, applied intensity, paused, sought, closed preview and opened Diagnostics.")
-                }
-            }
-        default: break
+        if attempt(studio) {
+            step += 1
+            began = Date()
         }
         return 1
+    }
+}
+
+extension LinuxStudio {
+    var noticeForCheck: String { gtk_label_get_text(gtkOpaque(noticeText)).map { String(cString: $0) } ?? "" }
+
+    func scrubForCheck(_ time: Double) -> Bool {
+        stageView.checkSeek(time)
+        return playback?.playing == false && abs(cursor - time) < 0.02
     }
 }
 #endif

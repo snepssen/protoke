@@ -113,7 +113,7 @@ def viseme_timeline(words, minimum_hold=0.055):
         start = float(word["start"])
         end = max(float(word["end"]), start + minimum_hold)
         measured = []
-        if not word.get("manual"):
+        if not word.get("manual") and word.get("timingStatus") not in ("manuallyLocked", "manuallyVerified"):
             for phone in word.get("acousticPhones", []):
                 symbol = next((character for character in unicodedata.normalize("NFD", phone["symbol"])
                                if character not in "ˈˌ"), "")
@@ -144,7 +144,7 @@ def viseme_timeline(words, minimum_hold=0.055):
     return spans
 
 
-def _vocal_keyframes(track, start, end, minimum_seconds=0.35):
+def _vocal_keyframes(track, start, end, minimum_seconds=0.35, performed=None, rest=VISEMES[REST]):
     """Mouth keys for passages without reliably timed lyrics.
 
     A yodel or a held note has no words to derive a shape from, so the shape
@@ -159,12 +159,18 @@ def _vocal_keyframes(track, start, end, minimum_seconds=0.35):
             start, end, minimum_seconds=minimum_seconds):
         segment_start = max(start, segment_start)
         segment_end = min(end, segment_end)
+        if performed is not None:
+            performed.append((segment_start, segment_end))
         step = 1.0 / 14.0          # fast enough for a yodel's alternation
         keys.append((max(start, segment_start - ANTICIPATE_SECONDS),
-                     VISEMES[REST]))
+                     rest))
         time = segment_start
         previous = track.level_at(time)
         while time < segment_end:
+            if hasattr(track, "mouth_for"):
+                keys.append((time, track.mouth_for(time)))
+                time += step
+                continue
             level = track.level_at(time)
             rising = level - previous
             previous = level
@@ -174,11 +180,11 @@ def _vocal_keyframes(track, start, end, minimum_seconds=0.35):
             aperture = 0.16 + 0.84 * level
             keys.append((time, face_shapes.Mouth(width, aperture, 0.28)))
             time += step
-        keys.append((min(end, segment_end + RELEASE_SECONDS), VISEMES[REST]))
+        keys.append((min(end, segment_end + RELEASE_SECONDS), rest))
     return keys
 
 
-def mouth_keyframes(words, vocals=None, idle_after=IDLE_AFTER):
+def mouth_keyframes(words, vocals=None, idle_after=IDLE_AFTER, resting_mouth=None):
     """``[(time, (width, aperture, smile)), ...]`` for the whole track.
 
     A key sits at the centre of each articulation. What happens between them
@@ -187,17 +193,16 @@ def mouth_keyframes(words, vocals=None, idle_after=IDLE_AFTER):
     * inside a phrase the mouth glides straight on to the next shape, because
       a mouth that returns to rest between every word looks like it is
       chewing;
-    * across a longer gap it closes to a ready position and anticipates the
-      next entry, but stays in the singing system;
-    * only after ``idle_after`` seconds does it hand over to the resting
-      expression, which is what the caller draws instead.
+    * across a longer gap it closes directly to the character's resting
+      pose and anticipates the next entry.
 
     ``vocals`` fills the gaps where lyric timings are missing or uncertain.
     """
     spans = viseme_timeline(words)
     if not spans and vocals is None:
         return []
-    rest = VISEMES[REST]
+    rest = resting_mouth if resting_mouth is not None else VISEMES[REST]
+    ready = rest if resting_mouth is not None else BETWEEN_WORDS
     keys = []
     uncertain = [(word["start"], word["end"]) for word in words
                  if not word.get("timing_reliable", True)]
@@ -207,7 +212,18 @@ def mouth_keyframes(words, vocals=None, idle_after=IDLE_AFTER):
         gaps.append((0.0, spans[0][0], 0.35))
 
     for index, (start, end, viseme) in enumerate(spans):
-        keys.append(((start + end) / 2.0, VISEMES[viseme]))
+        if (end - start >= .30 and viseme in ("ah", "eh", "ee", "oh", "oo")
+                and hasattr(vocals, "inflect")):
+            count = max(1, round((end - start - .18) * 12))
+            for i in range(count + 1):
+                t = start + .09 + i * (end - start - .18) / count
+                keys.append((t, vocals.inflect(t, VISEMES[viseme])))
+        elif end - start >= 0.30:
+            # Sustain a long measured vowel without sliding into rest
+            # from the middle of the note.
+            keys.extend([(start + 0.09, VISEMES[viseme]), (end - 0.09, VISEMES[viseme])])
+        else:
+            keys.append(((start + end) / 2.0, rest if viseme == REST else VISEMES[viseme]))
         following = spans[index + 1] if index + 1 < len(spans) else None
         if following is None:
             keys.append((end + RELEASE_SECONDS, rest))
@@ -222,22 +238,46 @@ def mouth_keyframes(words, vocals=None, idle_after=IDLE_AFTER):
             # from this articulation to the next unless vocals fill the gap.
             continue
         gaps.append((end, following[0], 0.35))
-        if gap < idle_after:
-            # Between phrases: close towards a ready position, then lead back
-            # in early rather than waiting for the next word to arrive.
-            keys.append((end + RELEASE_SECONDS, BETWEEN_WORDS))
-            keys.append((following[0] - ANTICIPATE_SECONDS, BETWEEN_WORDS))
-        else:
-            keys.append((end + RELEASE_SECONDS, rest))
-            keys.append((following[0] - ANTICIPATE_SECONDS, rest))
+        target = ready if gap < idle_after else rest
+        keys.append((end + RELEASE_SECONDS, target))
+        keys.append((following[0] - ANTICIPATE_SECONDS, target))
 
     if vocals is not None and vocals:
         if not spans:
             gaps.append((0.0, 1e9, 0.35))
+        filled = []
         for gap_start, gap_end, minimum_seconds in gaps:
             keys.extend(_vocal_keyframes(
-                vocals, gap_start, gap_end, minimum_seconds))
+                vocals, gap_start, gap_end, minimum_seconds, filled, rest))
+        if filled:
+            # A lyric's scheduled release can now fall *inside* the next
+            # sung note. Remove obsolete rest markers over continuous runs
+            # including the short gaps between timed and untimed material.
+            runs = []
+            for start, end in sorted(filled + [(a, b) for a, b, _ in spans]):
+                if runs and start - runs[-1][1] <= GLIDE_GAP:
+                    runs[-1][1] = max(runs[-1][1], end)
+                else:
+                    runs.append([start, end])
+            from bisect import bisect_right
 
+            starts = [run[0] for run in runs]
+
+            def inside(time):
+                index = bisect_right(starts, time) - 1
+                return index >= 0 and time < runs[index][1]
+
+            keys = [(time, mouth) for time, mouth in keys
+                    if mouth not in (rest, BETWEEN_WORDS) or not inside(time)]
+
+    if resting_mouth is not None and resting_mouth.skew:
+        # Retain a little personality even during a distinct articulation.
+        def personalise(mouth):
+            if mouth is resting_mouth:
+                return mouth
+            return face_shapes.Mouth(mouth.width, mouth.aperture, mouth.curve,
+                                     resting_mouth.skew * 0.22, mouth.jag, mouth.weight)
+        keys = [(time, personalise(mouth)) for time, mouth in keys]
     keys.sort(key=lambda key: key[0])
     return keys
 

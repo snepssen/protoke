@@ -53,8 +53,7 @@ struct SupportView: View {
         busy = true
         defer { busy = false }
         do {
-            document = try await api.request(fixture ? "api/diagnostics/fixture" : "api/diagnostics",
-                                             fixture ? [:] : nil)
+            document = fixture ? try await api.request("api/diagnostics/fixture", [:]) : try await api.request("api/diagnostics")
             if let stages = document["report"]?.fields?["fixture"]?.fields {
                 error = stages.keys.sorted().map { key in "\(key) · \(stages[key]?.text ?? "")" }.joined(separator: "\n")
             } else { error = nil }
@@ -106,10 +105,11 @@ extension StudioModel {
         options.edgeInsets = NSEdgeInsets(top: 6, left: 8, bottom: 6, right: 8)
         panel.accessoryView = options
         guard panel.runModal() == .OK, let url = panel.url else { return }
+        await settleDirection()
         do {
-            let _: StudioSettings = try await api.request("api/studio/project-save",
-                ["jobId": .string(batchID), "track": .number(Double(trackIndex)), "destination": .string(url.path),
-                 "referenceMedia": .bool(embed.state != .on), "includeEvidence": .bool(acoustic.state == .on)])
+            let command: StudioSettings = ["jobId": .string(batchID), "track": .number(Double(trackIndex)), "destination": .string(url.path),
+                                           "referenceMedia": .bool(embed.state != .on), "includeEvidence": .bool(acoustic.state == .on)]
+            let _: StudioSettings = try await api.request("api/studio/project-save", command.merging(liveCommand()) { value, _ in value })
             NSWorkspace.shared.activateFileViewerSelecting([url])
         } catch { alert = error.localizedDescription }
     }

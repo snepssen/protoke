@@ -256,6 +256,15 @@ def config_dir(name="protoke"):
     return os.path.join(base, name)
 
 
+def hub_cache():
+    """The Hugging Face cache other programs share, by the rules of its own library."""
+    place = os.environ.get
+    caches = place("XDG_CACHE_HOME") or os.path.join("~", ".cache")
+    home = place("HF_HOME") or os.path.join(caches, "huggingface")
+    named = place("HF_HUB_CACHE") or place("HUGGINGFACE_HUB_CACHE") or os.path.join(home, "hub")
+    return os.path.expandvars(os.path.expanduser(named))
+
+
 def cache_dir(name="protoke"):
     """Per-user cache location following each platform's convention."""
     if IS_WINDOWS:

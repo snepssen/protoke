@@ -5,21 +5,10 @@ import ProtokeCore
 final class SyncTimeline {
     let view = vertical(9)
     private let canvas = gtk_drawing_area_new()!
-    private let playhead: Widget
-    private let playButton: Widget
-    private let previewContainer = vertical(4)
-    private let previewPicture = gtk_picture_new()!
-    private let previewLabel = textLabel("")
-    private let previewButton = gtk_button_new_with_label("Live Preview")!
-    private let intensity = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, 1.5, 0.02)!
-    private var updatingIntensity = false
-    private var lastPreviewWidth = 0
-    var previewWidth: Int { Int(gtk_widget_get_width(view)) }
     private var entries: (start: Widget, end: Widget)?
     private unowned let studio: LinuxStudio
     private let track: Track
     private var drag: Drag?
-    private var movingPlayhead = false
     private let ruler = 22.0
     private let wordLane = 111.0
 
@@ -42,71 +31,10 @@ final class SyncTimeline {
     init(studio: LinuxStudio, track: Track) {
         self.studio = studio
         self.track = track
-        playhead = gtk_scale_new_with_range(GTK_ORIENTATION_HORIZONTAL, 0, max(0.001, studio.duration), 0.001)!
-        playButton = gtk_button_new_with_label("Play")!
         build()
     }
 
     private func build() {
-        let transport = horizontal()
-        let speed = horizontal(0)
-        gtk_widget_add_css_class(speed, "linked")
-        let half = gtk_toggle_button_new_with_label("0.5×")!
-        let normal = gtk_toggle_button_new_with_label("1×")!
-        gtk_toggle_button_set_group(gtkTyped(normal), gtkTyped(half))
-        for (control, rate) in [(half, 0.5), (normal, 1.0)] {
-            gtk_toggle_button_set_active(gtkTyped(control), studio.playbackRate == rate ? 1 : 0)
-            onSignal(control, "toggled") { [weak self] in
-                guard let self, gtk_toggle_button_get_active(gtkTyped(control)) != 0 else { return }
-                studio.playbackRate = rate
-                studio.playback?.setRate(rate)
-            }
-        }
-        append(speed, half, normal)
-        gtk_widget_set_tooltip_text(speed, "Playback speed")
-        onSignal(playButton, "clicked") { [weak self] in
-            guard let self, let player = studio.playback else { return }
-            if player.playing { player.pause() }
-            else {
-                if player.position >= studio.duration { scrub(0, centre: true) }
-                player.play()
-            }
-            updatePlayButton()
-        }
-        append(transport, playButton, textLabel("Speed"), speed,
-               textLabel(track.vocalPreview ? "Isolated vocal" : "Original mix"))
-        if studio.timing != nil {
-            append(transport, button("Play From Word Start", enabled: studio.playback != nil) { [weak self] in
-                guard let self, readEntries(), let timing = studio.timing else { return }
-                scrub(timing.start, centre: !studio.timelineWindow.contains(timing.start))
-                studio.playback?.play()
-                updatePlayButton()
-            })
-        }
-        onSignal(previewButton, "clicked") { [weak self] in self?.studio.toggleLivePreview() }
-        append(transport, previewButton)
-        append(transport, button("Render Preview…") { [weak self] in self?.studio.previewWord() })
-        if studio.songs.indices.contains(studio.trackIndex) {
-            let song = URL(fileURLWithPath: studio.songs[studio.trackIndex].audio)
-            append(transport, button("Open Song in Player") { [weak self] in self?.studio.openURL(song) })
-        }
-        append(view, transport)
-        gtk_widget_set_size_request(previewPicture, -1, 230)
-        gtk_picture_set_can_shrink(gtkOpaque(previewPicture), 1)
-        onSignal(intensity, "value-changed") { [weak self] in
-            guard let self, !updatingIntensity else { return }
-            studio.liveIntensity = gtk_range_get_value(gtkTyped(intensity))
-            studio.requestLiveFrame(supersede: true)
-        }
-        append(previewContainer, previewPicture, previewLabel, field("Preview intensity", intensity))
-        append(view, previewContainer)
-        updateLiveControls()
-        if let frame = studio.liveFrame { presentPreview(frame, dropped: studio.liveDropped) }
-        if studio.playback == nil {
-            append(view, textLabel("Install the GStreamer playback and audio effects plugins for in-app audio."))
-        }
-        updatePlayButton()
-
         gtk_drawing_area_set_content_height(gtkTyped(canvas), 146)
         gtk_widget_set_tooltip_text(canvas, "Drag the selected word or its edges. Click a word to select it.")
         let ref = Unmanaged.passUnretained(self).toOpaque()
@@ -122,16 +50,6 @@ final class SyncTimeline {
         onDrag(gesture, "drag-end") { [weak self] x, _ in self?.endDrag(x) }
         gtk_widget_add_controller(canvas, gesture)
         append(view, canvas)
-        gtk_scale_set_draw_value(gtkTyped(playhead), 1)
-        gtk_scale_set_digits(gtkTyped(playhead), 3)
-        gtk_range_set_value(gtkTyped(playhead), studio.cursor)
-        gtk_widget_set_tooltip_text(playhead, "Seek and centre the timeline anywhere in the song")
-        onSignal(playhead, "value-changed") { [weak self] in
-            guard let self, !movingPlayhead else { return }
-            scrub(gtk_range_get_value(gtkTyped(playhead)), centre: true)
-        }
-        append(view, field("Song position", playhead))
-
         let zoomRow = horizontal()
         let maximumSpan = max(0.001, studio.duration)
         let zoom = gtk_spin_button_new_with_range(min(1, maximumSpan), maximumSpan, 0.5)!
@@ -170,16 +88,23 @@ final class SyncTimeline {
             if let right = track.focus?.rightAnchor {
                 append(limits, button("Edit Next Match") { [weak self] in self?.studio.selectWord(right) })
             }
-            append(view, field("Word start", start), field("Word end", end), limits)
+            let times = horizontal(14)
+            append(times, field("Word start", start), field("Word end", end),
+                   button("Set Start at Playhead", enabled: timing.canSave) { [weak self] in self?.setEdge(start: true) },
+                   button("Set End at Playhead", enabled: timing.canSave) { [weak self] in self?.setEdge(start: false) })
+            append(view, times, limits)
         } else if track.canEditWords == true {
-            append(view, textLabel("Word review is complete. Select a word to adjust it."))
+            append(view, note("Word review is complete. Select a word to adjust it."))
         }
+    }
 
-        // The studio owns this editor while its view is attached. Stop ticking as soon as the view is removed.
-        gtk_widget_add_tick_callback(view, { _, _, data in
-            if let data { Unmanaged<SyncTimeline>.fromOpaque(data).takeUnretainedValue().tick() }
-            return 1
-        }, ref, nil)
+    func redraw() { gtk_widget_queue_draw(canvas) }
+
+    private func setEdge(start: Bool) {
+        guard readEntries() else { return }
+        if start { studio.timing?.moveStart(to: studio.cursor) } else { studio.timing?.moveEnd(to: studio.cursor) }
+        updateEntries()
+        studio.schedulePreview(force: true)
     }
 
     func readEntries() -> Bool {
@@ -205,77 +130,8 @@ final class SyncTimeline {
         gtk_widget_queue_draw(canvas)
     }
 
-    #if PROTOKE_FRONTEND_CHECK
-    func checkLiveIntensity(_ value: Double) { gtk_range_set_value(gtkTyped(intensity), value) }
-    func checkLiveSeek(_ value: Double) { gtk_range_set_value(gtkTyped(playhead), value) }
-    #endif
-
     private func timingText(_ seconds: Double) -> String {
         String(format: "%.3f", locale: Locale(identifier: "en_US_POSIX"), seconds)
-    }
-
-    private func scrub(_ time: Double, centre: Bool = false) {
-        studio.playback?.pause()
-        studio.cursor = min(studio.duration, max(0, time))
-        studio.playback?.seek(to: studio.cursor)
-        if centre { studio.timelineCentre = studio.cursor }
-        updatePlayhead()
-        updatePlayButton()
-        studio.requestLiveFrame(supersede: true)
-    }
-
-    private func updatePlayhead() {
-        movingPlayhead = true
-        gtk_range_set_value(gtkTyped(playhead), studio.cursor)
-        movingPlayhead = false
-        gtk_widget_queue_draw(canvas)
-    }
-
-    private func updatePlayButton() {
-        gtk_button_set_label(gtkTyped(playButton), studio.playback?.playing == true ? "Pause" : "Play")
-        gtk_widget_set_sensitive(playButton, studio.playback != nil && studio.playback?.error == nil ? 1 : 0)
-    }
-
-    func updateLiveControls() {
-        let active = studio.liveRenderer != nil
-        gtk_button_set_label(gtkTyped(previewButton), active ? "Close Live Preview" : "Live Preview")
-        gtk_widget_set_visible(previewContainer, active ? 1 : 0)
-        updatingIntensity = true
-        gtk_range_set_value(gtkTyped(intensity), studio.liveIntensity)
-        updatingIntensity = false
-        if !active { gtk_picture_set_paintable(gtkOpaque(previewPicture), nil) }
-    }
-
-    func presentPreview(_ frame: PreviewFrame, dropped: Int) {
-        let bytes = frame.pixels.withUnsafeBytes { g_bytes_new($0.baseAddress, UInt($0.count)) }
-        guard let bytes else { return }
-        let texture = gdk_memory_texture_new(Int32(frame.width), Int32(frame.height),
-                                             GDK_MEMORY_B8G8R8A8, bytes, UInt(frame.width * 4))
-        g_bytes_unref(bytes)
-        guard let texture else { return }
-        gtk_picture_set_paintable(gtkOpaque(previewPicture), texture)
-        g_object_unref(UnsafeMutableRawPointer(texture))
-        let timing = String(format: "%.1f ms", frame.milliseconds)
-        let backend = studio.liveSoftware ? "Software Vulkan" : "GPU"
-        gtk_label_set_text(gtkOpaque(previewLabel), "\(backend) preview · readback · \(timing) render · \(dropped) skipped")
-    }
-
-    private func tick() {
-        if studio.liveRenderer != nil, lastPreviewWidth != previewWidth {
-            lastPreviewWidth = previewWidth
-            studio.requestLiveFrame(supersede: true)
-        }
-        guard let player = studio.playback else { return }
-        let wasPlaying = player.playing
-        let previousError = player.error
-        player.update()
-        if player.position != studio.cursor {
-            studio.cursor = player.position
-            updatePlayhead()
-        }
-        if player.playing || wasPlaying != player.playing { studio.requestLiveFrame() }
-        if wasPlaying != player.playing || previousError != player.error { updatePlayButton() }
-        if let error = player.error, previousError == nil { studio.showError(error) }
     }
 
     private func beginDrag(x: Double, y: Double) {
@@ -284,7 +140,7 @@ final class SyncTimeline {
         let width = Double(gtk_widget_get_width(canvas))
         guard width > 0 else { return }
         studio.playback?.pause()
-        updatePlayButton()
+        studio.stageView.update()
         let window = studio.timelineWindow
         drag = Drag(target: hit(x: x, y: y, window: window, width: width), x: x,
                     start: studio.timing?.start ?? 0, window: window, width: width)
@@ -301,7 +157,7 @@ final class SyncTimeline {
         case .word:
             studio.timing?.moveWord(to: drag.start + time - drag.seconds(at: 0))
         case .playhead:
-            scrub(time)
+            studio.scrub(time)
             return
         case .select:
             return
@@ -318,10 +174,11 @@ final class SyncTimeline {
             // Selection can rebuild the view. Let GTK finish emitting drag-end first.
             onGTK { [weak self] in self?.studio.selectWord(index) }
         case .playhead:
-            scrub(drag.seconds(at: offset))
+            studio.scrub(drag.seconds(at: offset))
             onGTK { [weak self] in self?.studio.commitTiming() }
         default:
-            break
+            // The preview shows the word at the time being tried.
+            studio.schedulePreview(force: true)
         }
     }
 

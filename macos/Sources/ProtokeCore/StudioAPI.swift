@@ -53,6 +53,11 @@ public struct StudioAPI: Decodable, Sendable {
     public func request<Response: Decodable>(
         _ path: String, _ body: StudioSettings? = nil, as: Response.Type = Response.self
     ) async throws -> Response {
+        try JSONDecoder().decode(Response.self, from: await data(path, body))
+    }
+
+    /// The service's answer as it came.
+    public func data(_ path: String, _ body: StudioSettings? = nil) async throws -> Data {
         var request = URLRequest(url: url.appendingPathComponent(path))
         request.timeoutInterval = 180
         request.setValue(token, forHTTPHeaderField: "X-Protoke-Token")
@@ -66,7 +71,7 @@ public struct StudioAPI: Decodable, Sendable {
             let message = (try? JSONDecoder().decode(StudioSettings.self, from: data))?["error"]?.text
             throw Failure.request(message ?? "The studio service could not complete the request.")
         }
-        return try JSONDecoder().decode(Response.self, from: data)
+        return data
     }
 
     public func media(_ job: String, _ track: Int, _ kind: String, version: String? = nil) -> URL {

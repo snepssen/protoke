@@ -169,9 +169,19 @@ public enum VideoExport {
     public static func run(composition: Composition, baseURL: URL, output: URL?,
                            codec: VideoCodec = .h264, bitrate: Int = 12_000_000,
                            cancelled: () -> Bool = { false },
+                           rawFrame: Int? = nil,
                            consumeFrame: ((CVPixelBuffer) throws -> Void)? = nil,
                            progress: (Int64) -> Void = { _ in }) throws -> ExportMetrics {
         let start = ProcessInfo.processInfo.systemUptime
+        let frames: Range<Int>
+        if let rawFrame {
+            guard output == nil, consumeFrame != nil, (0..<composition.frameCount).contains(rawFrame) else {
+                throw RenderFailure.resource("Choose a frame within the composition for raw output.")
+            }
+            frames = rawFrame..<(rawFrame + 1)
+        } else {
+            frames = 0..<composition.frameCount
+        }
         let compositor = try MetalCompositor(composition: composition, baseURL: baseURL)
         let encoder = try output.map { try HardwareEncoder(output: $0, composition: composition, codec: codec, bitrate: bitrate) }
         var completed = false
@@ -199,7 +209,7 @@ public enum VideoExport {
         let step = CMTime(value: Int64(rate.denominator), timescale: Int32(rate.numerator))
         let end = CMTime(value: composition.duration, timescale: 1_000_000)
         var draw = 0.0, encoded = 0.0
-        for frame in 0..<composition.frameCount {
+        for frame in frames {
             if cancelled() { throw CancellationError() }
             try autoreleasepool {
                 var buffer: CVPixelBuffer?

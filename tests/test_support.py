@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -6,6 +7,7 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 import diagnostics
+import implementations
 import lyric_sync
 import portable_project
 import render_composition
@@ -127,6 +129,26 @@ class PortableProjectTests(unittest.TestCase):
             lyric_sync.write_json(manifest, data)
             with self.assertRaises(ValueError):
                 portable_project.read(manifest)
+
+    def test_a_save_says_who_did_it_and_python_takes_over(self):
+        with tempfile.TemporaryDirectory() as folder:
+            audio = Path(folder) / "Song.wav"
+            audio.write_bytes(b"audio")
+
+            def who(name, tool):
+                before = implementations.counted().get("Project saving", {})
+                with patch.dict("os.environ", {"PROTOKE_DIRECTOR_CLI": tool}):
+                    manifest = portable_project.create(Path(folder) / name, {"audio": audio}, {"font": "Georgia"})
+                self.assertEqual(portable_project.open_track(manifest)[1], {"font": "Georgia"})
+                return [key for key, count in implementations.counted()["Project saving"].items() if count != before.get(key, 0)]
+
+            self.assertEqual(who("missing", ""), ["python"])
+            self.assertEqual(who("broken", "/usr/bin/false"), ["python"])
+            if tool := os.environ.get("PROTOKE_DIRECTOR_CLI"):
+                self.assertEqual(who("native", tool), ["native"])
+            self.assertFalse([p for p in Path(folder).iterdir() if p.name.startswith(".")])
+            with self.assertRaises(FileExistsError):
+                portable_project.create(Path(folder) / "missing", {"audio": audio}, {})
 
 
 if __name__ == "__main__":

@@ -18,18 +18,22 @@ if ! pkg-config --exists gstreamer-1.0; then
     exit 1
 fi
 
-export PROTOKE_BACKEND="${PROTOKE_BACKEND:-$root}"
-if [ -z "${PROTOKE_PYTHON:-}" ] && [ -x "$root/.venv/bin/python" ]; then
-    PROTOKE_PYTHON="$root/.venv/bin/python"
-    export PROTOKE_PYTHON
-fi
-
 if [ -z "${PROTOKE_PORTABLE_RENDER:-}" ] && command -v cargo >/dev/null 2>&1; then
     if CARGO_TARGET_DIR="$root/portable/target" cargo build --manifest-path "$root/portable/Cargo.toml" --locked --release; then
         export PROTOKE_PORTABLE_RENDER="$root/portable/target/release/protoke-render"
     fi
 fi
 
+# The window looks for its tools beside itself, and for ONNX Runtime in lib.
+swift build --package-path "$native" -c release --product protoke
+swift build --package-path "$native" -c release --product protokealign
 swift build --package-path "$native" -c release --product ProtokeGTK
 bin="$(swift build --package-path "$native" -c release --show-bin-path)"
+if [ -n "${PROTOKE_ONNX_LIBRARY:-}" ]; then
+    lib="$(dirname "$(cd "$bin" && pwd -P)")/lib"
+    mkdir -p "$lib"
+    cp "$PROTOKE_ONNX_LIBRARY" "$lib/libonnxruntime.so"
+elif [ ! -e "$bin/lib/libonnxruntime.so" ]; then
+    echo "Lyrics cannot be recognised in this build. See linux/README.md for ONNX Runtime." >&2
+fi
 exec "$bin/ProtokeGTK" "$@"

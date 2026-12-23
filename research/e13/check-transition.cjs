@@ -1,0 +1,45 @@
+const {chromium}=require('playwright')
+const {pathToFileURL}=require('node:url')
+const assert=require('node:assert/strict')
+const fs=require('node:fs/promises')
+;(async()=>{
+ const b=await chromium.launch({executablePath:process.env.CHROME,headless:true})
+ try{
+ const page=await b.newPage({viewport:{width:1230,height:930}})
+ let errors=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ page.setDefaultTimeout(5000)
+ await page.goto(pathToFileURL(process.env.E13_DIR+'/Listening/Transition.html').href)
+ assert.deepEqual(errors,[])
+ assert.equal(await page.locator('#trial option').count(),63)
+ for(let i=0;i<63;i++){
+ await page.selectOption('#trial',String(i))
+ for(const lane of ['master','lead','backing']){
+ await page.selectOption('#lane',lane)
+ await page.waitForFunction(path=>sound.readyState>=2&&sound.currentSrc.endsWith(path)&&Math.abs(sound.duration-2.4)<.001&&document.querySelector('img').naturalWidth===960,'T'+String(i+1).padStart(2,'0')+'-'+lane+'.wav')
+ }
+ }
+ await page.selectOption('#trial','0')
+ await page.selectOption('#lane','master')
+ await page.screenshot({path:process.env.E13_DIR+'/blind.png'})
+ await page.click('#end')
+ await page.locator('#image').click({position:{x:550,y:50}})
+ await page.click('#start')
+ await page.locator('#image').click({position:{x:500,y:80}})
+ await page.keyboard.press('ArrowLeft')
+ await page.click('#speed')
+ await page.click('#replay')
+ await page.waitForFunction(()=>!sound.paused&&sound.playbackRate===.5)
+ await page.selectOption('#relation','Overlap')
+ await page.check('#done')
+ await page.reload()
+ assert(await page.isChecked('#done'))
+ const file=page.waitForEvent('download')
+ await page.click('#save')
+ const result=JSON.parse(await fs.readFile(await (await file).path(),'utf8'))
+ assert(result.trials[0].start<result.trials[0].end&&result.trials[0].done)
+ assert.equal(result.trials.length,63)
+ assert.deepEqual(errors,[])
+ console.log('189 clips loaded with spectra, playback, overlap, persistence and temporary export passed in an isolated test profile.')
+ }finally{await b.close()}
+})().catch(err=>{console.error(err);process.exitCode=1})

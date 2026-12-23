@@ -38,7 +38,8 @@ def check(cli, folder):
         preview = ci_check.api(ready, "api/studio/gpu-preview", request)
         assert preview["audio"] == str(audio), preview
         assert preview["composition"]["frameRate"] == {"numerator": 60, "denominator": 1}
-        assert preview["composition"]["height"] == 540
+        # Metal uses export geometry. Only portable previews use the 540p proxy.
+        assert (preview["composition"]["width"], preview["composition"]["height"]) == (1920, 1080)
         assert not (folder / "preview.mp4").exists()
         scene.write_text(json.dumps({**preview["composition"], "duration": 120_000_000}))
         cancelled = folder / "cancel.mp4"
@@ -66,7 +67,7 @@ def check(cli, folder):
         assert preview["composition"]["layers"][0]["ambient"] is True, preview
         batch = prepare(ready, audio, "party")
         preview = ci_check.api(ready, "api/studio/gpu-preview", {**request, "jobId": batch})
-        assert "frame warps or Extreme Strobe" in preview["fallback"], preview
+        assert "Shuffle with frame motion requires Compatibility." == preview["fallback"], preview
         ci_check.api(ready, "api/studio/render", {"jobId": batch, "renderer": "automatic"})
         fallback = ci_check.result(ready, batch, {"done"})
         assert any("Using the compatibility renderer" in str(line) for line in fallback["log"]), fallback

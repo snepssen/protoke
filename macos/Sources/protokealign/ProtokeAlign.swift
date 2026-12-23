@@ -25,6 +25,7 @@ struct ProtokeAlign {
                        [--stem FILE] [--stem-offset SECONDS] [--cache DIRECTORY] [--compute cpu|all]
                        [--onnx-graph optimized|reference]
     protokealign digest --model FILE
+    protokealign runtime
     protokealign recognise --project FILE --audio FILE --model FILE --onnx-vocab FILE --espeak FILE --output FILE
                             [--stem FILE] [--cache DIRECTORY]
     protokealign features --audio FILE [--stem FILE] [--start SECONDS] [--duration SECONDS] [--output FILE]
@@ -39,8 +40,16 @@ struct ProtokeAlign {
         guard let command = arguments.first, command != "--help" else { print(usage + "\n" + PerformCommand.usage + "\n" + ArtworkCommand.usage); return }
         if try await PerformCommand.handle(arguments) { return }
         if try ArtworkCommand.handle(arguments) { return }
+        if command == "runtime", arguments.count == 1 {
+            print(String(decoding: try JSONEncoder().encode(MusicLyricsModel.runtimeStatus()), as: UTF8.self))
+            return
+        }
         if command == "ipa-runtime", arguments.count == 1 {
             print(NativeONNXPhonemeModel.isAvailable ? "available" : "unavailable")
+            return
+        }
+        if command == "music-runtime", arguments.count == 1 {
+            print(MusicLyricsModel.isAvailable ? "available" : "unavailable")
             return
         }
         let inferenceOptions = ["audio", "model", "manifest", "stem", "stem-offset", "cache", "compute", "onnx-vocab", "onnx-graph"]

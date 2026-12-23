@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><meta name="referrer" content="no-referrer" />
+  <title>Protoke · E10 performance review</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      max-width: 1320px;
+      margin: auto;
+      padding: 20px;
+      background: #09121c;
+      color: #edf5fa;
+      font:
+        15px/1.48 -apple-system,
+        BlinkMacSystemFont,
+        sans-serif;
+    }
+    header,
+    nav,
+    .tools,
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    header {
+      justify-content: space-between;
+    }
+    h1,
+    h2,
+    p {
+      margin: 5px 0 10px;
+    }
+    h1 {
+      font-size: 25px;
+    }
+    h2 {
+      font-size: 18px;
+    }
+    small,
+    .muted {
+      color: #a7bfd1;
+    }
+    small {
+      font-size: 13px;
+      letter-spacing: 0.04em;
+    }
+    button,
+    select,
+    a {
+      border-radius: 8px;
+      background: #1a3043;
+      color: #def2ff;
+      border: 1px solid #335069;
+      padding: 9px 13px;
+      font: inherit;
+      cursor: pointer;
+    }
+    button:hover,
+    select:hover,
+    a:hover {
+      background: #27536b;
+    }
+    a {
+      text-decoration: none;
+    }
+    a[hidden] {
+      display: none;
+    }
+    section {
+      margin: 15px 0;
+      border: 1px solid #294158;
+      border-radius: 13px;
+      background: #0d1b29;
+      padding: 15px;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 1.04fr 1fr;
+      gap: 22px;
+      align-items: center;
+    }
+    video {
+      display: block;
+      width: 100%;
+      border-radius: 10px;
+      background: #06101b;
+    }
+    b,
+    .aqua {
+      color: #73e8df;
+    }
+    output {
+      font:
+        15px ui-monospace,
+        monospace;
+      color: #f5cd80;
+    }
+    #live {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin: 17px 0;
+    }
+    #live div {
+      background: #12273a;
+      padding: 9px;
+      border-radius: 7px;
+    }
+    strong {
+      display: block;
+      font:
+        16px ui-monospace,
+        monospace;
+      margin-top: 3px;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      cursor: crosshair;
+    }
+    #chart {
+      position: relative;
+    }
+    #cursor {
+      position: absolute;
+      height: 100%;
+      width: 1px;
+      background: white;
+      top: 0;
+      pointer-events: none;
+    }
+    #graph {
+      background: #0d1b29;
+    }
+    summary {
+      cursor: pointer;
+      color: #79e0e0;
+      font-size: 17px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    td,
+    th {
+      padding: 9px;
+      border-bottom: 1px solid #22394b;
+      text-align: left;
+    }
+    td {
+      font:
+        14px/1.7 ui-monospace,
+        monospace;
+    }
+    .warn {
+      color: #f4c278;
+    }
+    #aux {
+      display: none;
+    }
+    audio {
+      max-width: 100%;
+    }
+    #queue {
+      margin-top: 12px;
+    }
+    #paths select {
+      max-width: 95%;
+    }
+    @media (max-width: 800px) {
+      main {
+        grid-template-columns: 1fr;
+      }
+      body {
+        padding: 10px;
+      }
+      section {
+        padding: 8px;
+      }
+      #live {
+        grid-template-columns: repeat(2, 1fr);
+      }
+      td {
+        font-size: 12px;
+      }
+      #graph {
+        overflow: auto;
+      }
+      #chart {
+        min-width: 780px;
+      }
+    }
+  </style>
+  <header>
+    <h1>Protoke <span class="aqua">/</span> Acoustic continuity</h1>
+    <small
+      >E10 &nbsp;·&nbsp; LOCAL RESEARCH &nbsp;·&nbsp; TIMINGS READ ONLY</small
+    >
+  </header>
+  <nav>
+    <select id="pick" aria-label="Passage"></select
+    ><button id="prev">−1 frame</button><button id="next">+1 frame</button
+    ><select id="speed" aria-label="Playback speed">
+      <option value="1">1× speed</option>
+      <option value=".5">0.5× speed</option>
+      <option value=".25">0.25× speed</option></select
+    ><a id="detail" hidden target="_blank" rel="noopener noreferrer"
+      >Inspect in E9 ↗</a
+    >
+  </nav>
+  <section>
+    <main>
+      <video id="film" controls playsinline preload="auto"></video>
+      <div>
+        <small id="source"></small>
+        <h2 id="title"></h2>
+        <output id="clock"></output>
+        <div id="live"></div>
+        <p id="note"></p>
+        <small
+          >Proposed expressions use acoustic evidence and optional listening
+          cues. A convincing pose cannot verify a phone.</small
+        >
+      </div>
+    </main>
+  </section>
+  <section id="graph">
+    <div class="row">
+      <h2 id="caption"></h2>
+      <small
+        >Click the plot to seek · cyan attacks · coral releases · shaded
+        continuity above 0.8</small
+      >
+    </div>
+    <div id="chart">
+      <canvas id="scope" width="1440" height="330"></canvas>
+      <div id="cursor"></div>
+    </div>
+  </section>
+  <section>
+    <b>Review disagreements</b>
+    <span class="muted"
+      >One-second windows ranked by E9 attacks absent in E10 at ±30 ms</span
+    >
+    <div class="tools" id="queue"></div>
+  </section>
+  <section id="paths">
+    <h2>Anchor recovery · oracle word edges</h2>
+    <div class="row">
+      <select id="example" aria-label="Comparison word"></select
+      ><audio controls id="listen"></audio>
+    </div>
+    <p class="muted">
+      Time ranges are seconds on the source take. The first path is the model
+      choice. Secondary edges are tentative. The annotated spelling inventory is
+      supplied.
+    </p>
+    <table id="links"></table>
+    <p id="result"></p>
+  </section>
+  <section>
+    <h2>Chant · four authored lines, five reported occurrences</h2>
+    <div id="lines"></div>
+    <p class="muted">
+      The second final line is confirmed by the user. Its time remains open. The
+      buttons jump to listening estimates. Both vocal stems support the same
+      first occurrence.
+    </p>
+  </section>
+  <section>
+    <details id="transitions">
+      <summary>
+        Profile transition · original and corrected native renders
+      </summary>
+      <main>
+        <div>
+          <p>Original · generic rest marker</p>
+          <video controls src="before.mp4"></video>
+        </div>
+        <div>
+          <p>Corrected · direct profile target</p>
+          <video controls src="after.mp4"></video>
+        </div>
+      </main>
+      <button id="compare">Play both from the start</button>
+    </details>
+  </section>
+  <script>
+    const data = E10_PAYLOAD;
+    const $ = (id) => document.getElementById(id),
+      v = $("film"),
+      ctx = $("scope").getContext("2d"),
+      names = {
+        yodel: "Single File · accelerated yodel",
+        firework: "Maybe One More · Fssss / pheew / BANG",
+        repeats: "Maybe One More · fireworks",
+        chant: "The Courtesy Forecast · Futhárdás",
+        slow: "Verdict Garbage · Slooooooooow",
+        eeps: "Poor Decision · eeps",
+        objections: "Poor Decision · objections",
+        fresh: "Green Aura · mix only",
+        lab: "Controls · illumination and head motion",
+        geometry: "Controls · geometry only",
+        reduced: "Controls · reduced motion",
+      };
+    const notes = {
+      yodel:
+        "Compare the register changes with the proposed closures. No lyric label is imposed.",
+      firework:
+        "Noise begins near 121.81 s. The pitched slide follows near 122.5 s. The closing burst is a candidate for BANG.",
+      repeats:
+        "Check the long pitched run near 199 s and the backing entrance around 203 s. Peaks do not give a word count.",
+      chant:
+        "The final line template spans roughly 301.12–304.12 s. English follows in this recording.",
+      slow: "Compare the stable vowel with the older onset spikes across 209–215 s. The release blends into a tail.",
+      eeps: "Compare closely spaced re-attacks near 40.4 s with the longer note that follows.",
+      objections:
+        "Several rapid objections lack a separate detected onset. Treat the rounded shape as a listening cue.",
+      fresh:
+        "Unlabelled qualitative check. Instrumental energy can trigger the detector.",
+    };
+    let r, key;
+    function plot() {
+      const X = (t) => 180 + (1250 * t) / (r.b - r.a),
+        K = ctx;
+      K.clearRect(0, 0, 1440, 330);
+      K.font = "16px -apple-system, sans-serif";
+      for (let i = 0; i < r.cont.length; i++)
+        if (r.cont[i] > 0.8) {
+          K.fillStyle = "#153639";
+          K.fillRect(180 + (i * 1250) / 1280, 0, 1.2, 294);
+        }
+      const rows = [
+        "Source wave",
+        "E9 edges",
+        "E10 edges",
+        "Continuity",
+        "Pitch · 0–1 kHz",
+        "Aperture",
+        "Mouth light",
+        "Head amount",
+      ];
+      rows.forEach((s, i) => {
+        K.fillStyle = "#bbcede";
+        K.fillText(s, 5, 26 + i * 37);
+        K.fillStyle = "#284153";
+        K.fillRect(180, 35 + i * 37, 1250, 1);
+      });
+      K.fillStyle = "#b9daef";
+      const top = Math.max(...r.wave) || 1;
+      r.wave.forEach((w, i) =>
+        K.fillRect(
+          180 + (i * 1250) / 1280,
+          18 - (17 * w) / top,
+          1,
+          (34 * w) / top,
+        ),
+      );
+      for (let [lane, y, colour] of [
+        ["old", 39, "#6be8d9"],
+        ["oldOff", 50, "#ff987d"],
+        ["on", 76, "#6be8d9"],
+        ["off", 87, "#ff987d"],
+      ]) {
+        K.fillStyle = colour;
+        for (let t of r[lane]) K.fillRect(X(t), y, 2.4, 19);
+      }
+      function curve(values, y, col) {
+        K.beginPath();
+        K.lineWidth = 2;
+        K.strokeStyle = col;
+        values.forEach((q, i) =>
+          K.lineTo(180 + (1250 * i) / (values.length - 1), y - 30 * q),
+        );
+        K.stroke();
+      }
+      curve(r.cont, 145, "#6be8d9");
+      curve(
+        r.hz.map((q) => Math.min(1, q / 1000)),
+        182,
+        "#d7adff",
+      );
+      ["aperture", "light", "head"].forEach((q, i) =>
+        curve(
+          r.frames.map((f) => f[q]),
+          219 + 37 * i,
+          ["#8abefb", "#ffcf7e", "#92d69e"][i],
+        ),
+      );
+      K.fillStyle = "#a5bace";
+      K.textAlign = "center";
+      for (let i = 0; i <= 10; i++)
+        K.fillText(
+          (r.a + ((r.b - r.a) * i) / 10).toFixed(2),
+          Math.min(1405, 180 + 125 * i),
+          320,
+        );
+      K.textAlign = "start";
+    }
+    function update() {
+      if (!r) return;
+      const t = Math.min(r.b - r.a, v.currentTime),
+        j = Math.min(r.frames.length - 1, Math.floor(t * 30 + 0.00001)),
+        f = r.frames[j],
+        q = Math.min(1279, Math.round((t / (r.b - r.a)) * 1279));
+      $("cursor").style.left = (180 + (1250 * t) / (r.b - r.a)) / 14.4 + "%";
+      $("clock").textContent =
+        (r.a + t).toFixed(3) +
+        " s   /   sample " +
+        Math.round((r.a + t) * 48000) +
+        "   /   frame " +
+        j;
+      $("live").replaceChildren();
+      for (const [title, value] of [
+        ["Articulation", f.state],
+        ["Mouth", f.mouth],
+        ["Continuity", r.cont[q].toFixed(2)],
+        ["Pitch", r.hz[q] ? Math.round(r.hz[q]) + " Hz" : "unresolved"],
+        ["Light", f.light.toFixed(2)],
+        ["Head", f.head.toFixed(2)],
+      ]) {
+        let box = document.createElement("div"),
+          s = document.createElement("small"),
+          n = document.createElement("strong");
+        s.textContent = title;
+        n.textContent = value;
+        box.append(s, n);
+        $("live").append(box);
+      }
+      const token = location.hash.slice(1);
+      $("detail").hidden =
+        !/^\d+\/[\w-]+$/.test(token) || !/^0\d$/.test(r.song);
+      if (!$("detail").hidden)
+        $("detail").href =
+          "http://127.0.0.1:" +
+          token +
+          "/detail?song=" +
+          r.song +
+          "&time=" +
+          (r.a + t);
+    }
+    function choose(k, start = 0) {
+      key = k;
+      r = data.cases[k];
+      $("pick").value = k;
+      v.pause();
+      v.onloadedmetadata = () => {
+        v.currentTime = start;
+        v.playbackRate = Number($("speed").value);
+        update();
+      };
+      v.src = k + ".mp4";
+      $("caption").textContent = $("title").textContent = names[k];
+      $("source").textContent =
+        r.song === "lab"
+          ? "DETERMINISTIC SYNTHESIS · SUPPLIED CLASSES"
+          : k === "fresh"
+            ? "GENERATED RECORDING · MIX ONLY"
+            : "RECORDING · LEAD MEASUREMENT / MASTER AUDIO";
+      $("note").textContent =
+        notes[k] ||
+        "Hum 0.45 s · whistle 2.84 s · fricative 4.65 s · sustained vowel 6.32 s · retriggers 8.42 s · nasal, plosive, affricate, whisper and breath from 10 s.";
+      plot();
+      update();
+    }
+    for (const k in names) $("pick").add(new Option(names[k], k));
+    $("pick").onchange = (e) => choose(e.target.value);
+    $("speed").onchange = (e) => (v.playbackRate = Number(e.target.value));
+    for (let [id, d] of [
+      ["next", 1],
+      ["prev", -1],
+    ])
+      $(id).onclick = () => {
+        v.pause();
+        v.currentTime = Math.max(0, Math.round(v.currentTime * 30 + d) / 30);
+      };
+    $("scope").onclick = (e) => {
+      v.pause();
+      v.currentTime =
+        Math.max(
+          0,
+          Math.min(1, ((1440 * e.offsetX) / e.target.clientWidth - 180) / 1250),
+        ) *
+        (r.b - r.a);
+    };
+    function loop() {
+      if (!v.paused) update();
+      requestAnimationFrame(loop);
+    }
+    v.onseeked = update;
+    v.onpause = update;
+    loop();
+    function button(parent, text, action) {
+      let b = document.createElement("button");
+      b.textContent = text;
+      b.onclick = action;
+      $(parent).append(b);
+    }
+    for (const [count, t, k] of data.queue)
+      button(
+        "queue",
+        names[k].split(" · ")[1] +
+          " · " +
+          (data.cases[k].a + t).toFixed(2) +
+          " s · " +
+          count +
+          " edges",
+        () => {
+          choose(k, t);
+          scrollTo(0, 0);
+        },
+      );
+    for (let [i, w] of data.paths.entries())
+      $("example").add(
+        new Option(
+          w.clip.split("/")[0] +
+            " · " +
+            (w.offset + w.start).toFixed(3) +
+            " · " +
+            w.word,
+          i,
+        ),
+      );
+    function example() {
+      let w = data.paths[$("example").value];
+      $("listen").src = "data:audio/wav;base64," + w.audio;
+      $("links").replaceChildren();
+      for (const [name, links] of [
+        ["E9", w.original],
+        ...w.paths.map((p, i) => ["Path " + (i + 1), p.links]),
+        ...(w.bridge ? [["Post hoc · interpolated", w.bridge.links]] : []),
+      ]) {
+        let tr = $("links").insertRow();
+        tr.insertCell().textContent = name;
+        tr.insertCell().textContent = links
+          .map(
+            (l) =>
+              (l.letters || "?") +
+              " " +
+              (l.span
+                ? l.span
+                    .map((x) => (w.offset + x / w.rate).toFixed(3))
+                    .join("–")
+                : "unresolved") +
+              (l.left === "secondary" ? " *" : ""),
+          )
+          .join("   /   ");
+      }
+      const marks = (arr) => arr.map((x) => (x ? "✓" : "×")).join(" ");
+      $("result").textContent =
+        "Both edges within 30 ms   ·   E9  " +
+        marks(w.E9) +
+        "   ·   Path 1  " +
+        marks(w.anchor) +
+        "   ·   Path 2  " +
+        marks(w.paths[1].valid) +
+        (w.bridge ? "   ·   Case study only  " + marks(w.bridge.valid) : "") +
+        "   ·   * secondary edge";
+    }
+    $("example").onchange = example;
+    example();
+    for (let row of data.chant.performed) {
+      let p = document.createElement("p");
+      p.textContent = data.chant.authored[row.line];
+      $("lines").append(p);
+      if (row.span)
+        button(
+          "lines",
+          (row.span[0] / 48000).toFixed(2) + " s · estimate",
+          () => {
+            choose("chant", row.span[0] / 48000 - 289);
+            scrollTo(0, 0);
+          },
+        );
+      else p.append("  —  repeat, unresolved time");
+    }
+    $("compare").onclick = () => {
+      v.pause();
+      for (let x of document.querySelectorAll("details video")) {
+        x.currentTime = 0;
+        x.play();
+      }
+    };
+    choose("firework");
+  </script>
+</html>

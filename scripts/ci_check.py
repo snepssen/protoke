@@ -127,16 +127,16 @@ def process(command, environment, cwd=None):
                     proc.wait(timeout=4)
 
 
-def ready_file(proc, scratch, pointer=None):
+def ready_file(proc, scratch, pointer=None, named=None):
     deadline = time.monotonic() + 35
     while time.monotonic() < deadline and proc.poll() is None:
-        path = scratch / "ready.json"
+        path = named or scratch / "ready.json"
         if pointer and pointer.is_file():
             path = Path(pointer.read_text(encoding="utf-8"))
         if path.is_file() and path.stat().st_size:
             return path
         time.sleep(.15)
-    raise RuntimeError(f"No native backend handshake. Child status is {proc.poll()}.")
+    raise RuntimeError(f"The app did not report that it is ready. Child status is {proc.poll()}.")
 
 
 def result(ready, job, allowed):
@@ -229,17 +229,13 @@ def gui(executable):
     with tempfile.TemporaryDirectory(prefix="protoke-start-") as directory:
         scratch = Path(directory)
         env = offline_environment(scratch)
-        pointer = scratch / "backend-path"
-        env["PROTOKE_CI_READY_POINTER"] = str(pointer)
-        env.pop("PROTOKE_BACKEND", None)
-        command, cwd = [executable], scratch
-        if executable.suffix.lower() == ".cmd":
-            command, cwd = ["cmd.exe", "/D", "/C", executable.name], executable.parent
-        with process(command, env, cwd=cwd) as proc:
-            address = ready_file(proc, scratch, pointer)
-            if not api(address, "api/defaults")["ffmpeg"] or proc.poll() is not None:
-                raise RuntimeError("The packaged frontend did not finish starting its local renderer.")
-            print("Packaged frontend launched and reached its local backend.")
+        # The window opens without Python and says who answered.
+        opened = scratch / "opened.json"
+        with process([executable], {**env, "PROTOKE_CI_OPENED": str(opened)}, cwd=scratch) as proc:
+            report = json.loads(ready_file(proc, scratch, named=opened).read_bytes())
+            if report["serviceRunning"] or report["performed"].get("defaults") != "native" or proc.poll() is not None:
+                raise RuntimeError(f"The packaged app did not open natively: {report}")
+        print("The packaged window opened without a Python service.")
 
 
 def ort():

@@ -1,0 +1,61 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Protoke · Listening study</title>
+<style>
+*{box-sizing:border-box}body{max-width:1080px;padding:24px;margin:auto;background:#0e1920;color:#e5efee;font:15px/1.5 system-ui}
+h1{font-size:25px;margin:0}p{color:#bbced1;margin:8px 0}header,.row{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}header{justify-content:space-between}
+input,select,button{background:#1b303a;color:inherit;padding:9px 12px;border:1px solid #385764;border-radius:6px;font:inherit;max-width:100%}button{cursor:pointer}button.active,button:hover{border-color:#5ce2ce;color:#74f6d8}
+#plot{position:relative;cursor:crosshair}img{width:100%;display:block}#cursor,.mark{pointer-events:none;position:absolute;top:0;height:100%;width:2px;background:#fff}.mark{background:#fdab6c}#attack{background:#46f4dd}#tail{background:#cf94ff}
+#note{flex:1;min-width:220px}label{display:flex;gap:8px;align-items:center}audio{height:36px}small,output{color:#75e1cc;font:14px ui-monospace,monospace}
+</style>
+<script src="observations.js"></script>
+<header><h1>Listening study</h1><div><button id="prev">←</button> <select id="trial" aria-label="Clip"></select> <button id="next">→</button></div><output id="count"></output></header>
+<p>Choose one audible transition nearest the middle. Type what you hear on each side. If the sounds overlap, mark them independently. Leave unknown times blank. Use “Unclear” when there is no reliable transition.</p>
+<div class="row"><select id="lane" aria-label="Source"><option value="master">Master</option><option value="lead">Lead</option><option value="backing">Backing</option></select>
+<audio id="sound" controls></audio><button id="speed">Half speed</button><button id="replay">Replay near marker</button><output id="time"></output></div>
+<div class="row"><button id="seek">Seek</button><button id="end">Left release</button><button id="start">Right attack</button><button id="decay">Tail end</button><button id="clear">Clear selected mark</button></div>
+<div id="plot"><img id="image" alt="Spectrum with high frequencies at top of each band" draggable="false"><i class="mark" id="release"></i><i class="mark" id="attack"></i><i class="mark" id="tail"></i><i id="cursor"></i></div>
+<p>Upper view 0–12 kHz · Lower view 0–3 kHz · 2.4 seconds. Select a mark above and click its position. Arrow keys move the selected mark by 1 ms.</p>
+<output id="marks"></output>
+<div class="row"><input id="left" placeholder="Left sound or word" aria-label="Left sound"><input id="right" placeholder="Right sound or word" aria-label="Right sound"><select id="relation" aria-label="Relationship"><option value="">Relationship…</option><option>Gap</option><option>Touch</option><option>Overlap</option><option>Continuous change</option><option>Repetition</option><option>Possible echo</option><option>Single sustain</option><option>Unclear</option></select><select id="source" aria-label="Vocal source"><option value="">Source…</option><option>Lead</option><option>Backing</option><option>Same voice</option><option>Different voices</option><option>Leakage possible</option><option>Unknown</option></select></div>
+<div class="row"><select id="initial" aria-label="Initial sound"><option value="">Initial sound…</option><option>Present</option><option>Weak or partial</option><option>Merged</option><option>Obscured</option><option>Possibly absent</option><option>Unknown</option></select><label>Release <select id="lc"></select></label><label>Attack <select id="rc"></select></label></div>
+<div class="row"><input id="note" placeholder="Notes, competing interpretations or uncertainty ranges in ms" aria-label="Notes"><label><input id="done" type="checkbox"> Reviewed</label><button id="save">Export JSON</button></div>
+<p id="status"></p>
+<script>
+const $=id=>document.getElementById(id),a=$('sound'),fields=['left','right','relation','source','initial','lc','rc','note'],names={end:'release',start:'attack',decay:'tail'}
+let i=0,mode='seek',speed=1,answer={},stopAt=null
+const key='protoke-E13-audio-study-v1'
+try{answer=JSON.parse(localStorage.getItem(key)||'{}')}catch{}
+for(const id of ['lc','rc'])for(const x of ['Confidence…','Clear ±10 ms','Approx. ±30 ms','Broad ±100 ms','Unknown'])$(id).add(new Option(x,x.startsWith('Confidence')?'':x))
+clips.forEach((v,j)=>$('trial').add(new Option(v.id,j)))
+const cur=()=>clips[i], row=()=>answer[cur().id]??={}
+function refresh(){
+ let items=[]
+ for(const k of Object.keys(names)){
+ const e=$(names[k]),v=row()[k];e.hidden=v==null
+ if(v!=null){e.style.left=v/cur().frames*100+'%';items.push(names[k]+' '+(1000*v/cur().rate).toFixed(1)+' ms')}
+ }
+ $('marks').textContent=items.join('   ·   ')||'No marks'
+ $('count').textContent=Object.values(answer).filter(x=>x.done).length+' / '+clips.length+' reviewed'
+}
+function persist(){refresh();try{localStorage.setItem(key,JSON.stringify(answer));$('status').textContent='Saved locally in this browser. Export a copy before closing.'}catch{$('status').textContent='Local storage unavailable. Export before closing.'}}
+function lane(){
+ const t=a.currentTime||0;a.pause();stopAt=null
+ a.src=cur().id+'-'+$('lane').value+'.wav';a.playbackRate=speed;a.currentTime=t
+ $('image').src='data:image/png;base64,'+cur().images[$('lane').value]
+}
+function select(k){mode=k;for(const b of ['seek',...Object.keys(names)])$(b).classList.toggle('active',b===k)}
+function show(j){i=(j+clips.length)%clips.length;$('trial').selectedIndex=i;a.currentTime=0;lane();for(const f of fields)$(f).value=row()[f]||'';$('done').checked=!!row().done;select('seek');refresh()}
+function mark(n){n=Math.min(cur().frames,Math.max(0,Math.round(n)));a.pause();stopAt=null;a.currentTime=n/cur().rate;if(mode!=='seek'){row()[mode]=n;row().done=false;$('done').checked=false;persist()}}
+for(const b of ['seek',...Object.keys(names)])$(b).onclick=()=>select(b)
+$('plot').onclick=e=>{const box=$('plot').getBoundingClientRect();mark(cur().frames*(e.clientX-box.left)/box.width)}
+document.onkeydown=e=>{if(['INPUT','SELECT','AUDIO'].includes(e.target.tagName)||!['ArrowLeft','ArrowRight'].includes(e.key))return;e.preventDefault();mark((row()[mode]??a.currentTime*cur().rate)+(e.key==='ArrowRight'?1:-1)*cur().rate/1000)}
+$('clear').onclick=()=>{if(mode==='seek')return;delete row()[mode];row().done=false;$('done').checked=false;persist()}
+$('lane').onchange=lane;$('trial').onchange=()=>show($('trial').selectedIndex);$('next').onclick=()=>show(i+1);$('prev').onclick=()=>show(i-1)
+$('speed').onclick=()=>{speed=speed===1?.5:1;a.playbackRate=speed;$('speed').textContent=speed===1?'Half speed':'Full speed'}
+$('replay').onclick=()=>{const t=row()[mode]!=null?row()[mode]/cur().rate:a.currentTime;stopAt=t+.35;a.currentTime=Math.max(0,t-.35);a.play()}
+function tick(){if(stopAt!==null&&a.currentTime>=stopAt){a.pause();stopAt=null}$('cursor').style.left=a.currentTime/2.4*100+'%';$('time').textContent=a.currentTime.toFixed(3)+' s';requestAnimationFrame(tick)}
+for(const f of fields)$(f).oninput=()=>{row()[f]=$(f).value;row().done=false;$('done').checked=false;persist()}
+$('done').onchange=()=>{row().done=$('done').checked;persist()}
+$('save').onclick=()=>{const data={schema:'protoke.listening/1',units:'local samples',trials:clips.map(c=>({id:c.id,rate:c.rate,...answer[c.id]}))};const link=document.createElement('a');link.download='listening.json';link.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));link.click();setTimeout(()=>URL.revokeObjectURL(link.href),3000)}
+show(0);tick()
+</script></html>

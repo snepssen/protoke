@@ -1,5 +1,8 @@
+#if canImport(Accelerate)
 import Accelerate
+#endif
 import Foundation
+import ProtokeNumerics
 
 /// Native port of the SeamlessM4T (w2v-BERT 2.0) feature extractor used by the music-lyrics model:
 /// Kaldi-style 80-bin log-mel filterbank (25 ms Povey window, 10 ms hop, pre-emphasis 0.97, DC removal,
@@ -36,12 +39,16 @@ public struct SeamlessFrontend: Sendable {
         let n = samples.count
         guard n >= Self.frameLength else { return ([], [], 0) }
         let count = 1 + (n - Self.frameLength) / Self.hop
+        #if canImport(Accelerate)
         guard let setup = vDSP_DFT_zrop_CreateSetupD(nil, vDSP_Length(Self.fftLength), .FORWARD) else { return ([], [], 0) }
         defer { vDSP_DFT_DestroySetupD(setup) }
-        var logMel = [Double](repeating: 0, count: count * Self.mels)
-        var buffer = [Double](repeating: 0, count: Self.fftLength)
         var even = [Double](repeating: 0, count: Self.fftLength / 2), odd = even
         var real = even, imaginary = even
+        #else
+        let transform = RealTransform(size: Self.fftLength)
+        #endif
+        var logMel = [Double](repeating: 0, count: count * Self.mels)
+        var buffer = [Double](repeating: 0, count: Self.fftLength)
         var power = [Double](repeating: 0, count: Self.bins)
         let base = samples.startIndex
         for frame in 0..<count {
@@ -57,6 +64,7 @@ public struct SeamlessFrontend: Sendable {
             buffer[0] *= 1 - 0.97
             for i in 0..<Self.frameLength { buffer[i] *= window[i] }
             for i in Self.frameLength..<Self.fftLength { buffer[i] = 0 }
+            #if canImport(Accelerate)
             for i in 0..<(Self.fftLength / 2) {
                 even[i] = buffer[2 * i]
                 odd[i] = buffer[2 * i + 1]
@@ -66,6 +74,9 @@ public struct SeamlessFrontend: Sendable {
             power[0] = pow(real[0] / 2, 2)
             power[Self.bins - 1] = pow(imaginary[0] / 2, 2)
             for k in 1..<(Self.bins - 1) { power[k] = (real[k] * real[k] + imaginary[k] * imaginary[k]) / 4 }
+            #else
+            power = transform.power(buffer)
+            #endif
             for m in 0..<Self.mels {
                 var energy = 0.0
                 let row = m * Self.bins

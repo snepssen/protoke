@@ -1,13 +1,12 @@
 using System.Diagnostics;
-using System.IO;
 using System.Windows;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Protoke.Engine;
 
 namespace Protoke.Windows;
 
+/// <summary>The face's moving shapes over the artwork.</summary>
 public sealed class FacePreview : FrameworkElement
 {
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(33) };
@@ -27,24 +26,9 @@ public sealed class FacePreview : FrameworkElement
     internal void Initialize(string? path, bool portrait)
     {
         this.portrait = portrait;
-        if (path is null)
-            return;
-        try
-        {
-            using var stream = File.OpenRead(path);
-            var image = new BitmapImage();
-            image.BeginInit();
-            image.CacheOption = BitmapCacheOption.OnLoad;
-            image.StreamSource = stream;
-            image.EndInit();
-            image.Freeze();
-            artwork = new ImageBrush(image) { Opacity = 0.65, Stretch = Stretch.UniformToFill };
-            artwork.Freeze();
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException or FormatException)
-        {
-            // The face can still be previewed over the neutral background.
-        }
+        if (PreviewView.Picture(path) is not { } image) return; // The face still shows, on black.
+        artwork = new ImageBrush(image) { Opacity = 0.65, Stretch = Stretch.UniformToFill };
+        artwork.Freeze();
     }
 
     internal void SetAppearance(Color colour, bool glow, double size, double placement)

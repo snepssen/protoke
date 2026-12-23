@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sound timeline · Protoke</title>
+<link rel="stylesheet" href="sounds.css">
+<script defer src="observations.js"></script>
+<script defer src="sounds.js"></script>
+</head>
+<body>
+<svg style="position:absolute;width:0;height:0" aria-hidden="true"><defs>
+<symbol id="wave" viewBox="0 0 24 24"><path d="M2 10v4m4-9v14m4-17v20m4-15v10m4-13v16m4-10v4"/></symbol>
+<symbol id="playIcon" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4l13 8-13 8z"/></symbol>
+<symbol id="pauseIcon" viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14m8-14v14"/></symbol>
+<symbol id="replayIcon" viewBox="0 0 24 24"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 2.6 8.6"/></symbol>
+<symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
+<symbol id="left" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+<symbol id="mark" viewBox="0 0 24 24"><path d="M12 3v18m-9-9h18"/></symbol>
+</defs></svg>
+<main>
+<header>
+ <div class="brand"><svg><use href="#wave"/></svg>Protoke <small>E13</small></div>
+ <div class="tools"><span id="status" role="status"></span>
+ <button id="help">Shortcuts</button>
+ <button id="restore">Import</button><input id="file" type="file" accept=".json,application/json" hidden>
+ <button id="export"><svg><use href="#download"/></svg>Export JSON</button></div>
+</header>
+<section class="heading">
+ <h1>Sound timeline</h1>
+ <div class="navigation">
+  <span id="progress"></span>
+  <div class="group"><button id="prev" title="Previous clip" aria-label="Previous clip"><svg><use href="#left"/></svg></button>
+  <select id="clip" aria-label="Clip"></select>
+  <button id="next" title="Next clip" aria-label="Next clip"><svg style="transform:rotate(180deg)"><use href="#left"/></svg></button></div>
+  <button id="reviewed" aria-pressed="false">Mark reviewed</button>
+ </div>
+</section>
+<section class="editor" aria-label="Listening controls">
+ <div class="transport">
+  <div class="buttons">
+   <button id="play" class="primary" aria-label="Play" title="Play or pause (Space)"><svg><use href="#playIcon"/></svg><span>Play</span></button>
+   <button id="restart" title="Return to start" aria-label="Return to start"><svg><use href="#replayIcon"/></svg></button>
+   <output id="time">0.000</output><span id="duration"></span>
+  </div>
+  <div class="group" id="lanes" role="group" aria-label="Listen to">
+   <button data-lane="master">Master</button><button data-lane="lead">Lead</button><button data-lane="backing">Backing</button>
+  </div>
+  <div class="buttons">
+   <label>Speed <select id="speed" aria-label="Speed"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value=".75">0.75×</option><option value="1" selected>1×</option></select></label>
+   <label>Zoom <select id="zoom" aria-label="Zoom"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
+  </div>
+ </div>
+ <div class="stage">
+  <div id="ruler"></div>
+  <div id="plot" role="slider" aria-label="Time in seconds. Click to seek or drag to mark a span" tabindex="0" aria-valuemin="0">
+   <canvas id="waterfall"></canvas>
+   <small class="scale high">12 kHz</small><small class="scale low">3 kHz</small>
+   <div id="bands"></div><div id="selection" hidden></div>
+   <div id="cursor"></div>
+  </div>
+  <div id="rail" aria-label="Sound markers"></div>
+ </div>
+ <div class="hint"><span>Click to seek · Drag to select a sound · <kbd>←</kbd> <kbd>→</kbd> fine tune</span>
+ <button id="tap" title="Place a mark without stopping playback"><svg><use href="#mark"/></svg>Tap a mark <kbd>M</kbd></button></div>
+</section>
+
+<section id="composer" aria-label="Sound entry">
+ <div class="line"><strong id="mode">New sound</strong><output id="stamp"></output>
+ <button id="from" title="Use the current playhead as the start">Set start</button>
+ <button id="until" title="Use the current playhead as the end">Set end</button>
+ <button id="point" hidden>Clear end</button>
+ <button id="audition"><svg><use href="#replayIcon"/></svg>Replay</button>
+ <label><input id="loop" type="checkbox">Loop</label></div>
+ <form id="form">
+  <input id="label" aria-label="Sound as heard" placeholder="Type the sound you hear…" autocomplete="off" autocapitalize="off" spellcheck="false">
+  <select id="source" aria-label="Voice or source" title="Voice or source">
+   <option value="unknown">Source unknown</option><option value="lead">Lead voice</option><option value="backing">Backing voice</option>
+   <option value="both">Both voices</option><option value="echo">Possible echo</option><option value="other">Other sound</option>
+  </select>
+  <label><input type="checkbox" id="uncertain">Unsure</label>
+  <button type="submit" class="primary" id="commit">Save &amp; play ↵</button>
+  <button type="button" id="cancel" hidden>Cancel</button>
+ </form>
+ <div class="hint"><span><kbd>Space</kbd> play / pause &nbsp;·&nbsp; Type what you hear &nbsp;·&nbsp; <kbd>Enter</kbd> save &amp; play &nbsp;·&nbsp; <kbd>Shift</kbd> <kbd>Enter</kbd> save &amp; stay</span>
+ <button id="stay">Save &amp; stay</button></div>
+ <div id="notice" role="alert"></div>
+</section>
+<section class="history">
+ <div class="line"><h2>Sounds <span id="count">0</span></h2>
+ <button id="undo" disabled>Undo</button></div>
+ <div id="events"></div>
+ <label class="note">Clip notes <input id="note" placeholder="Optional listening notes" autocomplete="off"></label>
+</section>
+<audio id="sound" preload="auto"></audio>
+<dialog id="guide">
+ <h2>Listening shortcuts</h2>
+ <p>Play the clip and pause when you hear a change. The entry box captures the playhead time before you start typing. Use any spelling, IPA or your own description.</p>
+ <dl>
+ <dt>Space</dt><dd>Play or pause. While typing, spaces stay in the label.</dd>
+ <dt>Enter</dt><dd>Save and resume at the playhead. A selected span resumes from its end.</dd>
+ <dt>Shift + Enter</dt><dd>Save and stay paused.</dd>
+ <dt>M</dt><dd>Mark now, keep listening. Choose a numbered marker to label it later.</dd>
+ <dt>← / →</dt><dd>Step 5 ms, or 1 ms with Shift. Click the spectrum or use an empty entry box to step.</dd>
+ <dt>R</dt><dd>Replay the selected sound or a short window around a point. Toggle Loop to repeat.</dd>
+ <dt>Esc</dt><dd>Cancel the draft or edit. Existing sounds stay intact.</dd>
+ </dl>
+ <p>Click a sound to edit it. Seek, then use Set start or Set end to adjust its timing. Overlaps are allowed. The listening track and the voice you identify are recorded separately.</p>
+ <p>Export JSON to keep a backup. Import restores a sound timeline export from this study.</p>
+ <button id="close" class="primary">Done</button>
+</dialog>
+</main></body></html>

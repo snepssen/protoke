@@ -8,10 +8,24 @@ public struct Song: Decodable, Identifiable, Sendable {
     public let alternatives: [String: [String]]?
     public var lyricsText: String?
     public var face: Bool = false
+    /// The saved project that owns this audio, when it was found or imported.
+    public var project: String?
     public var id: String { audio }
     public var name: String { URL(fileURLWithPath: audio).deletingPathExtension().lastPathComponent }
 
-    private enum CodingKeys: String, CodingKey { case audio, cover, lyrics, vocals, alternatives, lyricsText, face }
+    private enum CodingKeys: String, CodingKey { case audio, cover, lyrics, vocals, alternatives, lyricsText, face, project }
+
+    public init(audio: String, cover: String? = nil, lyrics: String? = nil, vocals: String? = nil,
+                alternatives: [String: [String]]? = nil, lyricsText: String? = nil, face: Bool = false, project: String? = nil) {
+        self.audio = audio
+        self.cover = cover
+        self.lyrics = lyrics
+        self.vocals = vocals
+        self.alternatives = alternatives
+        self.lyricsText = lyricsText
+        self.face = face
+        self.project = project
+    }
 
     public init(from decoder: Decoder) throws {
         let data = try decoder.container(keyedBy: CodingKeys.self)
@@ -22,13 +36,14 @@ public struct Song: Decodable, Identifiable, Sendable {
         alternatives = try data.decodeIfPresent([String: [String]].self, forKey: .alternatives)
         lyricsText = try data.decodeIfPresent(String.self, forKey: .lyricsText)
         face = try data.decodeIfPresent(Bool.self, forKey: .face) ?? false
+        project = try data.decodeIfPresent(String.self, forKey: .project)
     }
 
     public var input: JSONValue {
         .object(["audio": .string(audio), "cover": cover.map(JSONValue.string) ?? .null,
                  "lyrics": lyrics.map(JSONValue.string) ?? .null, "vocals": vocals.map(JSONValue.string) ?? .null,
                  "lyricsText": lyricsText.map(JSONValue.string) ?? .null,
-                 "face": .bool(face)])
+                 "face": .bool(face), "project": project.map(JSONValue.string) ?? .null])
     }
 }
 
@@ -82,6 +97,50 @@ public struct RenderSummary: Decodable, Sendable {
     public let performance: PerformanceSummary?
     public let acousticSources: [AcousticSource]?
     public let acousticWarnings: [String]?
+    public let stages: [AnalysisStage]?
+    public let stageSummary: String?
+}
+
+/// What one analysis stage did for a song (`stage_health.py`).
+public struct AnalysisStage: Decodable, Identifiable, Sendable {
+    public let stage: String
+    public let title: String
+    public let status: String
+    public let detail: String
+    public let runtime: String?
+    public let words: Int?
+    public let wordsWithSounds: Int?
+    public let events: Int?
+    public var id: String { stage }
+
+    public var ran: Bool { status == "succeeded" || status == "reused" }
+    /// Meant to run, and did not. An unknown status counts as a shortfall.
+    public var fellShort: Bool { !ran && !["disabled", "kept", "not-needed"].contains(status) }
+
+    public var statusText: String {
+        switch status {
+        case "succeeded": "Ran"
+        case "reused": "Saved result reused"
+        case "disabled": "Off"
+        case "kept": "Skipped to keep saved timing"
+        case "not-needed": "Not needed"
+        case "fallback": "Fallback used"
+        case "model-absent": "Model not installed"
+        case "model-incompatible": "Wrong model version"
+        case "runtime-absent": "Not in this build"
+        case "runtime-incompatible": "ONNX Runtime does not open"
+        case "qualification-mismatch": "Not qualified"
+        case "failed": "Failed"
+        case "ready": "Ready"
+        case "not-included": "Experimental, not part of this version"
+        default: status
+        }
+    }
+
+    public init(stage: String, title: String, status: String) {
+        (self.stage, self.title, self.status, detail) = (stage, title, status, "")
+        (runtime, words, wordsWithSounds, events) = (nil, nil, nil, nil)
+    }
 }
 
 public struct AcousticSource: Decodable, Identifiable, Sendable {
@@ -178,7 +237,16 @@ public struct TimingDraft: Equatable, Sendable {
 }
 
 public struct Track: Decodable, Sendable {
+    public struct Pilot: Decodable, Sendable {
+        public let status: String
+        public let mode: String?
+        public let detail: String?
+        public let observations: Int?
+        public let protectedProjection: Bool?
+    }
+
     public let words: [LyricWord]
+    public let acousticPilot: Pilot?
     public let sourceWords: [LyricWord]?
     public let karaokeMode: String?
     public let generatedTimeline: Bool?

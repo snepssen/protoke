@@ -91,6 +91,17 @@ def to_face(dials):
                             clean_dials["sharpness"])
 
 
+def resolve(dials, expression):
+    """Use embedded geometry first, then the named saved preset."""
+    if dials:
+        return to_face(dials)
+    if expression not in face_expression.EXPRESSIONS:
+        saved = load().get(expression)
+        if saved is not None:
+            return to_face(saved)
+    return face_expression.resting_face(expression)
+
+
 def from_expression(name):
     """The dial set behind a built-in expression, ready for the editor."""
     face = face_expression.resting_face(name)

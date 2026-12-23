@@ -4,7 +4,7 @@ import ProtokeCore
 
 final class StatsPanel {
     private let studio: LinuxStudio
-    private let api: StudioAPI
+    private let api: StudioClient
     private let window: Widget
     private let body = vertical()
     private let subtitle = textLabel("")
@@ -12,7 +12,7 @@ final class StatsPanel {
     private var stats: Statistics?
     private var working = false
 
-    init(studio: LinuxStudio, api: StudioAPI) {
+    init(studio: LinuxStudio, api: StudioClient) {
         self.studio = studio
         self.api = api
         window = panelWindow(studio.window, title: "Render stats", width: 720, height: 640)
@@ -121,8 +121,8 @@ final class StatsPanel {
         gtk_widget_set_hexpand(name, 1)
         append(header, name)
         if let count { append(header, textLabel(count == 1 ? "1 export" : "\(count) exports")) }
-        append(header, button("Apply", enabled: studio.editable && !studio.locked && !working) { [weak self] in
-            guard let self, studio.editable, !studio.locked else { return }
+        append(header, button("Apply", enabled: !studio.locked && !working) { [weak self] in
+            guard let self, !studio.locked else { return }
             studio.applyLook(settings)
             gtk_window_close(gtkTyped(window))
         })

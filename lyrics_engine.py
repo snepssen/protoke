@@ -18,6 +18,8 @@ Accepted JSON shapes:
 import json
 import random
 import re
+import math
+import unicodedata
 from itertools import groupby
 
 import video_formats
@@ -99,7 +101,7 @@ def load_transcript(json_path):
     return load_words(json_path), None
 
 
-def group_lines(words, max_chars=34, max_words=8, gap_break=1.2):
+def group_lines(words, max_chars=34, max_words=8, gap_break=1.2, measure=len):
     """Group words into display lines.
 
     A new line starts when: the pause before a word exceeds gap_break,
@@ -109,7 +111,7 @@ def group_lines(words, max_chars=34, max_words=8, gap_break=1.2):
     for w in words:
         if cur:
             gap = w["start"] - cur[-1]["end"]
-            length = len(" ".join(x["text"] for x in cur)) + 1 + len(w["text"])
+            length = measure(" ".join(x["text"] for x in cur) + " " + w["text"])
             if gap > gap_break or length > max_chars or len(cur) >= max_words:
                 lines.append(cur)
                 cur = []
@@ -124,12 +126,12 @@ def group_lines(words, max_chars=34, max_words=8, gap_break=1.2):
     } for ln in lines]
 
 
-def wrap_line(words, max_chars, max_words):
+def wrap_line(words, max_chars, max_words, measure=len):
     """Split one lyric line into balanced display chunks that fit."""
     chunks, cur = [], []
     for w in words:
         if cur:
-            length = len(" ".join(x["text"] for x in cur)) + 1 + len(w["text"])
+            length = measure(" ".join(x["text"] for x in cur) + " " + w["text"])
             if length > max_chars or len(cur) >= max_words:
                 chunks.append(cur)
                 cur = []
@@ -145,7 +147,7 @@ def wrap_line(words, max_chars, max_words):
         while len(tail) < 3 and len(previous) > 3:
             candidate = previous[-1:] + tail
             if (len(candidate) > max_words
-                    or len(" ".join(w["text"] for w in candidate)) > max_chars):
+                    or measure(" ".join(w["text"] for w in candidate)) > max_chars):
                 break
             tail.insert(0, previous.pop())
     return chunks
@@ -213,7 +215,7 @@ def smart_size_mode(words, gap_break=1.2):
 def build_ass(lines, colors, font="Arial Black",
               active_size=72, inactive_size=54, gap=90, hold=0.35,
               video_width=1920, video_height=1080, inactive_y=None,
-              lines_per_page=5, page_lead=0.65, lyric_position="lower"):
+              lines_per_page=5, page_lead=0.65, lyric_position="lower", region=None):
     """Build the ASS document string.
 
     colors: {'accent': '#RRGGBB', 'active': '#RRGGBB', 'inactive': '#RRGGBB'}
@@ -244,12 +246,14 @@ def build_ass(lines, colors, font="Arial Black",
         outline_w=max(3, round(active_size / 17)),
         outline_w_inactive=max(2, round(inactive_size / 17)))]
 
+    center_x = video_width//2 if not region else round((region[0]+region[2]/2)*video_width)
+
     def ev(style, start, end, y, text):
         if end - start < 0.01:
             return
         out.append(
             f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},{style},,0,0,0,"
-            f"{{\\an5\\pos({video_width // 2},{y})}}{text}\n")
+            f"{{\\an5\\pos({center_x},{y})}}{text}\n")
 
     # Keep several lines on screen as a stable reading page. Only the colour
     # emphasis moves as the song advances; text no longer jumps after every
@@ -275,7 +279,9 @@ def build_ass(lines, colors, font="Arial Black",
             show_until = page[-1]["end"] + hold
 
         def draw_page(start, end, active_line, highlight=None):
-            if lyric_position == "center":
+            if region:
+                first_y = round((region[1]+region[3]/2)*video_height-gap*(len(page)-1)/2)
+            elif lyric_position == "center":
                 first_y = round(video_height / 2 - gap * (len(page) - 1) / 2)
             else:
                 first_y = inactive_y - gap * (len(page) - 1)
@@ -347,8 +353,28 @@ def build_ass(lines, colors, font="Arial Black",
     return "".join(out)
 
 
+def reading_width(text):
+    """Approximate em width without splitting graphemes or shaping the text here."""
+    width = 0.
+    for char in text:
+        category = unicodedata.category(char)
+        if category[0] == "M" or category == "Cf":
+            continue
+        if unicodedata.east_asian_width(char) in ("W","F"):
+            width += 1.03
+        elif char.isspace() or char in "ijlI!.,'’|:":
+            width += .34
+        elif char in "MmWw@":
+            width += .94
+        elif char.isupper():
+            width += .75
+        else:
+            width += .64
+    return width
+
+
 def display_layout(words, preset_lines, size_mode="default", spacing="tight",
-                   smart=False, gap_break=1.2, video_format="landscape"):
+                   smart=False, gap_break=1.2, video_format="landscape", region=None, karaoke=False):
     """Build the same reading lines and dimensions for the renderer and player."""
     if smart:
         if preset_lines:
@@ -363,6 +389,25 @@ def display_layout(words, preset_lines, size_mode="default", spacing="tight",
     sizes = profile["sizes"]
     max_chars, active_size, inactive_size = sizes.get(
         size_mode, sizes["default"])
+    measure = len
+    if region and karaoke:
+        measure = reading_width
+        px = profile["width"]*region[2]*.94
+        # Fit phrases by wrapping. An unusually long unsplittable token
+        # still has to fit the safe width without changing its timing.
+        longest = max((measure(w["text"]) for w in words),default=1.)
+        active_size = round(min(active_size,px/max(1.,longest)))
+        inactive_size = active_size
+        max_chars = px/max(1,active_size)
+    elif region:
+        width,height = profile["width"],profile["height"]
+        px = width*region[2]*.94
+        max_chars = max(11,min(max_chars,round(px/(active_size*.63))))
+        longest = max((sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in w["text"])
+                       for w in words),default=1)
+        active_size = round(min(active_size,height*region[3]/3.5,
+                                max(min(width,height)*.031,px/(max_chars if longest<=max_chars else longest)*1.56)))
+        inactive_size = active_size
     gap = round(active_size * SPACING_MODES.get(spacing,
                                                 SPACING_MODES["tight"]))
 
@@ -370,14 +415,14 @@ def display_layout(words, preset_lines, size_mode="default", spacing="tight",
     if preset_lines:
         lines = []
         for ln in preset_lines:
-            for chunk in wrap_line(ln, max_chars, max_words):
+            for chunk in wrap_line(ln, max_chars, max_words, measure=measure):
                 lines.append({"words": chunk,
                               "start": chunk[0]["start"],
                               "end": chunk[-1]["end"],
                               "text": " ".join(w["text"] for w in chunk)})
     else:
         lines = group_lines(words, max_chars=max_chars, max_words=max_words,
-                            gap_break=gap_break)
+                            gap_break=gap_break,measure=measure)
     return lines, size_mode, active_size, inactive_size, gap
 
 
@@ -393,22 +438,43 @@ def reading_baseline(profile, active_size, waveform):
 def transcript_to_ass(json_path, ass_path, colors, font="Arial Black",
                       size_mode="default", spacing="tight", smart=False,
                       gap_break=1.2, line_count=5, lyric_position="lower",
-                      video_format="landscape", waveform="off", timeline=None):
+                      video_format="landscape", waveform="off", timeline=None, region=None, karaoke=False):
     words, preset_lines = timeline if timeline is not None else load_transcript(json_path)
     profile = video_formats.get_video_format(video_format)
     lines, size_mode, active_size, inactive_size, gap = display_layout(
         words, preset_lines, size_mode=size_mode, spacing=spacing, smart=smart,
-        gap_break=gap_break, video_format=video_format)
+        gap_break=gap_break, video_format=video_format, region=region,karaoke=karaoke)
+    if region and not karaoke:
+        line_count = max(1,min(line_count,3,math.floor((region[3]*profile["height"]-active_size)/max(1,gap))+1))
     doc = build_ass(lines, colors, font=font, active_size=active_size,
                     inactive_size=inactive_size, gap=gap,
                     video_width=profile["width"],
                     video_height=profile["height"],
                     inactive_y=reading_baseline(profile, active_size, waveform),
                     lines_per_page=line_count,
-                    lyric_position=lyric_position)
+                    lyric_position=lyric_position,region=region)
     with open(ass_path, "w", encoding="utf-8") as f:
         f.write(doc)
     return len(words), len(lines), size_mode
+
+
+def _clip_face_motion(tags, begin, finish):
+    """Retain the linear move and tilt at either end of a trimmed visor cue."""
+    def between(a, b, t):
+        return a + (b - a) * t
+
+    def move(match):
+        x, y, u, v = map(float, match.groups())
+        values = [between(x, u, begin), between(y, v, begin),
+                  between(x, u, finish), between(y, v, finish)]
+        return r"\move(" + ",".join(f"{n:.3f}" for n in values) + ")"
+
+    def tilt(match):
+        a, b = map(float, match.groups())
+        return rf"\frz{between(a, b, begin):.3f}\t(\frz{between(a, b, finish):.3f})"
+
+    tags = re.sub(r"\\move\(([-.\d]+),([-.\d]+),([-.\d]+),([-.\d]+)\)", move, tags)
+    return re.sub(r"\\frz([-.\d]+)\\t\(\\frz([-.\d]+)\)", tilt, tags)
 
 
 def ass_excerpt(document, start, length):
@@ -421,6 +487,10 @@ def ass_excerpt(document, start, length):
             high = min(length, _parse_clock(fields[2]) - start)
             if high - low < 0.01:
                 continue
+            if fields[3].startswith("Face,"):
+                a, b = _parse_clock(fields[1]) - start, _parse_clock(fields[2]) - start
+                if low > a or high < b:
+                    fields[3] = _clip_face_motion(fields[3], (low - a) / (b - a), (high - a) / (b - a))
             fields[1:3] = [_ass_time(low), _ass_time(high)]
             line = ",".join(fields)
         out.append(line)

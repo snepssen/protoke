@@ -22,7 +22,8 @@ on all three platforms.
 
 ## Requirements
 
-- Python 3.10 or newer
+- Python 3.10 or newer, for the browser studio, the command-line renderer and the build scripts.
+  The desktop studios do not use it
 - macOS 14 or later and Swift 6 to build the native Mac app
 - Swift 6, GTK 4.4 or newer, and GStreamer to build the native Linux app
 - .NET 10 SDK pinned in [global.json](global.json) to build the native Windows app from source
@@ -84,29 +85,26 @@ toolchain. To rebuild with dependencies already installed, run:
 The Mac studio covers file selection, video styling, lyric recognition and
 export. Add a song, optionally include written lyrics or artwork, then select
 **Recognise Lyrics** in Files. Sync opens with a playable timeline. Review
-and manual changes are optional before exporting. The Studio uses the existing
-Python and FFmpeg engine on a private loopback port.
+and manual changes are optional before exporting. The Mac app does
+all of this itself, without Python, and uses FFmpeg for sound and Compatibility exports.
 
 [Recognition, optional local acoustic model and export workflow](docs/recognise-lyrics.md).
-An ONNX-enabled developer build uses `PROTOKE_ONNX_PACKAGE` as described in
-[native acoustic model setup](docs/phonetic-enhancement.md).
+Build with `PROTOKE_ONNX_LIBRARY` naming the library that `macos/onnxruntime-library.sh`
+makes to include native speech recognition, music-aware word timing and
+[phoneme inference](docs/phonetic-enhancement.md). Add `PROTOKE_MLX_SWIFT=1` to include
+speech recognition on Apple silicon's GPU. It fetches MLX Swift 0.32.3, or uses a
+checkout of that release already on this Mac when it names one (with `swift-numerics` beside it).
 
 ### Windows
 
-With the .NET 10 SDK, Python, and FFmpeg installed, run this from the checkout.
+The Windows studio has the same workspaces as the Mac and Linux studios and does
+not use Python. It has been compiled and has not been opened on Windows yet. With
+Swift 6.2, Rust 1.91, the .NET 10 SDK and FFmpeg installed, run this from the checkout.
 
 ```bat
 .\windows\start.bat
 ```
 
-In **Sync**, drag or trim word boxes on the waveform and play at 0.5× or 1×.
-Switching words saves timing edits and keeps the selected zoom. **Look**
-includes seasonal and custom palettes, individual effects, Shuffle, and
-independent speed and strength for motion, lights, and hue shifts.
-
-Open **Face & Audio → Edit Face…** to preview and save an expression.
-**Stats** shows your most-used effects from completed exports. Save a
-popular look as a preset to reuse its palette, effects, and face styling.
 [Windows setup and workflow](windows/README.md).
 
 ### Web studio and command line
@@ -138,7 +136,7 @@ on your machine. Existing transcripts can be reused on any platform.
 
 | Engine | `--engine` | Platforms | Install |
 | --- | --- | --- | --- |
-| Parakeet (MLX) | `mlx-parakeet` | Apple silicon | `pip install parakeet-mlx` |
+| Parakeet (MLX) | `mlx-parakeet` | Apple silicon | In Mac apps built with `PROTOKE_MLX_SWIFT`, or `pip install parakeet-mlx` |
 | Parakeet (ONNX) | `onnx-parakeet` | Windows, Linux, macOS · x86 and Arm | `pip install 'onnx-asr[cpu,hub]'` |
 | MacWhisper | `macwhisper` | macOS, needs MacWhisper Pro | MacWhisper → Settings → Advanced → Command-Line Tool |
 | Whisper | `faster-whisper` | Windows, Linux, macOS | `pip install faster-whisper` |
@@ -150,8 +148,9 @@ uses the CPU provider: CoreML expands this partly-supported 0.6B graph while
 compiling it and can exhaust unified memory. The original full-precision model
 is retained because quantization can shift the word boundaries that drive the
 face's visemes and between-line head motion. Automatic still chooses the faster
-MLX engine first on Apple silicon. Weights (about 2.4 GB) download from Hugging
-Face on first use and are cached afterwards.
+MLX engine first on Apple silicon. Weights are about 2.5 GB. In the Mac app
+they are downloaded once from **Settings**, after you confirm. Elsewhere they
+download from Hugging Face on first use and are cached afterwards.
 
 Long tracks are decoded to mono and split at their quietest points before
 transcription, so peak memory stays flat regardless of track length and

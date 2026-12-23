@@ -195,10 +195,12 @@ private struct ExtraPhonemizer: Phonemizer {
     let phrase = [1, 2, 0, 0, 0, 3, 4, 0, 0, 0, 5, 6, 0, 0, 0, 7, 2, 8, 0, 0]
     heard.replaceSubrange(40..<60, with: phrase)
     heard.replaceSubrange(1500..<1520, with: phrase)
-    let obs = [400, 15_000].flatMap { start in
-        ["sa", "mu", "be", "fak"].enumerated().map { index, text in
-            ObservedTranscriptWord(text: text, span: SampleSpan(start: Int64(start + index * 50),
-                                                               end: Int64(start + index * 50 + 35)))
+    let tokens = ["sa", "mu", "be", "fak"]
+    var obs = [ObservedTranscriptWord]()
+    for start in [400, 15_000] {
+        for (index, text) in tokens.enumerated() {
+            let onset = Int64(start + index * 50)
+            obs.append(ObservedTranscriptWord(text: text, span: SampleSpan(start: onset, end: onset + 35)))
         }
     }
     let anchors = Dictionary(uniqueKeysWithValues: zip(ids, obs.suffix(4)).map {

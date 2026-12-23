@@ -45,7 +45,11 @@ jobs:
       - name: Build native runtime integration
         run: |
           [[ -f ipa_model.py ]] || { echo "This revision predates the native IPA integration."; exit 1; }
-          PROTOKE_ONNX_PACKAGE="$GITHUB_WORKSPACE/.ci-onnx-runtime" swift build --package-path macos -c release --product protokealign
+          swift package --package-path .ci-onnx-runtime resolve
+          framework="$(find .ci-onnx-runtime/.build/artifacts -name onnxruntime.xcframework -print -quit)"
+          macos/onnxruntime-library.sh "$framework" "$RUNNER_TEMP/libonnxruntime.dylib"
+          echo "PROTOKE_ONNX_LIBRARY=$RUNNER_TEMP/libonnxruntime.dylib" >> "$GITHUB_ENV"
+          swift build --package-path macos -c release --product protokealign
       - name: Fetch and verify the licensed model
         run: |
           python -c "import ipa_model; assert ipa_model.install()['installed']"

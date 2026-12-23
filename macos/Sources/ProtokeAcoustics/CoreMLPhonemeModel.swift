@@ -1,5 +1,9 @@
+#if canImport(CoreML)
 import CoreML
+#endif
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 import Foundation
 import ProtokePhonetics
 
@@ -63,6 +67,7 @@ public struct CoreMLPhonemeModel: AcousticInference {
     }
 
     private func run(_ audio: AcousticInput, progress: (Double) -> Void) throws -> InferenceResult {
+        #if canImport(CoreML)
         try AcousticWindowRunner(modelURL: modelURL, manifest: manifest, backend: compute.rawValue, cache: cache)
             .run(audio, progress: progress) {
                 let compiled = modelURL.pathExtension == "mlmodelc" ? modelURL : try MLModel.compileModel(at: modelURL)
@@ -106,12 +111,18 @@ public struct CoreMLPhonemeModel: AcousticInference {
                     }
                     switch output.dataType {
                     case .float32: return output.withUnsafeBufferPointer(ofType: Float.self, flatten)
-                    case .float16: return output.withUnsafeBytes { flatten($0.bindMemory(to: Float16.self)) }
+                    case .float16: return output.withUnsafeBytes { bytes in
+                        let logits = bytes.bindMemory(to: UInt16.self).map(HalfFloat.value)
+                        return logits.withUnsafeBufferPointer(flatten)
+                    }
                     case .double: return output.withUnsafeBufferPointer(ofType: Double.self, flatten)
                     default: throw PhoneticError.invalid("The model output must contain floating-point logits.")
                     }
                 }
             }
+        #else
+        throw PhoneticError.invalid("Core ML models run on a Mac only. Use the ONNX model with --onnx-vocab.")
+        #endif
     }
 
     /// The package digest hashes sorted records of relative path, NUL, hex digest and newline.
@@ -152,6 +163,10 @@ public struct CoreMLPhonemeModel: AcousticInference {
     }
 
     static func hex(_ digest: SHA256.Digest) -> String {
+        #if canImport(CryptoKit)
         digest.map { String(format: "%02x", $0) }.joined()
+        #else
+        digest
+        #endif
     }
 }

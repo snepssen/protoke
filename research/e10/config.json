@@ -1,0 +1,9 @@
+{
+ "baseline":"eba2762","production":"98d10f8","seed":902,
+ "newTrain":["NJAT/sing/16","MPOL/sing/11"],
+ "newDev":["PMAR/sing/08"],
+ "hold":["SAMF/sing/09","MCUR/sing/10","VKOW/sing/19","ZHIY/sing/14"],
+ "seconds":60,"epochCount":14,"penalty":6,"thresholds":[0.4,0.45,0.5,0.55,0.6,0.65,0.7,0.75],
+ "cases":{"yodel":["07",58.8,63.8],"firework":["01",121.6,124.25],"repeats":["01",195,205],"chant":["08",289,312],"slow":["05",207,217]},
+ "nus":"4bed1dc4e0dd77808edb3f3be87cb144a5ec3a06"
+}

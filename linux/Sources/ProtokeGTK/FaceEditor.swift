@@ -4,7 +4,7 @@ import ProtokeCore
 
 final class FaceEditor {
     private let studio: LinuxStudio
-    private let api: StudioAPI
+    private let api: StudioClient
     private let window: Widget
     private let canvas = gtk_drawing_area_new()!
     private let controls = vertical(10)
@@ -12,14 +12,15 @@ final class FaceEditor {
     private let issue = textLabel("", wrap: true)
     private let artwork: OpaquePointer?
     private var presets: [FacePreset] = []
-    private var advanced = false
+    private enum Page { case appearance, performance, shape }
+    private var page = Page.appearance
     private var working = false
     private var previewTask: Task<Void, Never>?
     private var previewRevision = 0
     private var frames: FaceFrames?
     private var frameIndex = 0
 
-    init(studio: LinuxStudio, api: StudioAPI) {
+    init(studio: LinuxStudio, api: StudioClient) {
         self.studio = studio
         self.api = api
         window = panelWindow(studio.window, title: "Face editor", width: 790, height: 640)
@@ -70,7 +71,7 @@ final class FaceEditor {
         let window = self.window
         let done = button("Done", primary: true) { gtk_window_close(gtkTyped(window)) }
         gtk_widget_set_halign(done, GTK_ALIGN_END)
-        append(layout, heading("Face editor"), textLabel("This overlay is used on songs with Face enabled."), columns, done)
+        append(layout, heading("Face editor"), note("Performance settings never change the face preset."), columns, done)
         gtk_window_set_child(gtkTyped(window), layout)
 
         let ref = Unmanaged.passUnretained(self).toOpaque()
@@ -122,9 +123,9 @@ final class FaceEditor {
 
     private func selectPreset(_ name: String) {
         guard let preset = presets.first(where: { $0.name == name }) else { return }
-        studio.settings["faceExpression"] = .string(name)
-        studio.settings["faceDials"] = .object(preset.dials)
-        if let motion = preset.dials["motion"] { studio.settings["faceMotion"] = motion }
+        studio.set("faceExpression", .string(name))
+        studio.set("faceDials", .object(preset.dials))
+        if let motion = preset.dials["motion"] { studio.set("faceMotion", motion) }
         schedulePreview()
     }
 
@@ -144,10 +145,10 @@ final class FaceEditor {
     private func rebuild() {
         clearBox(tabs)
         clearBox(controls)
-        for (title, shape) in [("Appearance", false), ("Advanced shape", true)] {
-            append(tabs, button(title, primary: advanced == shape, enabled: !working) { [weak self] in
-                guard let self, advanced != shape else { return }
-                advanced = shape
+        for (title, shape) in [("Appearance", Page.appearance), ("Performance", .performance), ("Advanced shape", .shape)] {
+            append(tabs, button(title, primary: page == shape, enabled: !working) { [weak self] in
+                guard let self, page != shape else { return }
+                page = shape
                 rebuild()
             })
         }
@@ -155,7 +156,9 @@ final class FaceEditor {
             append(controls, textLabel("Updating face presets…"))
         } else if presets.isEmpty {
             append(controls, button("Load Face Presets") { [weak self] in self?.loadCatalogue() })
-        } else if advanced {
+        } else if page == .performance {
+            performance()
+        } else if page == .shape {
             append(controls, dialGroup("Eyes", group: "eye"), dialGroup("Mouth", group: "mouth"),
                    dialGroup("Contours", group: "face"))
         } else {
@@ -192,7 +195,7 @@ final class FaceEditor {
         gtk_spin_button_set_value(gtkOpaque(columns), studio.settings["faceColumns"]?.number ?? 36)
         onSignal(columns, "value-changed") { [weak self] in
             guard let self else { return }
-            studio.settings["faceColumns"] = .number(gtk_spin_button_get_value(gtkOpaque(columns)))
+            studio.set("faceColumns", .number(gtk_spin_button_get_value(gtkOpaque(columns))))
             schedulePreview()
         }
         let ledDensity = field("LED columns", columns)
@@ -202,13 +205,13 @@ final class FaceEditor {
             self?.schedulePreview()
         }
         let faceColour = colourButton("Face colour", colour) { [weak self] hex in
-            self?.studio.settings["faceColor"] = .string(hex)
+            self?.studio.set("faceColor", .string(hex))
             self?.redrawPreview()
         }
         let colourRow = horizontal()
         append(colourRow, field("Face colour", faceColour), button("Use Sung-word Colour") { [weak self] in
             guard let self else { return }
-            studio.settings["faceColor"] = .string("")
+            studio.set("faceColor", .string(""))
             setColour(faceColour, colour)
             redrawPreview()
         })
@@ -219,7 +222,7 @@ final class FaceEditor {
                field("Placement", dropdown(key: "facePlacement", catalogue: "facePlacements")),
                field("Style", faceStyle), ledDensity, colourRow,
                toggle("Glow", studio.settings["faceGlow"]?.flag == true) { [weak self] enabled in
-                   self?.studio.settings["faceGlow"] = .bool(enabled)
+                   self?.studio.set("faceGlow", .bool(enabled))
                    self?.redrawPreview()
                },
                amount("Size", key: "faceScale", range: 0.2...1.1, fallback: 0.62,
@@ -229,11 +232,38 @@ final class FaceEditor {
                blink)
     }
 
+    private func visor(_ label: String, _ key: String, _ fallback: Double, _ range: ClosedRange<Double> = 0...1) -> Widget {
+        studio.visorAmount(label, key, fallback, range)
+    }
+
+    private func performance() {
+        let profile = field("Profile", studio.visorProfileMenu { [weak self] in self?.rebuild() })
+        append(controls, profile)
+        if studio.settings["visorPerformance"]?.text ?? "classic" != "classic" {
+            append(controls, visor("Eyes", "eyes", 0.70), visor("Articulation", "articulation", 0.55), visor("Expression", "expression", 0.70),
+                   visor("Rhythmic motion", "rhythm", 0.66), visor("Glow response", "glow", 0.72),
+                   studio.visorFlag("Reduced motion", "reduceMotion", false), studio.visorFlag("Reduced flashing", "reduceFlashing", true),
+                   studio.visorFlag("Pitch colour", "hue", false))
+            append(controls, disclosure("Acoustic interpretations", [
+                ("Low resonance", "low resonance"), ("Narrow tones", "narrow tone"), ("Frication", "frication"),
+                ("Pitch-register response", "register"), ("Rhythmic pulses", "pulses"), ("Retrigger light accents", "retrigger"),
+            ].map { studio.visorFlag($0.0, $0.1, true) }))
+        }
+        guard style == "matrix", studio.settings["faceVisor"]?.text == "curved" else { return }
+        append(controls, heading("Curved visor", style: "heading"),
+               visor("Muzzle depth", "muzzleDepth", 0.45, 0.22...0.72), visor("Horizontal curve", "curvature", 0.72, 0.25...1),
+               visor("Vertical curve", "verticalCurvature", 0.66, 0.25...1),
+               studio.visorFlag("Show visor shell", "showShell", false) { [weak self] in self?.rebuild() })
+        if studio.settings["visorControls"]?.fields?["showShell"]?.flag == true {
+            append(controls, visor("Shell opacity", "shell", 0.58), visor("Reflectivity", "reflectivity", 0.32))
+        }
+    }
+
     private func dropdown(key: String, catalogue: String, onChange: ((String) -> Void)? = nil) -> Widget {
         let choices = studio.defaults[catalogue]?.array?.compactMap(\.text) ?? []
         return menu(choices.map { ($0, $0 == "matrix" ? "LED matrix" : $0.capitalized) },
                     selected: studio.settings[key]?.text ?? "") { [weak self] choice in
-            self?.studio.settings[key] = .string(choice)
+            self?.studio.set(key, .string(choice))
             self?.redrawPreview()
             onChange?(choice)
         }
@@ -242,7 +272,7 @@ final class FaceEditor {
     private func amount(_ label: String, key: String, range: ClosedRange<Double>, fallback: Double,
                         format: @escaping (Double) -> String, regeneratesFrames: Bool = false) -> Widget {
         rangeField(label, value: studio.settings[key]?.number ?? fallback, range: range, format: format) { [weak self] value in
-            self?.studio.settings[key] = .number(value)
+            self?.studio.set(key, .number(value))
             if regeneratesFrames { self?.schedulePreview() }
             else { self?.redrawPreview() }
         }
@@ -265,7 +295,7 @@ final class FaceEditor {
                     fields[key] = .number(value)
                     updated[group] = .object(fields)
                 }
-                studio.settings["faceDials"] = .object(updated)
+                studio.set("faceDials", .object(updated))
                 schedulePreview()
             })
         }

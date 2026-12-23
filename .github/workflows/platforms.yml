@@ -18,7 +18,7 @@ permissions:
 jobs:
   platform:
     name: ${{ matrix.target }}
-    timeout-minutes: 35
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -72,6 +72,24 @@ jobs:
         run: |
           bash scripts/ci/install_macos_ffmpeg.sh "$RUNNER_TEMP/protoke-ffmpeg"
           echo "LYRIC_VIDEO_FFMPEG=$RUNNER_TEMP/protoke-ffmpeg/ffmpeg" >> "$GITHUB_ENV"
+      # release.py refuses a Mac build without the libraries recognition runs on.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: runner.os == 'macOS' && inputs.comprehensive
+        with:
+          repository: snepssen/onnxruntime-swift-package-manager
+          ref: 6b1858c2125532ced5ef668c7e41b278825020e4 # 1.24.3 wrapper, ORT 1.24.2
+          path: .ci-onnx-runtime
+          persist-credentials: false
+      - name: Native inference libraries
+        if: runner.os == 'macOS' && inputs.comprehensive
+        run: |
+          swift package --package-path .ci-onnx-runtime resolve
+          framework="$(find .ci-onnx-runtime/.build/artifacts -name onnxruntime.xcframework -print -quit)"
+          macos/onnxruntime-library.sh "$framework" "$RUNNER_TEMP/libonnxruntime.dylib"
+          echo "PROTOKE_ONNX_LIBRARY=$RUNNER_TEMP/libonnxruntime.dylib" >> "$GITHUB_ENV"
+          if [[ "$(uname -m)" == arm64 ]]; then
+            echo "PROTOKE_MLX_SWIFT=1" >> "$GITHUB_ENV"
+          fi
       - name: Set up the Windows SDK
         if: runner.os == 'Windows'
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
@@ -89,6 +107,17 @@ jobs:
       - name: Verify the hosted Swift toolchain
         if: runner.os == 'Linux' && inputs.comprehensive
         run: swift --version | tee /dev/stderr | awk '/^Swift version 6[.]/{supported=1} END{exit !supported}'
+      - name: Install Swift on Windows
+        if: runner.os == 'Windows'
+        timeout-minutes: 12
+        shell: pwsh
+        run: scripts/ci/install_swift_windows.ps1
+      - name: ONNX Runtime
+        if: (runner.os == 'Linux' || runner.os == 'Windows') && inputs.comprehensive
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: echo "PROTOKE_ONNX_LIBRARY=$(python scripts/fetch_runtime.py "$TARGET" "$RUNNER_TEMP/onnxruntime")" >> "$GITHUB_ENV"
       - name: Python release audit and unit tests
         if: runner.os == 'Linux'
         run: python scripts/check_release.py
@@ -96,10 +125,10 @@ jobs:
         if: runner.os != 'Linux'
         run: python -m unittest discover -s tests
       - name: Swift tests
-        if: runner.os == 'macOS' || runner.os == 'Linux' && inputs.comprehensive
+        if: runner.os != 'Linux' || inputs.comprehensive
         run: swift test --package-path macos
       - name: Windows native compile
-        if: runner.os == 'Windows' && !inputs.comprehensive
+        if: runner.os == 'Windows'
         run: dotnet build windows/Protoke.Windows/Protoke.Windows.csproj -c Release
       - name: Portable renderer build and contract
         if: runner.os == 'Linux' || runner.os == 'Windows'
@@ -134,6 +163,23 @@ jobs:
           python scripts/check_portable_studio.py --author "$RUNNER_TEMP/protoke-portable-project"
           python scripts/check_portable_studio.py --cli "$PROTOKE_PORTABLE_BINARY" \
             --project "$RUNNER_TEMP/protoke-portable-project" --out "$RUNNER_TEMP/protoke-portable-export"
+          swift build --package-path macos --product protoke
+          mkdir -p "$RUNNER_TEMP/protoke-tools" "$RUNNER_TEMP/protoke-native"
+          cp "$(swift build --package-path macos --show-bin-path)/protoke" "$PROTOKE_PORTABLE_BINARY" "$RUNNER_TEMP/protoke-tools/"
+          PROTOKE_GPU_SOFTWARE=1 python scripts/native_only_check.py "$RUNNER_TEMP/protoke-tools" \
+            --work "$RUNNER_TEMP/protoke-native" --project "$RUNNER_TEMP/protoke-portable-project"
+      - name: The shared core as the Windows window uses it
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          swift build --package-path macos -c release --product protoke
+          tools="$RUNNER_TEMP/protoke-tools"
+          mkdir -p "$tools"
+          cp "$(cygpath -u "$(swift build --package-path macos -c release --show-bin-path)")/protoke.exe" "$PROTOKE_PORTABLE_BINARY" "$tools/"
+          python scripts/serve_check.py "$tools/protoke.exe"
+          python scripts/check_portable_studio.py --author "$RUNNER_TEMP/protoke-portable-project"
+          PROTOKE_GPU_SOFTWARE=1 dotnet run --project windows/Protoke.Check -c Release -- "$tools/protoke.exe" \
+            "$RUNNER_TEMP/protoke-portable-project" "$RUNNER_TEMP/protoke-workspace"
       - name: Legacy project compatibility
         run: python scripts/ci_check.py legacy
       - name: Offline media integration
@@ -174,13 +220,18 @@ jobs:
           app="$RUNNER_TEMP/protoke-unpack/Protoke/Protoke.app"
           codesign --verify --deep --strict "$app"
           python scripts/ci_check.py gui --exe "$app/Contents/MacOS/ProtokeMac"
+          # Nothing in the Mac app may need Python.
+          test -z "$(find "$app" -name '*.py' -o -name Backend)"
       - name: Packaged Windows startup
         if: runner.os == 'Windows' && inputs.comprehensive
         run: |
           $archive = Get-ChildItem "$env:RUNNER_TEMP/protoke-assets/*.zip"
           Expand-Archive -LiteralPath $archive.FullName -DestinationPath "$env:RUNNER_TEMP/protoke-unpack"
           $root = "$env:RUNNER_TEMP/protoke-unpack/Protoke"
-          python scripts/ci_check.py gui --exe "$root/Run-Protoke.cmd"
+          if (Get-ChildItem $root -Recurse -Filter *.py) { throw "The package contains Python." }
+          python scripts/serve_check.py "$root/App/protoke.exe"
+          if ($LASTEXITCODE -ne 0) { throw "The packaged engine did not answer." }
+          python scripts/ci_check.py gui --exe "$root/App/Protoke.Windows.exe"
       - name: Packaged Linux startup
         if: runner.os == 'Linux' && inputs.comprehensive
         run: |

@@ -1,5 +1,9 @@
 import CGtk
 import Foundation
+import Glibc
+
+// Writing to a preview renderer that has ended must not end the studio.
+signal(SIGPIPE, SIG_IGN)
 
 var arguments = Array(CommandLine.arguments.dropFirst())
 #if PROTOKE_FRONTEND_CHECK
@@ -24,7 +28,7 @@ var studio: LinuxStudio?
 onSignal(application, "activate") {
     if let studio { gtk_window_present(gtkTyped(studio.window)) }
     else {
-        let active = LinuxStudio(application: application, audio: arguments)
+        let active = LinuxStudio(application: application, paths: arguments)
         studio = active
         #if PROTOKE_FRONTEND_CHECK
         if let checkOutput {
@@ -32,13 +36,16 @@ onSignal(application, "activate") {
             frontendCheck = check
             g_timeout_add(75, { data in
                 guard let data else { return 0 }
-                return Unmanaged<FrontendCheck>.fromOpaque(data).takeUnretainedValue().step()
+                return Unmanaged<FrontendCheck>.fromOpaque(data).takeUnretainedValue().advance()
             }, Unmanaged.passUnretained(check).toOpaque())
         }
         #endif
     }
 }
-onSignal(application, "shutdown") { studio = nil }
+onSignal(application, "shutdown") {
+    studio?.close()
+    studio = nil
+}
 let status = g_application_run(UnsafeMutablePointer<GApplication>(OpaquePointer(application)), 0, nil)
 g_object_unref(UnsafeMutableRawPointer(application))
 exit(status)

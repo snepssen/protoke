@@ -13,7 +13,8 @@ import sys
 
 from . import audio as audio_io
 from . import hub
-from .base import TranscriptionEngine, EngineUnavailable, merge_subword_tokens
+from . import native
+from .base import EngineFailed, EngineUnavailable, TranscriptionEngine, merge_subword_tokens
 
 
 DEFAULT_MODEL = "nemo-parakeet-tdt-0.6b-v2"
@@ -30,6 +31,20 @@ class OnnxParakeetEngine(TranscriptionEngine):
 
     @classmethod
     def availability(cls):
+        # The app's own recogniser needs only the weights, or the means to fetch them.
+        if native.available():
+            if hub.can_fetch(_repo(DEFAULT_MODEL)) or not cls.needs_download():
+                return True, ""
+            return False, hub.NOT_INSTALLED
+        return cls._packages()
+
+    @classmethod
+    def needs_download(cls):
+        return hub.installed(_repo(DEFAULT_MODEL), _complete) is None
+
+    @staticmethod
+    def _packages():
+        """Whether the Python runtime is installed: the fallback engine."""
         for module, hint in (("onnx_asr", "onnx-asr"),
                              ("onnxruntime", "onnxruntime"),
                              ("numpy", "numpy")):
@@ -64,7 +79,7 @@ class OnnxParakeetEngine(TranscriptionEngine):
             import onnx_asr
 
             options = {
-                "path": self.model_path or self._pinned_path(),
+                "path": self.model_path or self._installed_path() or self._pinned_path(),
                 "quantization": self.quantization,
             }
             if self.providers is not None:
@@ -73,13 +88,25 @@ class OnnxParakeetEngine(TranscriptionEngine):
             self._model = model.with_timestamps()
         return self._model
 
+    def _runs_natively(self):
+        """The native tool runs the full-precision weights on the CPU."""
+        return self.quantization is None and self.providers in (None, MACOS_PROVIDERS) and native.available()
+
+    def _installed_path(self):
+        """The full-precision weights when already here, found without the Hub package."""
+        if self.quantization:
+            return None
+        repo = _repo(self.model_name)
+        return hub.installed(repo, lambda folder: _complete(folder, repo))
+
     def _pinned_path(self):
         """The pinned commit's files, in a folder onnx-asr loads as is. Only
         the precision in use is fetched, as onnx-asr itself would."""
         suffix = f".{self.quantization}" if self.quantization else ""
-        return hub.pinned_snapshot(_repo(self.model_name), [
+        return hub.fetch(_repo(self.model_name), [
             "config.json", "vocab.txt",
-            f"encoder-model{suffix}.onnx*", f"decoder_joint-model{suffix}.onnx*"])
+            f"encoder-model{suffix}.onnx*", f"decoder_joint-model{suffix}.onnx*"],
+            stored=not self.quantization)
 
     def transcribe(self, audio_path, progress=None):
         def report(fraction, message):
@@ -91,6 +118,16 @@ class OnnxParakeetEngine(TranscriptionEngine):
         total_seconds = len(samples) / audio_io.SAMPLE_RATE or 1.0
 
         report(0.06, f"Loading {self.model_name}")
+        if self._runs_natively():
+            folder = self.model_path or self._installed_path() or self._pinned_path()
+            try:
+                return native.transcribe(samples, folder, report)
+            except native.NativeFailure as exc:
+                ready, _ = self._packages()
+                if not ready:
+                    raise EngineFailed(f"Speech recognition failed: {exc}") from exc
+                self.fell_back = True
+                report(0.06, f"The app's recogniser failed ({exc}). Using the Python engine.")
         model = self._load()
         pieces = list(audio_io.chunks(samples))
 
@@ -127,6 +164,12 @@ def _words_from_result(result, offset, chunk_seconds):
         word["start"] += offset
         word["end"] += offset
     return merged
+
+
+def _complete(folder, repo=None):
+    """The full-precision weights are all there, including the encoder's data file."""
+    return hub.holds(folder, (
+        "config.json", "vocab.txt", "encoder-model.onnx", "encoder-model.onnx.data", "decoder_joint-model.onnx"), repo or _repo(DEFAULT_MODEL))
 
 
 def _repo(model_name):

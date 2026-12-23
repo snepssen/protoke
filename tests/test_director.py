@@ -2,10 +2,13 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
 import director
+import app
+import artwork
 import music_structure
 import render_composition
 import stem_evidence
@@ -69,6 +72,74 @@ class DirectorTests(unittest.TestCase):
     def compile(self, plan):
         return director.compile_plan(plan, self.structure, cache=self.cache.name, duration=96.0,
                                      lyrics=None, acoustic=False)
+
+    def test_artwork_changes_invalidate_plan_without_reanalysing_audio(self):
+        root = Path(self.cache.name)
+        audio = root / "scene-cache.wav"
+        cover = root / "scene-cache.png"
+        audio.write_bytes(b"master")
+        cover.write_bytes(b"first artwork")
+        settings = app.studio_settings({"director": True, "directorSeed": 11})
+        analysis = {"version": 4, "subject": None, "method": "none", "source": {"width": 400, "height": 200},
+                    "protection": {"mode": "stationary-source", "text": []}}
+        prepared = {"audio": str(audio), "defaultCover": True, "structure": self.structure,
+                    "evidence": {}, "acoustic": "acoustic-cache"}
+        sidecar = audio.with_suffix(".scene.json")
+
+        def replan():
+            direction = app.direction_for({"log": []}, prepared, settings)
+            return direction["plan"], json.loads(sidecar.read_text())["key"]
+
+        with mock.patch.object(artwork, "analyse", return_value=analysis), \
+                mock.patch.object(app.acoustic_performance, "analyse") as acoustic, \
+                mock.patch.object(app.music_structure, "analyse") as structure:
+            original, initial = replan()
+            self.assertEqual(original["background"], "procedural")
+            prepared.update(cover=str(cover), defaultCover=False)
+            supplied, first = replan()
+            self.assertEqual(supplied["background"], "artwork")
+            self.assertNotEqual(first, initial)
+            cover.write_bytes(b"replacement artwork")
+            _, replaced = replan()
+            self.assertNotEqual(replaced, first)
+            analysis["protection"]["text"] = [[[0.1, 0.1], [0.7, 0.1], [0.5, 0.2]]]
+            saved, updated = replan()
+            self.assertNotEqual(updated, replaced)
+            self.assertEqual(replan(), (saved, updated))
+            artwork.protection_path(cover).write_bytes(b"manual mask")
+            _, new_mask = replan()
+            self.assertNotEqual(new_mask, updated)
+            settings["directorSeed"] = 12
+            _, seed = replan()
+            self.assertNotEqual(seed, new_mask)
+            prepared["defaultCover"] = True
+            self.assertEqual(replan()[0]["background"], "procedural")
+            acoustic.assert_not_called()
+            structure.assert_not_called()
+
+    def test_protected_art_is_stationary_and_composited_before_lyrics(self):
+        root = Path(self.cache.name).resolve()
+        plate, overlay, lyrics = (str(root / name) for name in ("cover.png", "protected.png", "lyrics.ass"))
+        art = {"source": {"width": 1600, "height": 900}, "lightPoints": [{"x": 0.2, "y": 0.3, "rgb": [1, 0.4, 0.2]}],
+               "protection": {"mode": "stationary-source", "plate": plate, "overlay": overlay}}
+        for reduced in (False, True):
+            plan = director.plan(self.structure, width=1080, height=1920, artwork=art, aesthetic="wild",
+                                 creativity="maximum", reduced_motion=reduced)
+            layers, _ = director.compile_plan(plan, self.structure, artwork=art, cache=str(root), duration=96, lyrics=lyrics)
+            self.assertEqual([layer['asset'] for layer in layers[-2:]], [overlay, lyrics])
+            plate_layer = next(layer for layer in layers if layer.get("asset") == plate)
+            self.assertEqual(plate_layer["rect"], layers[-2]["rect"])
+            for layer in (plate_layer, layers[-2]):
+                self.assertFalse(any(key in layer for key in ("curves", "routes", "values")))
+            self.assertEqual(any(layer["kind"] == "particles" for layer in layers), not reduced)
+
+    def test_text_contour_preserves_quadrilateral_geometry(self):
+        mask = np.zeros((100, 100), dtype=bool)
+        artwork.fill_polygon(mask, [(0.2, 0.5), (0.5, 0.2), (0.8, 0.5), (0.5, 0.8)])
+        self.assertTrue(mask[50, 50])
+        self.assertFalse(mask[23, 23])
+        self.assertGreater(mask.sum(), 1700)
+        self.assertLess(mask.sum(), 1900)
 
     def test_same_seed_reproduces_the_plan_and_recipe(self):
         a = director.plan(self.structure, seed=7, has_artwork=False)

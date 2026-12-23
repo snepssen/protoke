@@ -1,0 +1,332 @@
+import CGtk
+import Foundation
+import ProtokeCore
+
+/// Studio: everything about how the video looks. Before preparation the settings travel with
+/// Prepare; after it they change the preview from the analysis that is there.
+extension LinuxStudio {
+    private var mode: String { settings["compositionMode"]?.text ?? "auto" }
+    private var directed: Bool { settings["director"]?.flag == true }
+
+    func studioInspector() -> Widget {
+        let pane = vertical(12)
+        append(pane, segmented([("look", "Look"), ("direction", "Direction"), ("character", "Character"), ("effects", "Effects")],
+                               selected: inspectorTab) { [weak self] tab in
+            self?.inspectorTab = tab
+            self?.refresh()
+        })
+        switch inspectorTab {
+        case "direction": add(pane, directionSections())
+        case "character": add(pane, characterSections())
+        case "effects": add(pane, effectSections())
+        default: add(pane, lookSections())
+        }
+        return pane
+    }
+
+    // MARK: Look
+
+    private func lookSections() -> [Widget] {
+        let note = switch mode {
+        case "artwork": "The artwork fills the frame and the lyrics sit over it. No character is added."
+        case "protogen": "The face is the subject on black or a dark atmosphere, with the lyrics below."
+        case "hybrid": "The artwork and the face share the frame. Place the face in Character."
+        case "legacy": "A layout saved before E27. Choose a mode to use the current composition."
+        default: "Artwork when the song has artwork; the character joins for songs marked Character in Media."
+        }
+        var composition = [choice("Composition", "compositionMode", [("auto", "Automatic"), ("artwork", "Artwork"), ("protogen", "Protogen"), ("hybrid", "Hybrid")]
+            + (mode == "legacy" ? [("legacy", "Saved layout")] : []), rebuild: true)]
+        if mode != "protogen", mode != "legacy" {
+            composition.append(choice("Artwork framing", "artworkFraming", [("auto", "Automatic"), ("cover", "Cover"), ("fit", "Fit")]))
+        }
+
+        var fonts = defaults["fonts"]?.array?.compactMap(\.text) ?? []
+        let font = settings["font"]?.text ?? ""
+        if !font.isEmpty, !fonts.contains(font) { fonts.insert(font, at: 0) }
+        let custom = entry(font)
+        onSignal(custom, "activate") { [weak self] in self?.set("font", .string(value(custom)), rebuild: true) }
+        let accent = field("Highlight colour", swatch("Highlight colour", "accent"))
+        let colours = [
+            field("Colour theme", menu(StudioPalette.names.map { ($0, $0.capitalized) }, selected: settings["lyricPalette"]?.text ?? "custom") { [weak self] name in
+                guard let self else { return }
+                StudioPalette.select(name, in: &settings)
+                recoloured()
+            }),
+            field("Active line", swatch("Active line", "active")), field("Inactive lines", swatch("Inactive lines", "inactive")),
+            toggle("Vary the active line colour", settings["activeColors"]?.array?.isEmpty == false) { [weak self] on in
+                guard let self else { return }
+                StudioPalette.updateSwatches(in: &settings, random: on)
+                recoloured()
+            },
+        ]
+        for control in [accent] + colours { sensitive(control, !directed) }
+        var lyrics = [
+            field("Visible lines", menu([("1", "One"), ("2", "Two"), ("3", "Three"), ("4", "Four"), ("5", "Five")],
+                                        selected: String(Int(settings["lineCount"]?.number ?? 2))) { [weak self] lines in
+                self?.set("lineCount", Double(lines).map(JSONValue.number))
+            }),
+            choice("Typeface", "font", fonts.map { ($0, $0) }),
+            choice("Size", "sizeMode", [("big", "Large"), ("default", "Standard"), ("dense", "Compact")]),
+            choice("Position", "lyricPosition", [("lower", "Lower third"), ("center", "Centre")]),
+        ]
+        if let track { lyrics.append(highlighting(track)) }
+        lyrics.append(accent)
+        if directed { lyrics.append(ProtokeGTK.note("Auto Director chooses the lyric colours to suit the artwork. Turn it off in Direction to set your own.")) }
+        lyrics.append(group("More lyric options", colours + [
+            choice("Spacing", "spacing", [("tight", "Tight"), ("normal", "Normal"), ("wide", "Wide")]),
+            flag("Smart size", "smartSize"), field("Custom typeface", custom),
+        ]))
+        var sections = [section("Composition", composition, footer: note), section("Lyrics", lyrics)]
+        if !savedLooks.isEmpty {
+            var chosen = 0
+            let looks = savedLooks
+            sections.append(section("Saved looks", [
+                field("Look", menu(looks.indices.map { (String($0), looks[$0].name) }, selected: "0") { chosen = Int($0) ?? 0 }),
+                button("Apply Saved Look") { [weak self] in self?.applyLook(looks[chosen].settings) },
+            ]))
+        }
+        return sections
+    }
+
+    private func swatch(_ label: String, _ key: String) -> Widget {
+        colourButton(label, settings[key]?.text ?? "#FFFFFF") { [weak self] colour in
+            guard let self else { return }
+            settings[key] = .string(colour)
+            StudioPalette.select("custom", in: &settings)
+            recoloured()
+        }
+    }
+
+    /// A palette changes several settings at once.
+    private func recoloured() {
+        if track != nil { schedulePreview() }
+        onGTK { [weak self] in self?.refresh() }
+    }
+
+    // MARK: Direction
+
+    private func directionSections() -> [Widget] {
+        var appearance = [flag("Auto Director", "director", rebuild: true)]
+        if directed {
+            appearance += [
+                field("Profile", menu([("precision", "Precision Karaoke"), ("gentle", "Gentle Motion"), ("cinematic", "Cinematic"), ("electronic", "Electronic"),
+                                       ("party", "Party Hard")], selected: settings["directorProfile"]?.text ?? "cinematic") { [weak self] in self?.selectDirectorProfile($0) }),
+                hint(choice("Intensity", "directorIntensity", [("low", "Low · steady"), ("moderate", "Moderate · musical"), ("high", "High · energetic"),
+                                                               ("maximum", "Maximum · dense")]), "How dramatic the execution is"),
+                hint(choice("Creativity", "directorCreativity", [("low", "Low · stable picture"), ("moderate", "Moderate · shapes"), ("high", "High · evolving scenes"),
+                                                                 ("maximum", "Maximum · experimental")]), "How adventurous the interpretation is"),
+                hint(choice("Aesthetic", "directorAesthetic", [("simple", "Simple"), ("elegant", "Elegant"), ("lovely", "Lovely"), ("wild", "Wild")]),
+                     "The visual style of the treatment"),
+                hint(button("Regenerate", enabled: !directing) { [weak self] in self?.redirect() },
+                     "A new seeded arrangement from the same analysis. Nothing is recognised again."),
+                note(directorSummary ?? (track != nil ? "The arrangement stays with the song until you regenerate it." : "The arrangement is made when the song is prepared.")),
+            ]
+        }
+        appearance += [flag("Reduced motion", "directorReducedMotion"), flag("Reduced flashing", "directorReducedFlashing")]
+        if directed {
+            appearance.append(group("Direction details", [
+                choice("Lyric pitch", "directorPitch", [("off", "Off"), ("subtle", "Subtle"), ("expressive", "Expressive")]),
+                choice("Artwork", "directorArtwork", [("protect", "Protected lighting"), ("depth", "Protected depth"), ("static", "Static")]),
+                lock("Keep palette when regenerating", "palette"), lock("Keep layout when regenerating", "layout"),
+                lock("Keep character direction when regenerating", "character"),
+            ]))
+        }
+        let replace = horizontal()
+        append(replace, button("Replace Artwork…") { [weak self] in
+            guard let self else { return }
+            pick(window, title: "Choose artwork", extensions: Self.images) { [weak self] in if let path = $0.first { self?.replaceArtwork(path) } }
+        }, hint(button("Procedural") { [weak self] in self?.replaceArtwork(nil) }, "Use a generated background instead of the artwork"))
+        sensitive(replace, track != nil)
+        var musical: [Widget] = []
+        if track != nil {
+            musical = [rangeField("Strength", value: liveIntensity, range: 0...1.5, format: percent) { [weak self] value in
+                guard let self else { return }
+                liveIntensity = value
+                requestLiveFrame(supersede: true)
+            }, button("Music Preset…") { [weak self] in self?.changeMusicPreset() }]
+            if track?.summary.acousticSources?.isEmpty == false {
+                musical.append(button("Edit Modulation Routes…") { [weak self] in self?.editModulation() })
+            }
+        } else {
+            let presets = defaults["automationPresets"]?.array?.compactMap(\.text) ?? ["off"]
+            musical = [
+                field("Preset", menu(presets.map { ($0, $0.replacingOccurrences(of: "-", with: " ").capitalized) }, selected: settings["automationPreset"]?.text ?? "off") { [weak self] in
+                    self?.settings["automationPreset"] = .string($0)
+                    self?.settings.removeValue(forKey: "automationRoutes")
+                    self?.restoreSongAutomation = false
+                }),
+                toggle("Restore saved song automation", restoreSongAutomation) { [weak self] in self?.restoreSongAutomation = $0 },
+            ]
+        }
+        return [
+            section("Appearance", appearance, footer: "Intensity, creativity and aesthetic are independent. Regenerating reuses the analysis and keeps lyric timing exactly."),
+            section("Artwork", [replace], footer: track == nil ? "Choose artwork for a song in Media before preparing." : nil),
+            section("Musical automation", musical, footer: track == nil ? "A musical preset is analysed during preparation." : "Routes from stems and musical features to visual layers."),
+        ]
+    }
+
+    private func lock(_ label: String, _ key: String) -> Widget {
+        toggle(label, settings["directorLocks"]?.fields?[key]?.flag == true) { [weak self] on in
+            var locks = self?.settings["directorLocks"]?.fields ?? [:]
+            locks[key] = .bool(on)
+            self?.set("directorLocks", .object(locks))
+        }
+    }
+
+    // MARK: Character
+
+    private func characterSections() -> [Widget] {
+        let applies = ["protogen", "hybrid", "legacy"].contains(mode) || (mode == "auto" && songs.contains(where: \.face))
+        guard applies else {
+            return [section("Character", [
+                button("Use Protogen") { [weak self] in self?.set("compositionMode", .string("protogen"), rebuild: true) },
+                button("Use Hybrid") { [weak self] in self?.set("compositionMode", .string("hybrid"), rebuild: true) },
+            ], footer: mode == "artwork" ? "Artwork mode shows the artwork without a character."
+                : "Automatic composition adds the character only to songs marked Character in Media.")]
+        }
+        let expression = settings["faceExpression"]?.text ?? ""
+        var presets = facePresets.map { (key: $0.name, title: $0.label) }
+        if !presets.contains(where: { $0.key == expression }), !expression.isEmpty { presets.insert((expression, "\(expression) · Saved look"), at: 0) }
+        var look = [
+            toggle("Show character", settings["compositionFace"]?.flag ?? true) { [weak self] in self?.set("compositionFace", .bool($0)) },
+            field("Face preset", menu(presets, selected: expression) { [weak self] name in
+                guard let self, let preset = facePresets.first(where: { $0.name == name }) else { return }
+                WorkspaceRules.applyFacePreset(name: name, dials: preset.dials, to: &settings)
+                recoloured()
+            }),
+            choice("Style", "faceStyle", (defaults["faceStyles"]?.array?.compactMap(\.text) ?? ["solid", "matrix"]).map { ($0, $0 == "solid" ? "Smooth" : $0.capitalized) }, rebuild: true),
+        ]
+        if let dials = settings["faceDials"]?.fields, facePresets.first(where: { $0.name == expression })?.dials != dials {
+            look.insert(note("Custom dials, edited in the Face Editor."), at: 2)
+        }
+        if settings["faceStyle"]?.text == "matrix" {
+            look.append(hint(choice("Visor", "faceVisor", [("flat", "Flat"), ("curved", "Curved")]),
+                             "Curved projects the LEDs on an invisible visor surface in the native renderer. Compatibility uses the flat face."))
+        }
+        look += [amount("Size", "faceScale", 0.62, 0.2...1.1),
+                 choice("Position", "facePlacement", (defaults["facePlacements"]?.array?.compactMap(\.text) ?? []).map { ($0, $0.capitalized) })]
+        if mode == "hybrid" { look.append(choice("Side", "compositionSide", [("auto", "Automatic"), ("left", "Left"), ("right", "Right")])) }
+
+        var performance = [field("Profile", visorProfileMenu { [weak self] in onGTK { self?.refresh() } }), flag("Glow", "faceGlow")]
+        if settings["visorPerformance"]?.text ?? "classic" != "classic" {
+            performance += [visorAmount("Glow response", "glow", 0.72), visorFlag("Reduced motion", "reduceMotion", false)]
+        }
+        performance += [
+            hint(flag("Follow acoustic events", "faceSound"), "Use vocal activity for articulation and light, and musical structure for movement. Lyric timing is unchanged."),
+            button("Regenerate Performance", enabled: track != nil) { [weak self] in
+                self?.set("visorSeed", .number(Double(Int.random(in: 1..<2_147_483_647))))
+            },
+        ]
+        return [section("Character", look), section("Performance", performance, footer: "Performance settings never change the face preset."),
+                hint(button("Face Editor…") { [weak self] in
+                    if let self, let api, !locked { FaceEditor(studio: self, api: api).present() }
+                }, "Geometry dials, colour, LED columns, visor shape and shell, channel strengths and presets")]
+    }
+
+    func visorProfileMenu(_ changed: @escaping () -> Void) -> Widget {
+        menu((defaults["visorProfiles"]?.array?.compactMap(\.text) ?? ["classic"]).map { ($0, $0.capitalized) },
+             selected: settings["visorPerformance"]?.text ?? "classic") { [weak self] profile in
+            self?.set("visorPerformance", .string(profile))
+            onGTK(changed)
+        }
+    }
+
+    func visorAmount(_ label: String, _ key: String, _ fallback: Double, _ range: ClosedRange<Double> = 0...1) -> Widget {
+        rangeField(label, value: settings["visorControls"]?.fields?[key]?.number ?? fallback, range: range, format: percent) { [weak self] in
+            self?.setField("visorControls", key, .number($0))
+        }
+    }
+
+    func visorFlag(_ label: String, _ key: String, _ fallback: Bool, changed: (() -> Void)? = nil) -> Widget {
+        toggle(label, settings["visorControls"]?.fields?[key]?.flag ?? fallback) { [weak self] on in
+            self?.setField("visorControls", key, .bool(on))
+            if let changed { onGTK(changed) }
+        }
+    }
+
+    private func setField(_ setting: String, _ key: String, _ value: JSONValue) {
+        var fields = settings[setting]?.fields ?? [:]
+        fields[key] = value
+        set(setting, .object(fields))
+    }
+
+    // MARK: Effects
+
+    private var motion: StudioSettings {
+        if let configured = settings["motionControls"]?.fields { return configured }
+        // A look saved before the channels had their own controls.
+        var channels = defaults["motionDefaults"]?.fields ?? [:]
+        if settings["motionControls"] == .null {
+            let mode = settings["visualMode"]?.text
+            channels["frame"] = .bool(mode == "party")
+            channels["lights"] = .bool(mode == "party" || mode == "ambient")
+            channels["hue"] = .bool(mode == "party")
+        }
+        return channels
+    }
+
+    private func setMotion(_ key: String, _ value: JSONValue, rebuild: Bool = false) {
+        var channels = motion
+        channels[key] = value
+        set("motionControls", .object(channels), rebuild: rebuild)
+    }
+
+    private func motionSlider(_ label: String, _ key: String, _ fallback: Double, _ range: ClosedRange<Double> = 0...1, times: Bool = false) -> Widget {
+        rangeField(label, value: motion[key]?.number ?? fallback, range: range, format: { times ? String(format: "%.2f×", $0) : percent($0) }) { [weak self] in
+            self?.setMotion(key, .number($0))
+        }
+    }
+
+    private func effectSections() -> [Widget] {
+        let names = defaults["motionOptions"]?.fields ?? [:]
+        let order = ["shuffle", "bounce", "pulse", "bloom", "crest", "roll", "wave", "stretch", "vhs"]
+        let effects = order.filter { names[$0] != nil } + names.keys.filter { !order.contains($0) }.sorted()
+        func channel(_ label: String, _ key: String) -> Widget {
+            toggle(label, motion[key]?.flag == true) { [weak self] in self?.setMotion(key, .bool($0), rebuild: true) }
+        }
+        var movement = [channel("Frame motion", "frame")]
+        if motion["frame"]?.flag == true {
+            movement.append(choice("Effect", "partyEffect", effects.map { ($0, names[$0]?.text ?? $0) }, rebuild: true))
+            if settings["partyEffect"]?.text == "shuffle" {
+                let chosen = Set(motion["enabled"]?.array?.compactMap(\.text) ?? [])
+                movement += effects.filter { $0 != "shuffle" }.map { effect in
+                    toggle(names[effect]?.text ?? effect, chosen.contains(effect)) { [weak self] on in
+                        guard let self else { return }
+                        var selected = Set(motion["enabled"]?.array?.compactMap(\.text) ?? [])
+                        if on { selected.insert(effect) } else { selected.remove(effect) }
+                        setMotion("enabled", .strings(effects.filter(selected.contains)))
+                    }
+                }
+            }
+            movement += [field("Speed", menu([("0.5", "½×"), ("1.0", "1×"), ("2.0", "2×")], selected: String(motion["frameSpeed"]?.number ?? 1)) { [weak self] speed in
+                if let speed = Double(speed) { self?.setMotion("frameSpeed", .number(speed)) }
+            }), motionSlider("Strength", "frameStrength", 0.8)]
+        }
+        for (label, key, speed, strength) in [("Edge lighting", "lights", 0.75, 0.55), ("Hue shifts", "hue", 1, 0.65)] {
+            movement.append(channel(label, key))
+            if motion[key]?.flag == true {
+                movement += [motionSlider("Speed", key + "Speed", speed, 0.25...2, times: true), motionSlider("Strength", key + "Strength", strength)]
+            }
+        }
+        var equaliser = [choice("Equaliser", "waveform", [("off", "Off"), ("center", "Centred"), ("bottom", "Bottom"), ("side", "Right side")], rebuild: true)]
+        if settings["waveform"]?.text ?? "off" != "off" {
+            let legend = textLabel("")
+            gtk_label_set_markup(gtkOpaque(legend), zip(["Peak", "Bass", "Voice", "Melody", "Quiet"], StudioPalette.equaliserColours(settings)).map {
+                "<span foreground=\"\($1)\">●</span> \($0)"
+            }.joined(separator: "  "))
+            equaliser.append(legend)
+        }
+        let strobe = settings["extremeMode"]?.flag == true
+        let flash = button(strobe ? "Disable Extreme Strobe" : "Enable Extreme Strobe…", enabled: track == nil) { [weak self] in
+            guard let self else { return }
+            if strobe { return set("extremeMode", .bool(false), rebuild: true) }
+            showDialog(window, title: "Enable Extreme Strobe?", text: "Rapid full-frame flashes can trigger seizures. Warn viewers before sharing an export.",
+                       actions: ["Enable Extreme Strobe"]) { [weak self] _ in self?.set("extremeMode", .bool(true), rebuild: true) }
+        }
+        return [
+            section("Motion & light", movement, footer: "The native renderer draws ambient motion, edge lighting and hue. Frame warps and Extreme Strobe export through Compatibility."),
+            section("Equaliser", equaliser),
+            section("Strobe", [flash, note((track == nil ? "" : "Set before preparing. ") + "Rapid full-frame flashes. Seizure risk.", warning: true)]),
+        ]
+    }
+}
