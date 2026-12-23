@@ -162,3 +162,32 @@ relinking, drag and drop, dark appearance, several songs and model downloads. Th
 the Windows workspace code; the Mac and Linux versions compile and pass their usual checks, which do not try that moment.
 
 The Mac and Linux windows were not looked at again. The Mac window was not driven in this increment.
+
+## Increment 7: hosted machines
+
+The branch ran on GitHub's machines for x64 Linux, x64 Windows and Intel Macs. Everything Windows does for the first
+time is new evidence. It is a server without a graphics card, so pictures came from a software adapter.
+
+| Check | Result |
+| --- | --- |
+| Windows: Swift and C core, WPF window, portable renderer | Compile. Swift tests pass; tests that need a Unix shell are skipped |
+| Windows: `Protoke.Check` against the real engine | 26 of 26 steps, export after a stopped export included |
+| Windows: Python tests, older projects, browser studio's media check | Pass |
+| Windows: package | Built. Its engine answers and its window opens without Python |
+| Linux x64: tests, workflow without Python, package | Pass. The packaged window opens |
+| Intel Mac: tests, package | Pass. The packaged window opens |
+| Apple silicon | No machine was free there. The same code builds and passes its tests on an M1 MacBook Pro |
+
+Faults found there and fixed:
+
+- **Exporting on Windows failed.** The scene compiler gives paths a drive, and the stand-ins for lyrics and face no
+  longer matched. The Python reference had the same fault.
+- **No preview for a Windows user without libass.** FFmpeg for Windows keeps its own to itself. The package now brings it.
+- **The browser studio froze on Windows** when it planned its first scene. One thread waited on the input pipe, and
+  loading NumPy then waits with it. A separate job showed the old way hang and the new way work.
+- **Xcode 26.6** gave up on four long expressions and crashed on one method reference. Both are rewritten; the
+  pilot's features and the picture analysis give the same values as before.
+- **The Intel Mac app was not signed inside.** The linker signs programs only for Apple silicon.
+
+**Not checked:** a person using the Windows window, recognition and model downloads on Windows, sound, and any
+physical graphics card or hardware encoder on Windows or Linux.

@@ -1,6 +1,6 @@
 # E35 handover
 
-Branch `claude/protoke-e30`. Outputs are in `$R/e35`, logs in `$R/e35/checks`. Mac commands: see the E34 handover.
+Branch `protoke-2` on GitHub. The private history stays on `claude/protoke-e30`. Outputs are in `$R/e35`, logs in `$R/e35/checks`. Mac commands: see the E34 handover.
 
 Linux, on Ubuntu 24.04 with Swift 6, GTK 4, GStreamer, FFmpeg and Mesa's software Vulkan:
 
@@ -32,10 +32,15 @@ Windows code on the Mac, with the .NET SDK in `Research/Protoke/deps` through `$
 - `$R/e35/pack.py` runs `release.py build` in the container. It needs Cargo and the crates (`/work/rust`, `/work/cargo`).
 - After adding a file to `macos/`, delete `release.yaml` in the Linux build folder. SwiftPM keeps the old plan.
 
+One system on GitHub's machines, tests and package included:
+
+    gh workflow run tests.yml --ref BRANCH -f comprehensive=true -f only=windows-x64
+
+`only` also takes `linux-x64`, `macos-x64` and `macos-arm64`. Without it all four run, with Python 3.10 and the
+release rehearsal. Apple silicon machines are scarce there, and a job that finds none ends as cancelled.
+
 ## Next
 
-1. Windows evidence: compile the Swift and C core there, run `serve_check.py` and `Protoke.Check`, build the ZIP, open the
-   window. It needs a Windows computer, or a push for GitHub's runners. The repository is public, so ask first, and
-   settle the 22 files in the backlog before that.
-2. eSpeak NG on Linux and Windows, x64 Linux, physical graphics cards.
+1. Someone to use the Windows window by hand: file dialogs, drag and drop, sound, model downloads and recognition.
+2. eSpeak NG on Linux and Windows, physical graphics cards, hardware encoders.
 3. The user's decisions: FFmpeg's GPL build, the separation model, signing. See [LICENCES.md](LICENCES.md).

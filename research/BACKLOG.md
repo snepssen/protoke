@@ -19,9 +19,9 @@ None open. The last P0, a crash on the first face change during playback caused 
 | 1 | The acoustic pilot cannot be part of a release: some of its weights come from NUS-48E, which is for research only | `research/e9/REPORT.md` | Leave it out of 2.0, or train it again on data that may be used |
 | 2 | FFmpeg with x264 is GPL. An app that carries it may only be published under terms that allow it | `scripts/media_tools.py` | The user's decision, before 2.0 |
 | 3 | eSpeak NG is not part of the Linux package. Without it there are no sounds inside words | `research/e35/REPORT.md` | E35 packaging |
-| 4 | Nothing has run on Windows. The WPF window compiles; the Swift and C core has never been compiled there | `research/e35/REPORT.md` | Needs a Windows computer or a hosted runner |
+| 4 | Nobody has used the Windows window by hand. Recognition, model downloads and sound have not been tried there | `research/e35/REPORT.md` | Needs a tester |
 | 5 | The portable renderer has not run on a physical Linux or Windows graphics card | `research/e35/REPORT.md` | Needs a tester |
-| 7 | Builds are signed ad hoc and not notarised. The Windows package has not been built. The Linux recipe has only run on arm64 | E28 report | E35 |
+| 7 | Builds are signed ad hoc and not notarised. The Windows package is not signed | E28 report | The user's decision, before 2.0 |
 
 ## P2
 
@@ -154,7 +154,7 @@ None open. The last P0, a crash on the first face change during playback caused 
 - Fixed: When the Python service stopped by itself, the window could not leave its queue.
 - P2: There is no deliberate **Apply Look to All Songs** for batches. A look must not carry over by itself.
 - P2: A Developer ID release has not been made. The requalification was tested with an ad-hoc hardened signature.
-- P2: The Intel release build and its ONNX library have not been run. The library script now builds for the computer it runs on.
+- Fixed: The Intel release build and its ONNX library run on GitHub's Intel Mac (E35 increment 7). Recognition there has not been timed.
 - P2: `packaged_health.py`, `studio_oracle.py` and `native_only_check.py` do not run in CI.
 - P3: The Python service closes the connection when `component-stop` names an unknown component.
 - P3: Two presets whose names differ only in how an accent is stored look the same in the list.

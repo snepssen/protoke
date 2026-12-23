@@ -14,7 +14,7 @@ The persistent plan. Update it after every increment. It supersedes the stage ta
 - **`ProtokeAcoustics`, `ProtokePhonetics`, `ProtokePerformance`**: the one acoustic engine. Do not duplicate it.
   Its state is in [ACOUSTIC_CAPABILITY_LEDGER.md](ACOUSTIC_CAPABILITY_LEDGER.md) and [ACOUSTIC_ARCHITECTURE.md](ACOUSTIC_ARCHITECTURE.md).
 - **`portable/`** (Rust, wgpu): the renderer for Windows and Linux.
-- **Windows:** WPF stays the user interface. Platform-independent processing reaches it through the `protoke` CLI and service contract, not a C# rewrite. Whether Swift-on-Windows can link `ProtokeProject` directly is still open (see risks).
+- **Windows:** WPF stays the user interface. Platform-independent processing reaches it through the `protoke` CLI and service contract, not a C# rewrite. Swift on Windows builds the whole core.
 
 The contract stays fixed throughout: the Python service's HTTP API stays valid while any client depends on it. Each native piece replaces one responsibility behind the same JSON.
 
@@ -59,7 +59,7 @@ The contract stays fixed throughout: the Python service's HTTP API stays valid w
 7. **Done, E34 increment 7.** Native preparation of new songs (step 11): musical structure, artwork, lyric alignment, the queue and voice separation. The rest of E31 is in it.
 8. **Done on macOS, E34 increment 8.** No Python in the app (step 12). It can carry its own FFmpeg and libass. eSpeak NG is still Homebrew's.
 9. **Done, E34.** A real new account downloaded the models and made a video. **Next:** E35.
-10. **Done, E35 increments 1 to 4.** Linux prepares, edits and exports songs without Python, in the E28 workspace. Increment 5 wrote the Windows core and connection, increment 6 the E28 workspace in WPF. **Next:** compile and run it on Windows. See [the handover](e35/HANDOVER.md).
+10. **Done, E35 increments 1 to 4.** Linux prepares, edits and exports songs without Python, in the E28 workspace. Increment 5 wrote the Windows core and connection, increment 6 the E28 workspace in WPF, increment 7 ran them on GitHub's Windows machines. **Next:** people trying it on their own computers. See [the handover](e35/HANDOVER.md).
 
 **What E34 must keep.** A native orchestrator replaces `app.prepare_item`, so it takes over these rules:
 - Each song keeps its own look. The look on screen goes with every preview, export, save and song change.
@@ -74,6 +74,6 @@ The contract stays fixed throughout: the Python service's HTTP API stays valid w
 - **Decided: recognition on Apple silicon without Python.** Automatic uses the native MLX port (`protokehear`), and native ONNX when MLX cannot run or fails. Other machines use ONNX.
 - **Decided: separation and the Compatibility renderer both stay.** Native separation with managed models comes with native preparation. FFmpeg stays. See `NATIVE_ORCHESTRATION.md`.
 
-- **Decided: Windows uses the `protoke` tool.** WPF will run `protoke.exe studio --serve` and exchange JSON lines with it. No C ABI. The Swift package has Windows code that has not been compiled there yet. Keep platform-independent logic out of C#.
+- **Decided: Windows uses the `protoke` tool.** WPF will run `protoke.exe studio --serve` and exchange JSON lines with it. No C ABI. The Swift package compiles and passes its tests there. Keep platform-independent logic out of C#.
 - **Unicode case folding.** Native file matching uses Foundation's folding and matches Python on the tested names (ß, ﬁ, Ⅻ, ǅ, accents, full width). Turkish dotted İ has not been checked against Python on Linux's Foundation.
 - **Recipe float formatting.** E30 needs byte-identical recipes. `OrderedJSON.pythonRepr` already matches Python on 23 edge values.

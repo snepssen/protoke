@@ -148,5 +148,5 @@ whatever the aesthetic.
   recipe is renderer-neutral (Metal on macOS, wgpu elsewhere).
 - The native acoustic pass and Vision artwork masks are macOS-only today. On Windows and Linux, words
   keep their ASR timing, `vocalActivity` comes from a vocal stem when available, and artwork uses the
-  heuristic or stays one layer. These paths are implemented but not run on Windows or Linux hardware
+  heuristic or stays one layer. These paths have not run on Windows or Linux graphics hardware
   in this pass.
