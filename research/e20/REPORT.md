@@ -4,7 +4,7 @@ The partial timing contract retained at least one internal landmark in **799 of 
 
 On phone-labelled singing with cached predicted word bounds, the partial rule accepted **13 of 44** internal edges and all 13 were within 30 ms. E19's joint path recovered **18 of 44** with 24 predictions. E20 provides a more selective point on the same acoustic evidence. It does not improve the underlying detector's recall.
 
-[Full benchmark tables](RESULTS.md) · [Partial timing schema](SCHEMA.md) · [Reproduction and handover](HANDOVER.md)
+[Full benchmark tables](RESULTS.md) · [Partial timing schema](SCHEMA.md) · Reproduction and handover (not published)
 
 ## 1. Why nearly all E19 words failed
 

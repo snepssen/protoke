@@ -2,7 +2,7 @@
 
 **Continue state modelling as a second source of acoustic evidence. Keep the existing timing path.** A compact network recovered intervals that peak pairing missed, including weak starts and strings of repeated syllables. It also swallowed closely spaced repetitions and imposed shared boundaries where sounds overlap. The strongest evidence is for better segmentation. Sound-family classification with supplied spans did not improve overall.
 
-[Full scores and confusion matrices](RESULTS.md) · [Frozen protocol](PROTOCOL.md) · [Secondary ranking design](FOLLOWUP.md) · [Reproduction and Sol handover](HANDOVER.md)
+[Full scores and confusion matrices](RESULTS.md) · [Frozen protocol](PROTOCOL.md) · [Secondary ranking design](FOLLOWUP.md) · Reproduction and Sol handover (not published)
 
 ## What changed at the same proposal count
 

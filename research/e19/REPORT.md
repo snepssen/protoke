@@ -2,7 +2,7 @@
 
 **Inspecting beyond a word's published bounds improved internal timing in the singing benchmark. The word timings stayed fixed.** On cached predicted word bounds, flexible inspection recovered 18 of 44 internal edges within 30 ms, up from nine with strict inspection. It issued 24 predictions, with 18 correct and 20 abstentions. The joint correction experiment still increased estimated fixes, so the calibrated C policy kept the original word times.
 
-[Full benchmark tables](RESULTS.md) · [Timing schema](SCHEMA.md) · [Reproduction and handover](HANDOVER.md)
+[Full benchmark tables](RESULTS.md) · [Timing schema](SCHEMA.md) · Reproduction and handover (not published)
 
 ## Why E18 broke good words
 

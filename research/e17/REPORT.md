@@ -2,7 +2,7 @@
 
 E17 recovered 170 of 459 complete intervals with 388 selected proposals while preserving all 161 E15 additive matches. The exploratory sequence experiment reached 168 at 323 proposals and 175 at 349, four above the respective E16 comparisons. That experiment dropped 18 old matches at each quota against its corresponding E15 baseline. Use the protected path for follow-up research. Keep the sequence results as a comparison.
 
-[Full interval, boundary, classification and retention tables](RESULTS.md) · [Engineering handover and reproduction](HANDOVER.md)
+[Full interval, boundary, classification and retention tables](RESULTS.md) · Engineering handover and reproduction (not published)
 
 ## Frozen comparison
 

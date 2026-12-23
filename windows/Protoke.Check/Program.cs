@@ -2,7 +2,7 @@
 //
 //     dotnet run --project windows/Protoke.Check -- PROTOKE_TOOL PROJECT_FOLDER WORK_FOLDER
 //
-// It opens a copy of the saved project, edits, saves, reopens and exports it. It runs on any system the engine runs on.
+// It opens a copy of the saved project, or of a folder with a timed song, edits, saves, reopens and exports it. It runs on any system the engine runs on.
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using Protoke.Engine;
@@ -67,8 +67,10 @@ async Task Check()
 
     var studio = Make();
     var opening = Stopwatch.StartNew();
-    await studio.StartAsync(tool, null, [song]);
-    Step("Start and find the project", studio.Open && studio.Songs.Count == 1, $"{opening.Elapsed.TotalSeconds:0.00} s · {studio.Notice}");
+    // A folder that is not a saved project can hold stems beside the song: open the one that has words.
+    var timed = Directory.GetFiles(song, "*.words.json").Select(file => file[..^".words.json".Length] + ".wav").FirstOrDefault(File.Exists);
+    await studio.StartAsync(tool, null, [File.Exists(Path.Combine(song, "Protoke.project.json")) || timed is null ? song : timed]);
+    Step("Start and find the project", studio.Open && studio.Songs.Count == 1, $"{opening.Elapsed.TotalSeconds:0.00} s · {studio.Songs.Count} song(s) · {studio.Notice}");
     Step("Prepare is offered", studio.CanPrepare, studio.Defaults.Text("ffmpegHint") ?? "");
     await studio.PrepareAsync();
     Step("Open the prepared song", studio.Track is not null && studio.Job?.Status == "review", $"{studio.Job?.Status} · {studio.Track?.Words.Length} words · {studio.Notice}");

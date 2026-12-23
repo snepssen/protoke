@@ -241,7 +241,8 @@ public final class Composer {
 
     // MARK: Scene plan
 
-    private static let stand = ["lyrics": "/__protoke-lyrics__", "face": "/__protoke-face__", "equaliser": "/__protoke-equaliser__"]
+    /// Resolved, because compiling resolves them too: on Windows that adds a drive.
+    private static let stand = ["lyrics": "/__protoke-lyrics__", "face": "/__protoke-face__", "equaliser": "/__protoke-equaliser__"].mapValues(PythonPath.resolved)
 
     /// Scenes compiled once for each plan. The tracks' paths are filled in afterwards.
     private func compile(_ direction: Direction, _ cover: String, _ lyrics: String?, _ face: String?, _ equaliser: String?) throws -> ([PyValue], [PyValue]) {

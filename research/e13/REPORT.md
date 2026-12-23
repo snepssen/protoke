@@ -29,7 +29,7 @@ Fixes count words requiring an occurrence or >100 ms timing correction. Losses c
 
 Better/worse count strictly changed errors on matched identities only. Unchanged includes protected, unsupported and unresolved edges. The workload fell 9.8% and 16.1% versus native. Evaluation starts within 100 ms rose from 569 to 581 of 662 references, releases from 451 to 487. Original matched coverage stayed 948/1,064 and 622/662. Native evaluation end P95 was 230.55 ms. E12 adaptive reached 206.73 ms and three fewer evaluation fixes, at the cost of more damaged releases. The full joint model reached 163.29 ms with the utility gate removed, but damaged 20 good evaluation edges.
 
-All six lost evaluation starts were already 62–99 ms from the reference. The moves took them to 101–124 ms. The development-selected start cutoff allowed mildly negative predicted utility. Do not repair this in hindsight by changing the cutoff on 06–08. Use the fixed [curves](coverage.png) and the raw counts. Evaluation damage among attempted edits was 3.90% for starts and 0.51% for ends. The stricter adoption budget uses all originally correct edges. Integer sample rounding preserved all selected 100/200/500 ms crossing counts.
+All six lost evaluation starts were already 62–99 ms from the reference. The moves took them to 101–124 ms. The development-selected start cutoff allowed mildly negative predicted utility. Do not repair this in hindsight by changing the cutoff on 06–08. Use the fixed curves (not published) and the raw counts. Evaluation damage among attempted edits was 3.90% for starts and 0.51% for ends. The stricter adoption budget uses all originally correct edges. Integer sample rounding preserved all selected 100/200/500 ms crossing counts.
 
 ## What the model understood
 

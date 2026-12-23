@@ -44,4 +44,4 @@ E25 generated curves in 0.143 s and compiled the masks in 4.42 s for this song. 
 - **Compatibility.** Curved Matrix is available on Metal. Smooth and portable backends retain flat rendering. Flat Compatibility remained available. The Rust suite passed and the flat wgpu test ran on this Mac. Physical Windows/Linux render qualification and native curved smooth remain open. The interface exposes evidence interpretations and profile controls. Direct gaze keyframe editing remains open.
 - **Tests.** Python ran 302 cases with one skip. All 31 Swift tests and the Rust test passed. The signed app and preserved E24 helper were verified. The program and renders are local.
 
-The full benchmarks, traces, input and output checksums and signed archive are in the E25 results directory. See [ARCHITECTURE.md](ARCHITECTURE.md) and [HANDOVER.md](HANDOVER.md) for the asset contract and commands.
+The full benchmarks, traces, input and output checksums and signed archive are in the E25 results directory. See [ARCHITECTURE.md](ARCHITECTURE.md) and HANDOVER.md (not published) for the asset contract and commands.

@@ -49,4 +49,4 @@ The T02 clip retains the raw “sentenceas” CTC emission and the contextual �
 
 The corpus is retrospective. The E3 listener edited and confirmed word occurrences, and those same eight excerpts informed earlier versions. Acoustic cohort separation prevents direct training on their annotations, but prior engineering has seen these songs. No additional annotator or listening pass was required. The workload numbers are the correction-count proxy on these excerpts. Use the independent occurrence stream and retain the current word times when inspecting the new group hypotheses.
 
-[Reproduction, measurements and output contract](HANDOVER.md)
+Reproduction, measurements and output contract (not published)
