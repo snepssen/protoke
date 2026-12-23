@@ -61,6 +61,7 @@ class SavedTimingTests(unittest.TestCase):
             self.assertIn("corrections", app.saved_timing(self.audio, None, WORDS, TRACK, 3.0, project))
 
 
+@unittest.skipUnless(app.FFMPEG and app.FFPROBE, "Needs FFmpeg to read the song.")
 class RemovedModelTests(unittest.TestCase):
     """Without the music model, a song keeps the timing the model gave it."""
 

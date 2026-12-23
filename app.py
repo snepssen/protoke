@@ -1052,8 +1052,9 @@ def direction_for(job,prepared,settings):
             try:
                 art = artwork.analyse(cover,os.path.join(platform_support.cache_dir(),"artwork"),
                     FFMPEG,FFPROBE,acoustic_performance.command(),identity=artwork_id)
-            except (OSError,ValueError,subprocess.SubprocessError,KeyError,IndexError) as error:
-                log(job, f"Artwork remains stationary. {error}")
+            except (OSError,ValueError,subprocess.SubprocessError,KeyError,IndexError,ImportError) as error:
+                reason = "Moving it needs NumPy." if isinstance(error, ImportError) else error
+                log(job, f"Artwork remains stationary. {reason}")
                 art = {"protection":{"plate":cover,"mode":"static"}}
                 try:
                     width,height = artwork._probe(FFPROBE,cover)
