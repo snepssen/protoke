@@ -16,6 +16,8 @@ import subprocess
 
 LIBRARY = "libass-9.dll"
 PACKAGE = "mingw-w64-ucrt-x86_64-"
+#: What a package leaves out: MSYS2's libass has no licence file.
+OWN = {"libass": Path(__file__).resolve().parents[1] / "release/LIBASS-LICENSE.txt"}
 
 
 def imports(path):
@@ -76,7 +78,10 @@ def main():
             target = options.folder / "Licenses" / part / text.relative_to(licences / part)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(text, target)
-        if not texts:
+        if not texts and part in OWN:
+            (options.folder / "Licenses" / part).mkdir(parents=True)
+            shutil.copyfile(OWN[part], options.folder / "Licenses" / part / "COPYING")
+        elif not texts:
             missing.append(part)
     (options.folder / "libass.json").write_text(json.dumps({"parts": dict(sorted(parts.items())), "withoutLicenceText": missing}, indent=1) + "\n",
                                                 encoding="utf-8")
