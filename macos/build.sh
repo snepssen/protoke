@@ -117,6 +117,10 @@ plutil -insert LSMinimumSystemVersion -string 14.0 "$plist"
 plutil -insert NSHighResolutionCapable -bool YES "$plist"
 # For a service on this Mac that a developer names in PROTOKE_BACKEND.
 plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$plist"
+# The Intel linker leaves programs unsigned. A signed one, such as the qualified helper, stays byte for byte.
+for program in "$contents"/MacOS/*; do
+    codesign --display "$program" 2>/dev/null || codesign --force --sign - "$program"
+done
 codesign --force --sign - "$staging/Protoke.app"
 destination="$native/dist/Protoke.app"
 # Build and sign in staging so a compiler failure leaves the existing app usable.
