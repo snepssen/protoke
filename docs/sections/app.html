@@ -1,86 +1,38 @@
-  <p class="lede">Add a folder of songs, set a look, check the timing, and export the batch on your machine. The native studios use GTK on Linux, SwiftUI on macOS, and WPF on Windows. They share the same local render engine.</p>
+  <p class="lede">Add a song, press Prepare, and Protoke listens to it: it separates the voice, writes down the words and times each one. Then you work on the finished video, not on a form. The preview stays in place while you move between four workspaces, and changing the look never repeats the analysis.</p>
 
-  <h3 id="windows-studio" class="studio-platform-title">Windows studio</h3>
-  <div class="studio-shots">
-    <div class="card">
-      <h4>Batch workflow and lyric timing</h4>
-      <p>Match artwork and lyrics to each song, then drag or trim word boxes on the waveform. Changing words saves the edit and keeps the zoom. Play at 0.5× or 1× and review destinations before export.</p>
-    </div>
-    <div class="card">
-      <h4>Seasonal palettes and Motion &amp; Light</h4>
-      <p>Pick a palette or randomise active lyric colours. Choose an individual effect or curate the Shuffle list. Set speed and strength separately for frame motion, edge lighting, and hue shifts.</p>
-    </div>
-    <div class="card">
-      <h4>Face Editor</h4>
-      <p>Preview a solid or LED visor over your artwork, tune the eyes, mouth, and motion, and save custom expressions. Enable the face per song.</p>
-    </div>
-    <div class="card">
-      <h4>Stats and render presets</h4>
-      <p>See which effects you selected and which appeared in completed exports. Save a popular look as a preset and apply it to a new queue.</p>
-    </div>
-  </div>
-  <p>The Windows studio builds from source for x64 and ARM64. Hands-on Windows testing is pending. <a href="#install">Windows installation</a>.</p>
-
-  <h3 id="linux-studio" class="studio-platform-title">Linux studio</h3>
   <figure class="shot">
-    <img src="img/linux-sync.png" alt="Linux Sync workspace with a two-second waveform, an orange word box, and buttons for 0.5× and 1× playback" loading="lazy" width="1980" height="1400">
-    <figcaption class="cap">Drag a word box to move it, trim either edge, or enter its times. Selecting another word saves the edit and keeps the visible span. Audition at 0.5× or 1×.</figcaption>
+    <img src="img/studio-direction.png" alt="Studio workspace with a night landscape and the lyric line “This face was” in the preview, and Auto Director controls for profile, intensity, creativity and aesthetic" loading="lazy" width="1232" height="792">
+    <figcaption class="cap"><strong>Studio.</strong> Auto Director arranges scenes from the music. Choose how dramatic, how adventurous and in which style, or press Regenerate for another arrangement. The lyric timing stays exactly the same.</figcaption>
   </figure>
 
   <div class="studio-shots">
     <figure class="shot">
-      <img src="img/linux-files.png" alt="Linux Files stage with three demo songs, matching artwork and lyric sheets, and per-song Face toggles" loading="lazy" width="1980" height="1400">
-      <figcaption class="cap"><strong>Files.</strong> Match artwork and lyrics to each song and choose which songs get a face.</figcaption>
+      <img src="img/studio-media.png" alt="Media workspace with one song, its artwork and its vocal stem, and a layout sketch in the preview" loading="lazy" width="1232" height="792">
+      <figcaption class="cap"><strong>Media.</strong> Add songs, folders or saved projects. Matching artwork, lyrics and stems are found by name. All of them are optional.</figcaption>
     </figure>
     <figure class="shot">
-      <img src="img/linux-palette.png" alt="Linux Look page with the Christmas lyric palette selected and randomised active line colour enabled" loading="lazy" width="1980" height="1400">
-      <figcaption class="cap"><strong>Lyric colours.</strong> Pick a seasonal theme, customise the swatches, or randomise active lines.</figcaption>
-    </figure>
-    <figure class="shot studio-shot-wide">
-      <img src="img/linux-motion.png" alt="Linux Motion and Light panel with Shuffle effect choices and separate speed and strength controls" loading="lazy" width="1980" height="1400">
-      <figcaption class="cap"><strong>Motion &amp; Light.</strong> Choose one frame effect or curate the Shuffle list. Tune motion, edge lighting, and hue shifts independently.</figcaption>
+      <img src="img/studio-sync.png" alt="Sync workspace with a waveform, the selected word “face”, its start and end times, and the state of each analysis stage" loading="lazy" width="1232" height="792">
+      <figcaption class="cap"><strong>Sync.</strong> Correct a word by dragging it on the waveform or typing its times. The side panel says which analysis stages ran.</figcaption>
     </figure>
     <figure class="shot">
-      <img src="img/linux-face.png" alt="Linux Face Editor previewing an LED visor over demo artwork, with appearance and advanced shape tabs" loading="lazy" width="1580" height="1280">
-      <figcaption class="cap"><strong>Face editor.</strong> Preview placement and style, adjust the shapes, and save an expression.</figcaption>
+      <img src="img/studio-character.png" alt="Character controls with a glowing orange LED face on black, mouth open, above the lyric line" loading="lazy" width="1232" height="792">
+      <figcaption class="cap"><strong>Character.</strong> An optional protogen face sings along, drawn smooth or as an LED matrix, flat or on a curved visor.</figcaption>
     </figure>
     <figure class="shot">
-      <img src="img/linux-stats.png" alt="Linux Stats panel showing selected effects, effects in exports, and a saved render preset" loading="lazy" width="1440" height="1280">
-      <figcaption class="cap"><strong>Stats.</strong> See which effects appeared in completed exports and save favourite render looks as presets.</figcaption>
+      <img src="img/studio-export.png" alt="Export workspace with renderer, destination and existing-file choices" loading="lazy" width="1232" height="792">
+      <figcaption class="cap"><strong>Export.</strong> Render one song or the whole queue on the graphics card, or with FFmpeg where that is not available. Stop and continue at any time.</figcaption>
     </figure>
   </div>
+  <p class="cap">Pictures of the Linux studio. The Mac and Windows studios have the same workspaces.</p>
 
-  <details class="studio-platform">
-  <summary>macOS studio screenshots</summary>
-  <figure class="shot">
-    <img src="img/ui-sync.png" alt="The Mac Sync workspace with a two-second waveform, an orange selected word, playback speeds and the Save and Next button" loading="lazy" width="2000" height="1280">
-    <figcaption class="cap">Sync lyrics against the waveform. Drag a word box, trim its edges, or type its times. Play at 0.5× or 1×. Selecting another word saves the edit and keeps your chosen zoom.</figcaption>
-  </figure>
-
-  <div class="studio-shots">
-    <figure class="shot">
-      <img src="img/ui-main.png" alt="The Files stage with three songs, artwork and lyric attachments, and individual Face toggles" loading="lazy" width="2200" height="1580">
-      <figcaption class="cap"><strong>Files.</strong> Drop in a folder, check matches for artwork and lyrics, and choose which songs get a face.</figcaption>
-    </figure>
-    <figure class="shot">
-      <img src="img/ui-look.png" alt="The Look stage with the selected song in a landscape preview and lyric typography and colour controls" loading="lazy" width="2200" height="1580">
-      <figcaption class="cap"><strong>Look.</strong> Choose typography, a palette and the output frame. Audition motion and light on the selected song.</figcaption>
-    </figure>
-    <figure class="shot">
-      <img src="img/ui-motion.png" alt="The Motion and Light tab showing effect audition, frame motion, edge lighting, hue and equaliser controls" loading="lazy" width="2200" height="1580">
-      <figcaption class="cap"><strong>Motion &amp; Light.</strong> Tune frame movement, edge lighting and hue shifts independently. The effects follow the beat and ease back in quiet sections.</figcaption>
-    </figure>
-    <figure class="shot">
-      <img src="img/ui-review.png" alt="The Review and Export stage showing the destination, song readiness and the numbered export action" loading="lazy" width="2200" height="1580">
-      <figcaption class="cap"><strong>Review &amp; Export.</strong> Check filenames and readiness, resolve existing-file conflicts, and resume unfinished exports after a stop.</figcaption>
-    </figure>
-    <figure class="shot">
-      <img src="img/ui-face.png" alt="The Face editor previewing a blue visor over song artwork and lyrics, with expression and placement controls" loading="lazy" width="1120" height="1360">
-      <figcaption class="cap"><strong>Face editor.</strong> Check position and size over the artwork, dial in the shape, and save it as a preset.</figcaption>
-    </figure>
-    <figure class="shot">
-      <img src="img/ui-settings.png" alt="Render Settings showing the automatic transcription engine, FFmpeg and vocal separation availability" loading="lazy" width="1040" height="1000">
-      <figcaption class="cap"><strong>Settings.</strong> See which local tools are available. Reuse an existing transcript or process the song with an installed engine.</figcaption>
-    </figure>
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th>Studio</th><th>Built with</th><th>Status</th></tr></thead>
+    <tbody>
+      <tr><td>macOS 14 or later</td><td>SwiftUI, Metal</td><td><span class="pill found">Tested most</span> on Apple silicon</td></tr>
+      <tr><td>Linux</td><td>GTK 4, Vulkan</td><td><span class="pill pub">Tested</span> in virtual machines, not yet on a physical graphics card</td></tr>
+      <tr><td>Windows</td><td>WPF, Direct3D 12 or Vulkan</td><td><span class="pill prov">New</span> tested automatically on Windows with software graphics, not yet used by hand</td></tr>
+    </tbody>
+  </table>
   </div>
-  </details>
+  <p>The three windows share one engine written in Swift, so a project saved on one system opens on another with the same words, timing and look. <a href="https://github.com/snepssen/protoke/blob/main/research/e35/PARITY.md">What works where, in detail</a>.</p>

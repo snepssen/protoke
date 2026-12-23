@@ -1,6 +1,6 @@
-  <p class="lede">Use Python 3.10+ and FFmpeg with libass subtitle support. Install Swift 6 for macOS or Linux, or the .NET 10 SDK for Windows. The Mac app runs on macOS 14 or later, and the Linux app uses GTK 4.4 or later and GStreamer.</p>
+  <p class="lede">For now, Protoke is built from source. The desktop studios do not need Python. You need Swift 6 and FFmpeg with libass, plus GTK 4.4, GStreamer and Rust on Linux, or Rust and the .NET 10 SDK on Windows.</p>
 
-  <p>For published portable packages, see <a href="https://github.com/snepssen/protoke/releases">GitHub Releases</a>. See the <a href="https://github.com/snepssen/protoke/blob/main/docs/build-and-release.md">source build and release guide</a> for platform prerequisites and packaging commands.</p>
+  <p>Packages will appear under <a href="https://github.com/snepssen/protoke/releases">GitHub Releases</a>. The <a href="https://github.com/snepssen/protoke/blob/main/docs/build-and-release.md">build guide</a> lists what each system needs.</p>
 
   <div class="install">
     <div class="cmd">
@@ -23,29 +23,26 @@ cd protoke
     </div>
   </div>
 
-  <p>On Linux, <code>./start.sh</code> opens the local web studio. The native launcher builds the GTK app from the checkout. <a href="https://github.com/snepssen/protoke/blob/main/linux/README.md">Linux setup and package names</a>.</p>
-  <p>On Mac, <code>Start Protoke.command</code> also builds and opens the app. Use Homebrew's <code>ffmpeg-full</code> for libass support. Run <code>./start.sh --browser</code> to use the web studio on Mac.</p>
-  <p>On Windows, run <code>.\setup.bat</code> first if you need to install the render dependencies and transcription engine. Run <code>.\start.bat</code> for the local web studio. <a href="https://github.com/snepssen/protoke/blob/main/windows/README.md">Windows setup and workflow</a>.</p>
-  <p>The launcher checks for missing tools. Add <code>--with-separation</code> to <code>setup.sh</code> or <code>setup.bat</code> to install vocal separation. Existing timed JSON files can take the place of transcription.</p>
+  <p>Recognition runs on ONNX Runtime, which a build includes when you name the library: see the setup pages for <a href="https://github.com/snepssen/protoke/blob/main/linux/README.md">Linux</a>, <a href="https://github.com/snepssen/protoke/blob/main/windows/README.md">Windows</a> and <a href="https://github.com/snepssen/protoke/blob/main/README.md#macos">macOS</a>. Without it, Protoke still opens saved projects and songs with timed lyrics.</p>
+  <p>The browser studio and the command line remain, and use Python 3.10 or later. Run <code>./start.sh --browser</code>, or <code>.\start.bat</code> on Windows.</p>
 
   <div class="tablewrap">
   <table>
-    <thead><tr><th>Engine</th><th>Where it runs</th><th>Needed for</th><th>Status</th></tr></thead>
+    <thead><tr><th>Model</th><th>What it does</th><th>Download</th></tr></thead>
     <tbody>
-      <tr><td class="mono">onnx-parakeet</td><td>Windows, Linux, macOS · x86 and Arm</td><td>Transcription</td><td><span class="pill found">Default</span></td></tr>
-      <tr><td class="mono">mlx-parakeet</td><td>Apple silicon</td><td>Transcription, faster</td><td><span class="pill pub">Optional</span></td></tr>
-      <tr><td class="mono">faster-whisper</td><td>Anywhere</td><td>Fallback model family</td><td><span class="pill prov">Optional</span></td></tr>
-      <tr><td class="mono">macwhisper</td><td>macOS</td><td>Transcription via MacWhisper Pro</td><td><span class="pill prov">Optional</span></td></tr>
-      <tr><td class="mono">audio-separator</td><td>Anywhere</td><td>Wordless singing — yodels, held notes</td><td><span class="pill prov">Optional · ~1 GB</span></td></tr>
+      <tr><td>Parakeet</td><td>Writes down the words. On Apple silicon it runs on the graphics chip through MLX, elsewhere through ONNX Runtime</td><td><span class="pill found">Needed without timed lyrics</span></td></tr>
+      <tr><td>Music lyrics</td><td>Places words more precisely in singing, and finds sounds that are not words</td><td><span class="pill pub">Optional</span></td></tr>
+      <tr><td>Phonemes</td><td>Highlights the sounds inside a word. Also needs eSpeak NG</td><td><span class="pill pub">Optional</span></td></tr>
+      <tr><td>Vocal separation</td><td>Lifts the voice out of the mix. Your own stems work too</td><td><span class="pill pub">Optional</span></td></tr>
     </tbody>
   </table>
   </div>
-  <p class="cap">Protoke uses the best available transcription engine in Automatic mode. The ONNX Parakeet model supports all three desktop platforms and downloads on first use.</p>
+  <p class="cap">You choose the downloads in Settings, and every file is checked. After that, everything runs on your computer without a connection.</p>
 
   <div class="grid">
     <div class="card">
       <h3>Source</h3>
-      <div class="meta">MIT · Python 3.10+</div>
+      <div class="meta">MIT · Swift, Rust, C# and Python</div>
       <p>The whole thing, including the tests and the release check that has to pass before anything ships.</p>
       <div class="get"><a href="https://github.com/snepssen/protoke">github.com/snepssen/protoke →</a></div>
     </div>

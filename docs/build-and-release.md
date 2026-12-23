@@ -1,17 +1,17 @@
 # Build and release Protoke
 
-The Mac, Linux and Windows applications are native and contain no Python. The Windows application compiles in part and has not run on Windows yet. All of them use FFmpeg. The browser studio and command-line renderer use the Python service.
+The Mac, Linux and Windows applications are native and contain no Python. The Windows application is tested on GitHub's hosted machines and has not been used by hand yet. All of them use FFmpeg. The browser studio and command-line renderer use the Python service.
 
 ## Platform capabilities
 
 | Capability | macOS Apple silicon | macOS Intel | Windows x64 | Linux x64 |
 | --- | --- | --- | --- | --- |
 | Desktop UI | SwiftUI, macOS 14+ | SwiftUI, macOS 14+ | WPF, .NET 10 Desktop Runtime | GTK 4 with GStreamer, built on Ubuntu 24.04 |
-| Studio, FFmpeg rendering and existing projects | Native | Native, not run | Implemented | Implemented |
-| Shared Swift core | Native | Native | Written, reached through `protoke.exe` | Native through the GTK client |
-| Release artifact | ZIP with app bundle | ZIP with app bundle | ZIP with the .NET and Swift runtimes, not built yet | Portable tar.gz with statically linked Swift runtime |
+| Studio, FFmpeg rendering and existing projects | Native | Native, hosted tests | Native, hosted tests | Native, hosted tests |
+| Shared Swift core | Native | Native | Native, reached through `protoke.exe` | Native through the GTK client |
+| Release artifact | ZIP with app bundle | ZIP with app bundle | ZIP with the .NET and Swift runtimes and libass | Portable tar.gz with statically linked Swift runtime |
 | CPU ONNX fixture | Comprehensive CI | Comprehensive CI | Comprehensive CI | Comprehensive CI |
-| Optional recognition | MLX, ONNX Parakeet or MacWhisper | ONNX Parakeet or MacWhisper | ONNX Parakeet, not run | ONNX Parakeet |
+| Optional recognition | MLX, ONNX Parakeet or MacWhisper | ONNX Parakeet or MacWhisper | ONNX Parakeet, not tried yet | ONNX Parakeet |
 
 Native Core ML and native IPA ONNX alignment are experimental in the phonetic integration source. Core ML requires a compatible Mac model. Regular packages omit the optional native ONNX binary dependency. Windows ARM64 and Linux ARM64 have no native package or startup verification in this matrix. Intel macOS uses a real x64 runner. The matrix tests the host OS versions named below. It does not certify older OS releases, GPU acceleration, Linux distributions beyond the stated baseline, or real-world recognition quality.
 
@@ -38,11 +38,15 @@ Install Swift 6.2.4, Rust 1.91.1, the .NET SDK pinned in [global.json](../global
 
 ```powershell
 $env:PROTOKE_ONNX_LIBRARY = python scripts/fetch_runtime.py windows-x64 onnx
+C:\msys64\usr\bin\pacman.exe -Sy --needed mingw-w64-ucrt-x86_64-libass
+python scripts/windows_libass.py libass
+$env:PROTOKE_LIBASS_FOLDER = "$PWD\libass"
+$env:PATH += ";$PWD\libass"
 .\windows\start.bat
 python scripts/release.py build windows-x64 dist/release
 ```
 
-The ZIP carries Protoke's tools, ONNX Runtime and the Swift and .NET runtimes. It needs FFmpeg, and no Python. This recipe has not run on Windows yet. Windows and Linux archives hold the licence of every Rust crate, so the build needs `cargo` even when `PROTOKE_PORTABLE_BINARY` names a finished renderer.
+The ZIP carries Protoke's tools, ONNX Runtime, libass from [MSYS2](https://www.msys2.org) and the Swift and .NET runtimes. It needs FFmpeg, and no Python. Windows and Linux archives hold the licence of every Rust crate, so the build needs `cargo` even when `PROTOKE_PORTABLE_BINARY` names a finished renderer.
 
 ### Linux
 

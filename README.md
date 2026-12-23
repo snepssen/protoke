@@ -6,15 +6,22 @@ Turn audio and artwork into karaoke or narration videos with word-by-word
 lyrics, a beat-reactive equaliser, or an animated protogen visor.
 Render in 1920 × 1080 landscape or 1080 × 1920 portrait.
 
-The macOS studio can preview and hardware-export karaoke, ambient looks, and
-videos driven by musical stems. [Musical automation guide](docs/musical-automation.md) ·
-[Native rendering guide](docs/native-rendering.md) · [Windows and Linux GPU rendering](docs/portable-rendering.md)
+Protoke runs on your own computer. It separates the voice, recognises the words,
+times each one and arranges the video, and you can correct or restyle all of it.
+The studios for macOS (SwiftUI), Linux (GTK) and Windows (WPF) share one native
+engine and need no Python. A browser studio and a command-line renderer, written
+in Python, run on all three as well.
 
-Protoke runs locally. The native studios use SwiftUI on macOS, GTK on Linux,
-and WPF on Windows. The local web studio and command-line renderer also run
-on all three platforms.
+![Protoke's studio with a night landscape and a lyric line in the preview, and the Auto Director controls beside it](docs/img/studio-direction.png)
 
-![Protoke’s Linux lyric editor showing a selected word on a two-second waveform timeline with 0.5× and 1× playback controls](docs/img/linux-sync.png)
+| Studio | Status |
+| --- | --- |
+| macOS 14 or later | The most tested one, on Apple silicon |
+| Linux | Tested in virtual machines, on Intel/AMD and ARM. Not yet tried on a physical graphics card |
+| Windows | Opens, edits, previews and exports projects on a hosted Windows machine with software graphics. Nobody has used its window by hand yet |
+
+[What works where](research/e35/PARITY.md) · [Musical automation](docs/musical-automation.md) ·
+[Rendering on Mac](docs/native-rendering.md) · [Rendering on Windows and Linux](docs/portable-rendering.md)
 
 [Explore the studio workflow and screenshots](https://snepssen.github.io/protoke/#app).
 
@@ -36,8 +43,8 @@ whatever is missing before the app opens, and the default answer is yes.
 It never runs `sudo`: on apt, dnf and pacman it prints the ffmpeg command for
 you to run. `python3 bootstrap.py` asks again at any time.
 
-The renderer uses FFmpeg and Python. Transcription and vocal separation
-engines are optional when you provide the prepared assets they produce.
+Transcription and vocal separation engines are optional when you provide the
+prepared assets they produce.
 
 ## Setup
 
@@ -64,11 +71,8 @@ Install the native build dependencies, then run this command from the checkout.
 ./linux/start.sh
 ```
 
-In **Sync**, drag or trim word boxes on the waveform with 0.5× or 1× playback.
-Changing words saves the edit and keeps the selected zoom. **Look** includes
-seasonal themes, individual effects, Shuffle, and separate motion, light, and
-hue controls. Open **Face & Audio** to edit the visor, or **Stats** to see
-which effects appeared in completed exports and save render looks as presets.
+The window has four workspaces around one preview: **Media**, **Sync**,
+**Studio** and **Export**. Models are downloaded from **Settings**.
 [Linux setup and package names](linux/README.md).
 
 ### macOS
@@ -82,11 +86,10 @@ toolchain. To rebuild with dependencies already installed, run:
 ./macos/build.sh --open
 ```
 
-The Mac studio covers file selection, video styling, lyric recognition and
-export. Add a song, optionally include written lyrics or artwork, then select
-**Recognise Lyrics** in Files. Sync opens with a playable timeline. Review
-and manual changes are optional before exporting. The Mac app does
-all of this itself, without Python, and uses FFmpeg for sound and Compatibility exports.
+Add a song in **Media**, with artwork, lyrics or stems if you have them, and
+select **Prepare**. Correct words in **Sync** if needed, choose the look in
+**Studio** and render in **Export**. The app does all of this itself, without
+Python, and uses FFmpeg for sound and Compatibility exports.
 
 [Recognition, optional local acoustic model and export workflow](docs/recognise-lyrics.md).
 Build with `PROTOKE_ONNX_LIBRARY` naming the library that `macos/onnxruntime-library.sh`
@@ -97,8 +100,7 @@ checkout of that release already on this Mac when it names one (with `swift-nume
 
 ### Windows
 
-The Windows studio has the same workspaces as the Mac and Linux studios and does
-not use Python. It has been compiled and has not been opened on Windows yet. With
+The Windows studio has the same workspaces as the Mac and Linux studios. With
 Swift 6.2, Rust 1.91, the .NET 10 SDK and FFmpeg installed, run this from the checkout.
 
 ```bat
@@ -130,8 +132,8 @@ beside the landscape render.
 
 ## Transcription engines
 
-The tool has no built-in transcriber. `transcribe.probe()` reports which
-engines are installed. **Settings** shows which engine **Automatic** will use
+This section is about the browser studio and the command line. The desktop studios
+bring their own recognisers. `transcribe.probe()` reports which engines are installed. **Settings** shows which engine **Automatic** will use
 on your machine. Existing transcripts can be reused on any platform.
 
 | Engine | `--engine` | Platforms | Install |
@@ -440,33 +442,25 @@ face in place of the equaliser.
 used looks. Save a look as a named preset and apply it to a new render.
 Only completed exports count toward the statistics.
 
-## Mac studio workflow
+## Studio workflow
 
-1. **Files** accepts audio files and folders by drag and drop. Check each
-   song's artwork and lyric sheet, choose where exports will go, and enable
-   Face for the songs that need it.
-2. **Look** sets fonts, seasonal palettes, output format, equaliser, vocal
-   separation and motion. The preview uses the selected song and frame
-   shape. **Audition Effects** renders a short clip. Apply saved render
-   presets from Look or save frequently used looks from **Stats**.
-3. **Process** reuses a saved transcript or runs the selected engine, then
-   matches the lyric sheet and analyses the audio. **Stop Processing** stops
-   preparation. Resume or retry unfinished songs from Review.
-4. **Sync** puts waveform, playhead and words on one timeline. Play at **0.5×**
-   or **1×**. Drag a word to move it, trim either edge, or type the timestamps.
-   Selecting another word saves changes and recentres at your chosen zoom.
-   **Save & Next** and **Leave Untimed** record decisions in `<song>.sync.json`
-   beside the audio. **Render Preview** checks a short video before export.
-5. **Review & Export** shows each destination and track status. Resolve
-   existing-video conflicts with **Keep Both**, **Replace** or **Skip**.
-   Stop and resume export within the queue. Completed videos count toward
-   Stats.
+The composition preview and its transport stay in place in every workspace.
 
-The local web studio follows the same Files, Look, Sync and Review stages.
-Its timing editor uses a waveform and word ruler.
+1. **Media** accepts songs, folders and saved projects. Check each song's artwork,
+   lyrics and stems. **Prepare** separates the voice, recognises and times the
+   words, and analyses music and artwork. Finished stages are kept, so preparing
+   again only repeats what changed.
+2. **Sync** puts waveform, playhead and words on one timeline. Drag a word, trim
+   an edge or type its times. The side panel lists uncertain words, and says
+   which analysis stages ran and which did not.
+3. **Studio** sets the look: composition, lyrics, Auto Director, character and
+   effects. Changes show in the preview and never repeat the analysis. Each song
+   keeps its own look.
+4. **Export** renders the queue. Existing videos are only replaced after you
+   choose so. Stop and continue at any time, or save everything as a portable
+   project that opens on another computer.
 
-[Queue](docs/img/ui-main.png) · [Look](docs/img/ui-look.png) ·
-[Face editor](docs/img/ui-face.png) · [Review & Export](docs/img/ui-review.png)
+The browser studio follows the older Files, Look, Sync and Review stages.
 
 ## Correct lyrics
 
