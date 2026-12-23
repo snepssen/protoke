@@ -10,6 +10,8 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
+import time
 
 from workshop.programs import IS_LINUX, IS_MACOS, IS_WINDOWS  # noqa: F401
 from workshop.programs import exe as _exe, no_console as _no_console
@@ -275,3 +277,30 @@ def cache_dir(name="protoke"):
         base = (os.environ.get("XDG_CACHE_HOME")
                 or os.path.expanduser("~/.cache"))
     return os.path.join(base, name)
+
+
+def wait_for_input(poll=0.25):
+    """Return once standard input has something to read or its other end is closed.
+
+    A plain read waits inside Windows, and until it returns, loading a library that looks at
+    standard input, as NumPy's do, waits as well and takes the whole process with it.
+    So a pipe on Windows is looked at now and then instead.
+    """
+    if os.name == "nt":
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        broken_pipe = 109
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.PeekNamedPipe.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, ctypes.c_void_p,
+                                         ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p]
+        handle, waiting = msvcrt.get_osfhandle(sys.stdin.fileno()), wintypes.DWORD()
+        while kernel.PeekNamedPipe(handle, None, 0, None, ctypes.byref(waiting), None):
+            if waiting.value:
+                return
+            time.sleep(poll)
+        if ctypes.get_last_error() == broken_pipe:
+            return
+        # Not a pipe, such as a console: read it.
+    sys.stdin.buffer.read(1)

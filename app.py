@@ -3503,7 +3503,7 @@ def serve_native(ready_path):
         })
 
         def watch_parent():
-            sys.stdin.buffer.read(1)
+            platform_support.wait_for_input()
             with JOBS_LOCK:
                 for job in JOBS.values():
                     if job.get("status") == "running" and job.get("_cancel") is not None:
