@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import socket
 import sys
+import threading
 
 
 def require_loopback(host):
@@ -32,7 +33,17 @@ sys.addaudithook(audit)
 # macOS Foundation can pick its per-user temporary directory despite TMPDIR.
 # Report the path passed by the actual frontend to this specific test process.
 if "--native-service" in sys.argv:
-    faulthandler.dump_traceback_later(12)
+    ready = Path(sys.argv[sys.argv.index("--native-service") + 1])
+
+    def report_a_stuck_start():
+        # Not dump_traceback_later: it reads the other threads while they run,
+        # and on Windows the service stopped answering in the middle of that.
+        if not ready.is_file():
+            faulthandler.dump_traceback(all_threads=True)
+
+    timer = threading.Timer(12, report_a_stuck_start)
+    timer.daemon = True
+    timer.start()
     if pointer := os.environ.get("PROTOKE_CI_READY_POINTER"):
         marker = Path(pointer)
         temporary = marker.with_suffix(".tmp")
