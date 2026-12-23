@@ -137,6 +137,12 @@ jobs:
         if: runner.os != 'Linux' || inputs.comprehensive
         shell: bash
         run: |
+          # Fetching the packages can fail on the server's side. Try that part again, never the tests.
+          for wait in 15 60 0; do
+            swift package --package-path macos resolve && break
+            [ "$wait" = 0 ] && exit 1
+            sleep "$wait"
+          done
           # One after another: beside others, tests that watch the clock starve on a small machine.
           swift test --package-path macos --no-parallel --skip VoiceSeparatorTests
           swift test --package-path macos --filter VoiceSeparatorTests
