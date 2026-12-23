@@ -5,6 +5,7 @@ Protoke source and the shared Workshop helpers included in this archive are MIT-
 | Component | Role and packaging policy |
 | --- | --- |
 | FFmpeg, FFprobe, libass and libx264 | The host supplies these programs and libraries, unless a Mac app was built with `PROTOKE_MEDIA_TOOLS`. Such an app carries them with their licence texts in `Contents/Resources/Licenses/Media`, and its FFmpeg is covered by the GPL. The build configuration determines the FFmpeg licence and obligations. Common full builds enable GPL components. [FFmpeg legal information](https://ffmpeg.org/legal.html) · [libass](https://github.com/libass/libass/blob/master/COPYING) |
+| libass on Windows | The Windows ZIP carries libass (ISC) and the libraries it needs, built by [MSYS2](https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-libass), as separate files. Some of them are under the LGPL. `Licenses/libass` lists every part with its version and licence texts. |
 | Swift, Foundation and Apple platform frameworks | The Mac app uses the host Swift and Apple frameworks. The Linux app statically links the Swift runtime and includes its licence. [Swift licence](https://www.swift.org/LICENSE.txt) |
 | GTK 4, GStreamer and libcurl | The Linux host supplies these libraries and its playback plugins. [curl licence](https://curl.se/docs/copyright.html) [GTK](https://gitlab.gnome.org/GNOME/gtk/-/blob/main/COPYING) · [GStreamer](https://gstreamer.freedesktop.org/documentation/frequently-asked-questions/licensing.html) |
 | Microsoft .NET and Windows Desktop Runtime | The Windows ZIP carries the .NET 10 Desktop Runtime (MIT) and the Swift runtime libraries (Apache 2.0 with runtime exception). Microsoft's notices are in `Licenses/dotnet`. [Runtime notices](https://github.com/dotnet/runtime/blob/main/THIRD-PARTY-NOTICES.TXT) |
@@ -25,5 +26,5 @@ The machine-readable release inventory lists bundled software. Tool versions des
 Windows and Linux archives include a Rust executable built from the pinned
 `PORTABLE-CARGO.lock`. The wgpu stack uses MIT or Apache 2.0 licensing. The
 package SBOM lists every crate inside the program with its licence, and
-`Licenses/rust` holds the licence texts. The GPU driver and libass are system
-dependencies.
+`Licenses/rust` holds the licence texts. The GPU driver is a system
+dependency, and on Linux so is libass.

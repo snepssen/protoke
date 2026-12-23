@@ -30,7 +30,7 @@ ONNX_RUNTIME = "1.24.2"
 TARGETS = {
     "macos-arm64": ("Protoke.app/Contents/MacOS/ProtokeMac", "Protoke.app/Contents/Resources/build-info.json"),
     "macos-x64": ("Protoke.app/Contents/MacOS/ProtokeMac", "Protoke.app/Contents/Resources/build-info.json"),
-    "windows-x64": ("App/Protoke.Windows.exe", "App/protoke.exe", "App/protokealign.exe", "App/protoke-render.exe", "App/swiftCore.dll", "App/Foundation.dll",
+    "windows-x64": ("App/Protoke.Windows.exe", "App/protoke.exe", "App/protokealign.exe", "App/protoke-render.exe", "App/swiftCore.dll", "App/Foundation.dll", "App/libass-9.dll", "Licenses/libass/libass.json",
                     "App/build-info.json", "lib/onnxruntime.dll", "Licenses/onnxruntime/LICENSE", "Licenses/onnxruntime/ThirdPartyNotices.txt",
                     "Licenses/dotnet/LICENSE.txt", "Licenses/dotnet/ThirdPartyNotices.txt", "SWIFT-LICENSE.txt", "Run-Protoke.cmd"),
     **{target: ("App/ProtokeGTK", "App/protoke", "App/protokealign", "App/protoke-render", "App/build-info.json", "lib/libonnxruntime.so",
@@ -244,6 +244,7 @@ def windows(stage, target):
         if not (app / part.name).exists():
             shutil.copy2(part, app / part.name)
     bundle_portable_renderer(stage)
+    bundle_libass(stage)
     bundle_onnx(stage, stage / "lib/onnxruntime.dll", app / "protoke.exe")
     dotnet_notices(stage)
     write_json(app / "build-info.json", {"version": version(), "commit": get_revision(), "variant": target})
@@ -257,6 +258,19 @@ def windows(stage, target):
         run("signtool", "verify", "/pa", *own)
     tools = run("swift", "--version", capture=True) + "\n.NET " + run("dotnet", "--version", capture=True)
     return "authenticode" if thumbprint else "unsigned", tools, {}
+
+
+def bundle_libass(stage):
+    """What draws the lyrics on the graphics card, from scripts/windows_libass.py. Windows itself has none."""
+    folder = os.getenv("PROTOKE_LIBASS_FOLDER")
+    if not folder or not (Path(folder) / "libass-9.dll").is_file():
+        raise ValueError("Set PROTOKE_LIBASS_FOLDER to the folder that scripts/windows_libass.py filled.")
+    for part in sorted(Path(folder).glob("*.dll")):
+        if (stage / "App" / part.name).exists():
+            raise ValueError(f"Two libraries are called {part.name}.")
+        shutil.copyfile(part, stage / "App" / part.name)
+    shutil.copytree(Path(folder) / "Licenses", stage / "Licenses/libass")
+    shutil.copyfile(Path(folder) / "libass.json", stage / "Licenses/libass/libass.json")
 
 
 def bundle_onnx(stage, place, tool):
@@ -330,6 +344,9 @@ def shell_notices(stage, target, signature, tools, facts):
         # FFmpeg with x264 is GPL software: whoever passes this archive on must offer its source.
         bundled.extend(library(part, "see Resources/Licenses/Media", number)
                        for part, number in json.loads(tools_inside.read_text())["parts"].items())
+    if (drawing := stage / "Licenses/libass/libass.json").is_file():
+        bundled.extend({"type": "library", "name": part, "version": number, "licenses": [{"license": {"name": "see Licenses/libass"}}]}
+                       for part, number in json.loads(drawing.read_text(encoding="utf-8"))["parts"].items())
     if (contents / "MacOS/protokehear").is_file():
         bundled.extend([library("MLX Swift", "MIT", "0.32.3"), library("MLX", "MIT"), library("MLX C", "MIT"),
                         library("fmt", "MIT"), library("JSON for Modern C++", "MIT"), library("metal-cpp", "Apache-2.0"),
@@ -344,7 +361,8 @@ def shell_notices(stage, target, signature, tools, facts):
     if (contents / "Resources/media-tools.json").is_file():
         build["externalRuntime"] = ["eSpeak NG (optional: sounds inside words)"]
     if target.startswith(("windows", "linux")):
-        build["externalRuntime"].append("Optional GPU path: system libass, graphics loader and a supported driver")
+        build["externalRuntime"].append("GPU path: a graphics driver" if target.startswith("windows") else
+                                        "GPU path: system libass, graphics loader and a supported driver")
         bundled.extend(crate_notices(stage, target))
     if target.startswith("linux"):
         build["externalRuntime"].extend(["GTK >=4.4", "GStreamer 1.0 and playback plugins", "libcurl"])

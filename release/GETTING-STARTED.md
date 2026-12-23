@@ -15,14 +15,12 @@ Install optional models only when you need them. Source builds and troubleshooti
 
 ## Windows and Linux GPU rendering
 
-The archive launches with its bundled compositor. Install libass and a
-supported Vulkan or Direct3D 12 driver to use it. On Windows, set
-`PROTOKE_LIBASS` to an absolute path to the compatible libass DLL if the
-renderer cannot find it. Libraries accompanying that DLL belong in the same
-directory. Linux uses system libass and the Vulkan loader.
+The archive launches with its bundled compositor, which needs a Vulkan or
+Direct3D 12 driver. On Linux, also install libass and the Vulkan loader. The
+Windows archive brings libass.
 
-Open **Look → Music** to choose a renderer and music preset. The Sync preview
-plays a short rendered proof. Changing a prepared modulation route updates
+Choose a renderer in **Export** and a music preset in **Studio**. The preview
+shows the same composition. Changing a prepared modulation route updates
 the next proof and export. Use **Save with Song** to retain the edit. The
 prepared recipe uses the same timing and effect values on each operating
 system. FFmpeg stays available for compatibility export and portable encoding.

@@ -70,6 +70,14 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 10
         run: choco install ffmpeg --version=7.1.1 --yes --no-progress
+      - name: libass for Windows
+        if: runner.os == 'Windows'
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          /c/msys64/usr/bin/pacman.exe -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-libass
+          python scripts/windows_libass.py "$RUNNER_TEMP/protoke-libass"
+          echo "PROTOKE_LIBASS_FOLDER=$RUNNER_TEMP/protoke-libass" >> "$GITHUB_ENV"
       - name: macOS media dependencies
         if: runner.os == 'macOS'
         timeout-minutes: 6
@@ -177,6 +185,7 @@ jobs:
           tools="$RUNNER_TEMP/protoke-tools"
           mkdir -p "$tools"
           cp "$(cygpath -u "$(swift build --package-path macos -c release --show-bin-path)")/protoke.exe" "$PROTOKE_PORTABLE_BINARY" "$tools/"
+          cp "$PROTOKE_LIBASS_FOLDER"/*.dll "$tools/"
           python scripts/serve_check.py "$tools/protoke.exe"
           python scripts/check_portable_studio.py --author "$RUNNER_TEMP/protoke-portable-project"
           PROTOKE_GPU_SOFTWARE=1 dotnet run --project windows/Protoke.Check -c Release -- "$tools/protoke.exe" \
