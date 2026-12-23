@@ -1,3 +1,4 @@
+#if canImport(Vision)
 import CoreGraphics
 import CoreImage
 import Foundation
@@ -35,22 +36,28 @@ enum ArtworkCommand {
         let width = cg.width, height = cg.height
         let handler = VNImageRequestHandler(cgImage: cg, options: [:])
         var result: [String: Any] = ["width": width, "height": height]
+        func publish() throws {
+            let data = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
+            try data.write(to: report, options: .atomic)
+        }
         var instances = 0
         if #available(macOS 14.0, *) {
             let request = VNGenerateForegroundInstanceMaskRequest()
-            try handler.perform([request])
-            if let observation = request.results?.first, !observation.allInstances.isEmpty {
+            if (try? handler.perform([request])) != nil,
+               let observation = request.results?.first, !observation.allInstances.isEmpty,
+               let buffer = try? observation.generateScaledMaskForImage(forInstances: observation.allInstances, from: handler),
+               (try? writeMask(buffer, to: mask, width: width, height: height)) != nil {
                 instances = observation.allInstances.count
-                let buffer = try observation.generateScaledMaskForImage(forInstances: observation.allInstances, from: handler)
-                try writeMask(buffer, to: mask, width: width, height: height)
                 result["method"] = "Vision foreground instance mask"
             }
         }
         result["instances"] = instances
         if instances == 0 { result["method"] = "none" }
+        try publish()
         let faces = VNDetectFaceRectanglesRequest()
         let saliency = VNGenerateAttentionBasedSaliencyImageRequest()
-        try handler.perform([faces, saliency])
+        _ = try? handler.perform([faces])
+        _ = try? handler.perform([saliency])
         result["faces"] = (faces.results ?? []).map { face in
             // Vision's origin is bottom-left; report top-left normalised rectangles
             let b = face.boundingBox
@@ -62,8 +69,27 @@ enum ArtworkCommand {
                 return [b.minX, 1 - b.maxY, b.width, b.height, Double(o.confidence)]
             }
         }
-        let data = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
-        try data.write(to: report, options: .atomic)
+        try publish()
+        // Store geometry only. Text recognition also locates decorative lines
+        // that the character detector cannot split reliably.
+        let boxes = VNDetectTextRectanglesRequest()
+        boxes.reportCharacterBoxes = true
+        let lines = VNRecognizeTextRequest()
+        lines.recognitionLevel = .accurate
+        if (try? handler.perform([boxes, lines])) != nil {
+            func polygon(_ rectangle: VNRectangleObservation) -> [[Double]] {
+                [rectangle.topLeft, rectangle.topRight, rectangle.bottomRight, rectangle.bottomLeft]
+                    .map { [Double($0.x), Double(1 - $0.y)] }
+            }
+            result["textPolygons"] = (lines.results ?? []).map { polygon($0) }
+                + (boxes.results ?? []).flatMap { observation in
+                    if let characters = observation.characterBoxes, !characters.isEmpty {
+                        return characters.map { polygon($0) }
+                    }
+                    return [polygon(observation)]
+                }
+        }
+        try publish()
     }
 
     static func writeMask(_ buffer: CVPixelBuffer, to url: URL, width: Int, height: Int) throws {
@@ -82,3 +108,16 @@ enum ArtworkCommand {
         }
     }
 }
+#else
+import ProtokeAcoustics
+
+/// Finding the subject of a picture needs Apple's Vision. Elsewhere the studio goes by colour contrast.
+enum ArtworkCommand {
+    static let usage = "protokealign artwork-mask runs on a Mac only."
+
+    static func handle(_ arguments: [String]) throws -> Bool {
+        guard arguments.first == "artwork-mask" else { return false }
+        throw PerformanceError.model(usage)
+    }
+}
+#endif

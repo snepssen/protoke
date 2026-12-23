@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 
+import implementations
 import party_motion
 import video_effects
 import visual_automation
@@ -208,10 +209,19 @@ def text_cues(words, duration):
 
 def recipe(profile, duration, cover, lyrics, face=None, equaliser=None, *, audio=None,
            fps=60, seed=17, stress=False, words=(), settings=None, evidence=None, analysis=None, direction=None):
-    if direction and (settings or {}).get("director"):
+    implementations.used("Composition", implementations.PYTHON)
+    settings = settings or {}
+    manually_driven = (settings.get("automationPreset","off") != "off" or bool(settings.get("automationRoutes"))
+                       or settings.get("visualMode") == "party")
+    configured_stage = bool(direction and direction["plan"].get("still"))
+    if direction and (settings.get("director") or configured_stage and not manually_driven):
         return directed_recipe(profile, duration, cover, lyrics, face, equaliser, direction,
                                audio=audio, fps=fps, words=words)
-    layers = [{"kind": "image", "asset": str(Path(cover).resolve())}]
+    if configured_stage:
+        import director
+        layers = director.stage_layers(direction["plan"]["layout"],cover,direction.get("artwork"))
+    else:
+        layers = [{"kind": "image", "asset": str(Path(cover).resolve())}]
     signals = []
     if stress:
         layers[0].update(values={"scale": 1.12, "blur": 3.2, "distortion": 1.8, "glow": 1.0},
@@ -285,14 +295,56 @@ def recipe(profile, duration, cover, lyrics, face=None, equaliser=None, *, audio
     return result
 
 
+# compile_plan uses the per-render lyric, face and equaliser files only to
+# decide whether their layers exist and to write their resolved paths. Each
+# preview writes them to a new folder, so the plan is compiled once with
+# stand-in paths and the real ones are filled in (a font or colour edit then
+# reuses the compiled camera, light and accent curves).
+# Resolved, because compiling resolves them too: on Windows that adds a drive.
+_STAND_INS = {name: str(Path(f"/__protoke-{name}__").resolve()) for name in ("lyrics", "face", "equaliser")}
+_COMPILED = {}
+
+
+def compiled_plan(direction, cover, lyrics, face, equaliser, duration):
+    """`director.compile_plan(...)` for this direction, reusing an identical earlier compilation."""
+    import copy
+    import director
+    import director_inputs
+    import native_director
+    given = {"lyrics": lyrics, "face": face, "equaliser": equaliser}
+    stand = {name: _STAND_INS[name] if path else None for name, path in given.items()}
+    cover = str(Path(cover).resolve()) if cover else None
+    def compile_now(paths):
+        given = dict(cover=cover, artwork=direction.get("artwork"), acoustic=direction.get("acoustic"),
+                     cache=direction["cache"], duration=duration, **paths)
+        answer = native_director.compile_plan(direction["plan"], direction["structure"], **given)
+        if direction["cache"]:                      # without it this is the plain composition, not a plan
+            implementations.choose("Director planning", answer)
+        return answer or director.compile_plan(direction["plan"], direction["structure"], **given)
+    try:
+        key = director_inputs.identity([direction["plan"], direction["structure"], cover, direction.get("artwork"),
+                                        direction.get("acoustic"), str(direction["cache"]), duration,
+                                        sorted(name for name, path in stand.items() if path)])
+    except (TypeError, ValueError):
+        return compile_now(given)
+    entry = _COMPILED.get(key)
+    if entry is None or not all(Path(layer["asset"]).is_file() for layer in entry[0]
+                                if layer.get("asset") and layer["asset"] not in _STAND_INS.values()):
+        entry = compile_now(stand)
+        _COMPILED.pop(next(iter(_COMPILED)), None) if len(_COMPILED) >= 4 else None
+        _COMPILED[key] = entry
+    real = {_STAND_INS[name]: str(Path(path).resolve()) for name, path in given.items() if path}
+    layers = copy.deepcopy(entry[0])
+    for layer in layers:
+        if layer.get("asset") in real:
+            layer["asset"] = real[layer["asset"]]
+    return layers, entry[1]
+
+
 def directed_recipe(profile, duration, cover, lyrics, face, equaliser, direction, *, audio=None, fps=60, words=()):
     """The creative director's scene plan compiled to recipe v1 (shared by preview and export)."""
-    import director
     plan = direction["plan"]
-    layers, signals = director.compile_plan(
-        plan, direction["structure"], cover=str(Path(cover).resolve()) if cover else None, lyrics=lyrics, face=face,
-        equaliser=equaliser, artwork=direction.get("artwork"), acoustic=direction.get("acoustic"),
-        cache=direction["cache"], duration=duration)
+    layers, signals = compiled_plan(direction, cover, lyrics, face, equaliser, duration)
     result = {"version": 1, "width": profile["width"], "height": profile["height"],
               "duration": round(duration * 1_000_000), "frameRate": {"numerator": fps, "denominator": 1},
               "seed": int(plan["seed"]) % 4_294_967_295, "layers": layers[-64:]}

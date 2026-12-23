@@ -1,48 +1,47 @@
 # Protoke on Linux
 
-Protoke’s native Linux studio uses GTK for its interface and file dialogs.
-It shares the Swift API client, lyric timing limits, and Python/FFmpeg
-render service with the macOS studio.
+The Linux studio is the same Swift core as the macOS app, in a GTK window.
+It prepares, edits, previews and exports songs without Python.
 
-Install a Swift 6 toolchain, Python 3.10 or later, and FFmpeg with libass
-support. On Debian and Ubuntu, install `pkg-config`, `libgtk-4-dev` (GTK 4.4
-or later), and `libgstreamer1.0-dev`. For in-app playback, install
-`gstreamer1.0-plugins-base` and `gstreamer1.0-plugins-good`.
+Install a Swift 6 toolchain and FFmpeg with libass support. On Debian and
+Ubuntu, install `pkg-config`, `libgtk-4-dev` (GTK 4.4 or later),
+`libgstreamer1.0-dev`, `gstreamer1.0-plugins-base` and
+`gstreamer1.0-plugins-good`. The live preview needs a Vulkan driver, and Rust
+to build its renderer.
 
-From the checkout:
+Recognition runs on ONNX Runtime. Download the pinned build once and name it
+when you start from the checkout. Release packages contain it.
 
 ```sh
+export PROTOKE_ONNX_LIBRARY="$(python3 scripts/fetch_runtime.py linux-x64 onnxruntime | tail -1)"
 ./linux/start.sh
 ```
 
-Pass audio filenames to add them on launch. Companion artwork, lyric sheets
-and existing transcripts are found beside the audio. The launcher prefers the
-checkout's `.venv` if it exists. Run `./setup.sh` if you need a transcription
-engine. `PROTOKE_PYTHON` can point at a different interpreter.
+Pass audio files, folders or saved projects to open them on launch. The models
+are downloaded from **Settings › Render Settings**. Sounds inside words also
+need `espeak-ng` from your distribution.
 
-## Native workflow
+## Workspaces
 
-- Add files or a folder, edit artwork and lyrics, choose the export folder,
-  and enable the face per song.
-- Choose lyric colours or a seasonal theme, randomise active lines and see
-  the matching equaliser swatches.
-- In **Motion & Light**, choose one frame effect or curate the Shuffle list.
-  Adjust speed and strength for frame motion, edge lighting and hue shifts,
-  choose automatic or manual BPM, and audition the effects. Extreme Strobe
-  is opt-in. Effect previews open in your desktop media handler.
-- Set format, typeface, lyric size, transcription engine and vocal separation.
-- In **Face & Audio**, open **Edit Face** to preview and tune the overlay,
-  choose an expression or LED matrix, and save your own expressions.
-  Enable the face for individual songs in **Files**.
-- Prepare the batch, then drag word boxes or trim their edges on the
-  waveform. Selecting another word saves the edit and recentres the timeline
-  at the chosen visible span. Audition at 0.5× or 1× and render a short proof.
-  The proof opens in your desktop's media handler.
-- Review destinations, resolve existing video conflicts, and export.
-  Stop a job, retry failed items, or resume unfinished work within the queue.
-- Open **Stats** to compare selected frame effects with effects that appeared
-  in completed exports. Save popular render looks as named presets and apply
-  them to an editable queue. Extreme Strobe requires a fresh opt-in after
-  applying a render preset.
+The preview and its transport stay in place while the workspace changes.
 
-The Linux web studio remains available with `./start.sh --browser`.
+- **Media:** the queue, artwork, lyrics and stems of each song, shared files,
+  and what preparation analyses. Drop files on the window to add them.
+- **Sync:** the performed timeline. Drag a word or its edges, or type its times.
+  Uncertain words, repetitions and the analysis stages are listed at the side.
+- **Studio:** Look, Direction, Character and Effects. Changes show in the
+  preview and never repeat the analysis.
+- **Export:** renderer, destination, existing files and results. Export again
+  after a failure, or save everything as a portable project.
+
+| Keys | Action |
+| --- | --- |
+| Space | Play or pause |
+| Ctrl+1 to Ctrl+4 | Media, Sync, Studio, Export |
+| Alt+Left, Alt+Right | Previous word, save and go to the next |
+| Alt+L | Play the selected word |
+| F11, Esc | Full-screen preview |
+| Ctrl+O, Ctrl+S | Add audio, save a portable project |
+
+The phonetic review editor is in the macOS app only. The browser studio
+remains available with `./start.sh --browser` and uses Python.

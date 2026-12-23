@@ -11,7 +11,8 @@ from __future__ import annotations
 import array
 import math
 import struct
-import subprocess
+
+import audio_decode
 
 
 SAMPLE_RATE = 16000
@@ -19,16 +20,12 @@ SAMPLE_RATE = 16000
 
 def decode_mono(audio_path, ffmpeg, sample_rate=SAMPLE_RATE, timeout=1800):
     """Return the whole track as a float32 ``array`` at ``sample_rate``."""
-    command = [ffmpeg, "-v", "error", "-i", audio_path,
-               "-ac", "1", "-ar", str(sample_rate), "-f", "f32le", "pipe:1"]
-    result = subprocess.run(command, capture_output=True, timeout=timeout)
-    if result.returncode != 0 or len(result.stdout) < 4:
-        tail = (result.stderr or b"").decode("utf-8", "replace")[-300:]
-        raise RuntimeError(
-            f"Could not decode {audio_path} for transcription. {tail}".strip())
+    try:
+        decoded = audio_decode.decode(audio_path, ffmpeg, sample_rate, timeout=timeout)
+    except audio_decode.DecodeError as exc:
+        raise RuntimeError(f"Could not decode {audio_path} for transcription. {exc}".strip()) from exc
     samples = array.array("f")
-    usable = len(result.stdout) - (len(result.stdout) % 4)
-    samples.frombytes(result.stdout[:usable])
+    samples.frombytes(decoded)
     return samples
 
 

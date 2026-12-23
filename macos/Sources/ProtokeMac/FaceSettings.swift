@@ -45,7 +45,25 @@ struct FaceSettings: View {
                         }
                         if style == "matrix" {
                             Stepper("LED columns · \(columns)", value: studio.integer("faceColumns", fallback: 80), in: 20...160)
+                            Picker("Visor surface", selection: studio.text("faceVisor")) {
+                                Text("Flat").tag("flat")
+                                Text("Curved Matrix").tag("curved")
+                            }
+                            if studio.settings["faceVisor"]?.text == "curved" {
+                                Text("Render Preview shows the curved Metal visor. Compatibility uses the flat face.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Toggle("Show visor shell",isOn:studio.visorFlag("showShell",fallback:false))
+                                if studio.settings["visorControls"]?.fields?["showShell"]?.flag == true {
+                                    AmountSlider(label:"Shell opacity",value:studio.visorDial("shell",fallback:0.58),range:0...1,percent:true)
+                                    AmountSlider(label:"Reflectivity",value:studio.visorDial("reflectivity",fallback:0.32),range:0...1,percent:true)
+                                }
+                                AmountSlider(label:"Muzzle depth",value:studio.visorDial("muzzleDepth",fallback:0.45),range:0.22...0.72,percent:true)
+                                AmountSlider(label:"Horizontal curvature",value:studio.visorDial("curvature",fallback:0.72),range:0.25...1,percent:true)
+                                AmountSlider(label:"Vertical curvature",value:studio.visorDial("verticalCurvature",fallback:0.66),range:0.25...1,percent:true)
+                            }
                         }
+                        Toggle("Follow acoustic events", isOn: studio.flag("faceSound"))
+                            .help("Use recognised vocal activity for articulation and LED light, and musical structure for movement when available. Lyric timings stay unchanged.")
                         Toggle("Glow", isOn: studio.flag("faceGlow"))
                         ColorPicker("Face colour", selection: Binding(get: { colour }, set: {
                             studio.settings["faceColor"] = .string($0.studioHex)
@@ -54,6 +72,28 @@ struct FaceSettings: View {
                         AmountSlider(label: "Size", value: studio.number("faceScale", fallback: 0.62), range: 0.2...1.1, percent: true)
                         AmountSlider(label: "Head motion", value: studio.number("faceMotion", fallback: 1), range: 0...2, suffix: "×")
                         AmountSlider(label: "Blink interval", value: studio.number("faceBlink", fallback: 5), range: 2...14, suffix: " s")
+                    }
+                    StudioCard(title:"Character performance") {
+                        option("Profile",key:"visorPerformance",catalogue:"visorProfiles")
+                        if studio.settings["visorPerformance"]?.text != "classic" {
+                            AmountSlider(label:"Eyes",value:studio.visorDial("eyes",fallback:0.70),range:0...1,percent:true)
+                            AmountSlider(label:"Articulation",value:studio.visorDial("articulation",fallback:0.55),range:0...1,percent:true)
+                            AmountSlider(label:"Expression",value:studio.visorDial("expression",fallback:0.70),range:0...1,percent:true)
+                            AmountSlider(label:"Rhythmic motion",value:studio.visorDial("rhythm",fallback:0.66),range:0...1,percent:true)
+                            AmountSlider(label:"Glow response",value:studio.visorDial("glow",fallback:0.72),range:0...1,percent:true)
+                            Toggle("Reduced motion",isOn:studio.visorFlag("reduceMotion",fallback:false))
+                            Toggle("Reduced flashing",isOn:studio.visorFlag("reduceFlashing",fallback:true))
+                            Toggle("Pitch colour",isOn:studio.visorFlag("hue",fallback:false))
+                            Button("Regenerate performance") { Task { await studio.regenerateVisor() } }
+                            Text("Seed \(Int(studio.settings["visorSeed"]?.number ?? 1729))").font(.caption).monospacedDigit()
+                            DisclosureGroup("Acoustic interpretations") {
+                                ForEach([("Low resonance","low resonance"),("Narrow tones","narrow tone"),
+                                         ("Frication","frication"),("Pitch-register response","register"),
+                                         ("Rhythmic pulses","pulses"),("Retrigger light accents","retrigger")],id:\.1) { entry in
+                                    Toggle(entry.0,isOn:studio.visorFlag(entry.1,fallback:true))
+                                }
+                            }
+                        }
                     }
                     DisclosureGroup("Advanced shape", isExpanded: $showShape) {
                         VStack(spacing: 12) {

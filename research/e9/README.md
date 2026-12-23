@@ -1,0 +1,32 @@
+# Protoke E9 · offline articulation lab
+
+This directory is experimental and independent of the production service. The reference build is in [config.json](config.json). See [protocol](protocol.md), [post-hoc comparisons](followup.md), [findings](REPORT.md) and [compact benchmark](benchmark.json).
+
+## Open the microscope
+
+From the SSD research directory, double-click **runs/e9/Open Spectral Microscope.command**. It starts a private loopback server and opens a tab. Close the Terminal process with Control-C when done. All assets and inference are local. The microscope uses the eight registered E3 songs, the frozen native word observations inside their annotated excerpts and the local research weights. No recognition job runs. The production app, project files and sources have no write path here.
+
+- Pick a song or jump to **Clocked**, **Tat**, **Scat** or **Choir**. Use the full-song slider, enter a sample, or step one sample with the arrow keys. Shift steps 10 ms. Zoom with + and −. The viewport covers 32 samples to 12 seconds. The display recomputes centred spectra, using up to 1,600 columns and local frequency maxima when the FFT has over 640 bins. Display hop, window samples and padded transform size are distinct. A 32-sample view is useful for PCM, not evidence that a phone can be resolved in 32 samples.
+- Space auditions from the cursor to the end of the visible window. Drag and press S to play just that span. Keys 1–3 switch sources. Playback speed uses Web Audio rate scaling and changes pitch. Select a comparison and choose **processed** to hear the additional lane. Original playback is mono for analysis. The browser audio device and latency are outside the sample-clock guarantee.
+- The upper and lower lead views share the same source. Select STFT or reassignment, log or linear axes, frequency limits, floor and contrast. Pitch and its integer multiples are YIN estimates. Envelope dots are possible resonances. Harmonics, harmonies and low-SNR estimates can mislead. The onset and release curves, scores, pause/retrigger/frication readout and word hypotheses always refer to the unprocessed lead. A ±30 ms shaded band is a review tolerance, not a statistical confidence interval. Blank spaces between word priors may still contain singing.
+- Drag, label and add a region. Set ± uncertainty per note, including zero for an exact edit. Both ends are stored as sample intervals. Overlaps are legal. Click a saved note to return to it. Notes survive tab reload via session storage. **Save JSON** before closing, then **Open JSON** to resume. These files are never consumed by Sync. Screen annotations shown in the example screenshots are temporary interface checks.
+
+## Reproduce
+
+Use the local Protoke Python environment and Stem Forge worker. Set `PROTOKE_RESEARCH_ROOT` to the mounted research directory, `STEM_FORGE_WORKER` to the Stem Forge worker directory and `E9_PYTHON` to the interpreter. Default output is `$PROTOKE_RESEARCH_ROOT/runs/e9`. Existing E3 annotations, registered sources, E4 cuts, E5b hidden states, E6 takes, E7 fixtures and E8 JSON are required. The generator also expects the previously built E6 Voice Forge helper and its resource bundles. The NUS subset is restricted to research. Read its [terms](https://huggingface.co/datasets/guey-khala-mari/NUS-48E) before retrieving it.
+
+```sh
+./prepare.sh
+./run.sh test
+./run.sh benchmark
+./run.sh open
+```
+
+Preparation uses the pinned NUS revision if missing, checks the frozen hashes and renders small speech takes. Benchmarking writes derived outputs in the run folder. For a fresh replay set E9_DIR to an empty scratch folder, link its input directory to the verified NUS input directory and reuse the original takes. The manifest checks the default reference locations. See the versions in benchmark.json. The actual host used Python 3.13, eSpeak NG 1.52.0 and Rubber Band 4.0.0. Figures use Helvetica on macOS, overridable with E9_FONT. Playwright with Chromium can run `node check.cjs URL` against `./run.sh serve` with E9_DIR set. CHROME optionally selects an existing Chromium executable.
+
+## Result contract
+
+- `features.measure(mono, sr)` yields local sample centres, a numerical frame matrix and bidirectional deterministic scores. `features.spectrum` exposes linear-frequency power and optional time/frequency reassignment. Each window contributes relative dB, flatness, forward and reverse neighbourhood novelty, positive flux, shape change, four band levels and 20 mel bands. The final four channels are YIN validity, scaled Hz, signed and absolute pitch change. `Predictor` emits scores ordered as in model.HEADS. Cache detector blocks independently of viewport, filters and display density.
+- `training.json`, `transfer.json`, `pilot.json`, `views.json` and `audit.json` contain the full comparisons and counts. `songs.json`, `anchors.json`, `runs.json` and numbered timelines contain E3 results on the absolute master clock. IDs in the small-corpus study end in the original chunk start in seconds. Add that offset times the sample rate to recover take positions. The constructed master clock starts at zero in each fixture.
+- `maps.jsonl.gz` stores the observed transformation, source length, sample rate, synthesis anchors where available and independent arrays for attack and release. A peak row is [processed sample, source estimate, contributing start, contributing end exclusive]. Support describes the transform at the observation centre. Detector context adds up to 32 frames on either side, the acoustic windows and clip-level gain normalization. A feature-only observation uses its two source centres. A WSOLA estimate blends the two overlapping source offsets. A random-phase estimate blends contributing grain centres. The phase vocoder retains phase history. Rubber Band and enhanced estimates have conservatively broad support. The point estimate for opaque processing is nominal and the measured error includes its warp. No such output can silently replace a timing. Validate scores on the original timeline.
+- `fixtures-*.json` records split, take hash, exact source and destination ranges, repeat identity, fade, gain, gap, seed and effects. The recipe for an overlap adds the same take from source zero at the recorded delay, wrapping if needed. `takes/*.json` contains separate Voice Forge schedules. No fixture WAV bank is needed. `results.sha256` hashes the main outputs.

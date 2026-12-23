@@ -23,6 +23,15 @@ class AcousticPerformanceTests(unittest.TestCase):
         with mock.patch.object(ap, "discover", return_value=None):
             self.assertEqual(ap.analyse("song.wav", None, [], ""), (None, None))
 
+    def test_runtime_requires_the_native_capability(self):
+        for output, code, expected in (('{"found":true,"version":"1.24.2"}', 0, True), ('{"found":true}', 0, False),
+                                       ("protokealign perform", 0, False), ('{"version":"1.24.2"}', 1, False)):
+            with self.subTest(output=output, status=code), mock.patch.dict(ap.ipa_model._REPORTS, clear=True), \
+                 mock.patch.dict(ap.os.environ, {"PROTOKE_PHONETIC_CLI": __file__}), \
+                 mock.patch.object(ap.ipa_model.subprocess, "run", return_value=mock.Mock(stdout=output, returncode=code)) as run:
+                self.assertEqual(ap.runtime(), expected)
+                self.assertEqual(run.call_args.args[0], [__file__, "runtime"])
+
     def test_fused_words_keep_provenance(self):
         timeline = {"words": [{"text": "na", "start": 1.0, "end": 1.2, "timing": "music-arbitration", "language": "pl"},
                               {"text": "hey", "start": 2.0, "end": 2.3, "timing": "asr"}],

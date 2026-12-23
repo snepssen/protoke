@@ -1,6 +1,8 @@
+#if canImport(Accelerate)
 import Accelerate
-import AVFoundation
+#endif
 import Foundation
+import ProtokeNumerics
 import ProtokePerformance
 
 /// Deterministic acoustic channels on a 10 ms hop for one vocal source (and the master's level):
@@ -12,7 +14,7 @@ public enum ChannelAnalyser {
     static let hop = 320, windowLength = 800, fftLength = 1024
 
     public static func sourceSampleRate(_ url: URL) throws -> Int {
-        Int(try AVAudioFile(forReading: url).fileFormat.sampleRate.rounded())
+        try AnalysisAudio.sampleRate(url)
     }
 
     public static func decode(_ url: URL, rate: Int) throws -> [Float] {
@@ -27,12 +29,16 @@ public enum ChannelAnalyser {
         let highBins = Int((4000 / binWidth).rounded(.up))...Int(12000 / binWidth)
         var level = [Float](repeating: -120, count: frames), low = level, high = level
         var flatness = [Float](repeating: 0, count: frames), flux = flatness, centroid = flatness
+        #if canImport(Accelerate)
         guard let setup = vDSP_DFT_zrop_CreateSetup(nil, vDSP_Length(fftLength), .FORWARD) else {
             return (level, low, high, flatness, flux, centroid)
         }
         defer { vDSP_DFT_DestroySetup(setup) }
-        var buffer = [Float](repeating: 0, count: fftLength)
         var even = [Float](repeating: 0, count: half), odd = even, real = even, imaginary = even
+        #else
+        let transform = RealTransform(size: fftLength)
+        #endif
+        var buffer = [Float](repeating: 0, count: fftLength)
         var power = [Float](repeating: 0, count: half + 1)
         var previous = [Float](repeating: 0, count: half + 1)
         for f in 0..<frames {
@@ -42,6 +48,7 @@ public enum ChannelAnalyser {
                 let j = centre - windowLength / 2 + i
                 if j >= 0, j < x.count { buffer[i] = x[j] * window[i] }
             }
+            #if canImport(Accelerate)
             for i in 0..<half {
                 even[i] = buffer[2 * i]
                 odd[i] = buffer[2 * i + 1]
@@ -50,6 +57,9 @@ public enum ChannelAnalyser {
             power[0] = real[0] * real[0] / 4 + 1e-12
             power[half] = imaginary[0] * imaginary[0] / 4 + 1e-12
             for k in 1..<half { power[k] = (real[k] * real[k] + imaginary[k] * imaginary[k]) / 4 + 1e-12 }
+            #else
+            for (k, value) in transform.power(buffer.map(Double.init)).enumerated() { power[k] = Float(value) + 1e-12 }
+            #endif
             var total: Float = 0, lowSum: Float = 0, highSum: Float = 0, logSum: Float = 0, weighted: Float = 0, rise: Float = 0
             for k in 0...half {
                 let p = power[k]
@@ -88,7 +98,16 @@ public enum ChannelAnalyser {
                 let base = p.baseAddress! + start
                 for tau in 1...(maxLag + 1) {
                     var value: Float = 0
+                    #if canImport(Accelerate)
                     vDSP_distancesq(base, 1, base + tau, 1, &value, vDSP_Length(integration))
+                    #else
+                    var lanes = SIMD8<Float>.zero
+                    for i in Swift.stride(from: 0, to: integration, by: 8) {
+                        let pair = UnsafeRawPointer(base + i).loadUnaligned(as: SIMD8<Float>.self) - UnsafeRawPointer(base + tau + i).loadUnaligned(as: SIMD8<Float>.self)
+                        lanes += pair * pair
+                    }
+                    value = lanes.sum()
+                    #endif
                     d[tau] = value
                 }
             }

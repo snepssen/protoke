@@ -193,9 +193,14 @@ enum PerformanceOccurrences {
                   !independent.contains(where: { hit in overlap(hit.observed ?? hit.span, word.span) > word.span.duration / 5 }),
                   !events.contains(where: { overlap($0.span, word.span) > word.span.duration / 5 }) else { continue }
             let key = folded(word.text)
-            let local = (byText[key] ?? []).compactMap { i in primaryByID[words[i].id].map { (i, $0) } }
-                .filter { abs($0.1.span.start - word.span.start) <= rate * 3 }
-                .sorted { abs($0.1.span.start - word.span.start) < abs($1.1.span.start - word.span.start) }
+            let candidates: [(Int, PerformedOccurrence)] = (byText[key] ?? []).compactMap { i in
+                guard let primary = primaryByID[words[i].id] else { return nil }
+                return (i, primary)
+            }
+            let nearby = candidates.filter { abs($0.1.span.start - word.span.start) <= rate * 3 }
+            let local = nearby.sorted {
+                abs($0.1.span.start - word.span.start) < abs($1.1.span.start - word.span.start)
+            }
             let range = SampleSpan(start: max(0, word.span.start - rate / 12),
                                    end: min(report.sampleCount, word.span.end + rate / 12))
             if detectRepetitions, repeatSearch == .legacy, let (i, source) = local.first,

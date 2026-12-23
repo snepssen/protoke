@@ -17,7 +17,7 @@ Open **Edit Modulation** in the preview to inspect sources, raw and processed cu
 
 ## Bringing stems
 
-The audio originally selected in Files is the export mix. Protoke keeps musical evidence on that audio's timeline and leaves the stems untouched.
+The audio originally added in Media is the export mix. Protoke keeps musical evidence on that audio's timeline and leaves the stems untouched.
 
 - Put matching files beside the master, for example `Song (Drums).wav` and `Song - Bass.wav`, or group them under `Song Stems/`. A title-qualified folder can use names such as `Lead Vocals.wav`, `Backing Vocals.wav`, `Percussion.wav`, `Bass.wav`, `Guitar.wav`, `Piano.wav`, `Keyboards.wav`, `Synth.wav`, `Strings.wav`, `Brass.wav` and `Sound Effects.wav`. These rules also apply to Suno downloads arranged this way.
 - For a Stem Forge export, keep its version 1 `*.stemforge.json` inventory and exported stem files beside the exported master. Protoke validates each listed stem and master hash. It understands Stem Forge's vocals, backing vocals, drums, bass, melodic and residual groups. It uses the exported audio collection and works without the Stem Forge app. The full internal projects and their cached analysis are outside this interchange.

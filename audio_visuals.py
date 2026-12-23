@@ -5,11 +5,11 @@ from __future__ import annotations
 import array
 from bisect import bisect_right
 import math
-import subprocess
 import sys
 import wave
 from dataclasses import dataclass
 
+import audio_decode
 import lyrics_engine
 import party_motion
 import video_effects
@@ -56,13 +56,13 @@ class Analysis:
 
 
 def decode_wav(audio, path, ffmpeg):
-    result = subprocess.run(
-        [ffmpeg, "-y", "-v", "error", "-i", str(audio),
-         "-vn", "-ac", "1", "-ar", str(RATE), "-c:a", "pcm_s16le", str(path)],
-        capture_output=True, timeout=900)
-    if result.returncode:
-        raise RuntimeError("Could not decode audio for preview: " +
-                           result.stderr.decode(errors="replace")[-350:])
+    try:
+        samples = audio_decode.decode(audio, ffmpeg, RATE, "s16", timeout=900)
+    except audio_decode.DecodeError as exc:
+        raise RuntimeError(f"Could not decode audio for preview: {exc}") from exc
+    with wave.open(str(path), "wb") as target:
+        target.setparams((1, 2, RATE, 0, "NONE", ""))
+        target.writeframes(samples)
 
 
 def read_wav(path):

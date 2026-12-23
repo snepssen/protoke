@@ -12,6 +12,7 @@ import argparse
 import difflib
 import glob
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -22,13 +23,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import e4_reconcile as e4  # noqa: E402
 
 RATE = 16000
-LYRICS = Path("/Volumes/Archive/Suno Lyrics")
 BIN = Path(__file__).resolve().parents[1] / "macos/dist/Protoke.app/Contents/MacOS/protokealign"
-ESPEAK = "/opt/homebrew/bin/espeak-ng"
 
 
-def lyric_lines(name):
-    path = next(LYRICS.rglob(f"{name}.md"))
+def lyric_lines(root, name):
+    path = next(root.rglob(f"{name}.md"))
     lines = []
     for i, line in enumerate(path.read_text().splitlines()):
         s = line.strip().replace("*", "")
@@ -72,9 +71,9 @@ def prepare(args):
         obs = json.loads(next(args.observations.glob(f"{k}*.json")).read_text())["words"]
         origin = ann["start"] - e4.PAD  # evidence clock zero on the master clock
         lead = sorted([w for w in obs if w["source"] == "lead"], key=lambda w: w["start"])
-        lines = locate(lyric_lines(ann["name"]), lead)
+        lines = locate(lyric_lines(args.lyrics_root, ann["name"]), lead)
         (case / "expected.txt").write_text("\n".join(lines) + "\n")
-        _, _, out = run([BIN, "lyrics", "--lyrics", case / "expected.txt", "--espeak", ESPEAK])
+        _, _, out = run([args.binary, "lyrics", "--lyrics", case / "expected.txt", "--espeak", args.espeak])
         plan = json.loads(out)
         (case / "plan.json").write_text(json.dumps(plan))
         (case / "pronunciations.json").write_text(json.dumps(
@@ -153,7 +152,7 @@ def baseline(args):
         evidence = args.evidence / f"{k}-lead.json"
         for mode in ("global", "regional", "hybrid"):
             dest = case / f"native-{mode}.json"
-            cmd = [BIN, "align", "--lyrics", case / "expected.txt", "--overrides", case / "pronunciations.json",
+            cmd = [args.binary, "align", "--lyrics", case / "expected.txt", "--overrides", case / "pronunciations.json",
                    "--evidence", evidence, "--anchors", case / "ranged-anchors.json", "--output", dest]
             if mode != "global":
                 cmd += ["--mode", mode, "--transcript", case / "asr-words.json"]
@@ -171,7 +170,7 @@ def baseline(args):
 
 
 def e4_cut(args, k):
-    return next(Path("/Volumes/Claude-Development/Research/Protoke/derived/e4").glob(f"{k}*")) / "lead.wav"
+    return next(args.cuts.glob(f"{k}*")) / "lead.wav"
 
 
 def main():
@@ -184,7 +183,16 @@ def main():
     p.add_argument("--out", type=Path)
     p.add_argument("--field", default="accepted")
     p.add_argument("--dump-keys", action="store_true")
+    p.add_argument("--binary", type=Path, default=BIN)
+    p.add_argument("--espeak", default="espeak-ng")
+    p.add_argument("--lyrics-root", type=Path, default=os.environ.get("PROTOKE_LYRICS_ROOT"))
+    root = os.environ.get("PROTOKE_RESEARCH_ROOT")
+    p.add_argument("--cuts", type=Path, default=Path(root) / "derived/e4" if root else None)
     args = p.parse_args()
+    if args.stage == "prepare" and not args.lyrics_root:
+        p.error("prepare requires --lyrics-root or PROTOKE_LYRICS_ROOT")
+    if args.stage == "baseline" and not args.cuts:
+        p.error("baseline requires --cuts or PROTOKE_RESEARCH_ROOT")
     args.work.mkdir(parents=True, exist_ok=True)
     prepare(args) if args.stage == "prepare" else baseline(args)
 

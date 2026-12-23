@@ -4,6 +4,8 @@ import os
 import re
 import unicodedata
 
+import lyrics_align
+
 
 AUDIO_EXTS = (".wav", ".mp3", ".m4a", ".flac", ".aiff", ".aif", ".ogg")
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff")
@@ -153,8 +155,7 @@ def parse_track_lyrics(path):
     following parenthetical arrangement notes are discarded, and parsing stops
     before style/negative/exclude tags. Source files are never modified.
     """
-    with open(path, "r", encoding="utf-8", errors="replace") as handle:
-        raw_lines = handle.read().splitlines()
+    raw_lines = lyrics_align.read_text(path).splitlines()
 
     significant = [line.strip() for line in raw_lines if line.strip()]
     if not significant:

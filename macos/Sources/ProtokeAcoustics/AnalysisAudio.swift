@@ -1,6 +1,10 @@
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 import Foundation
+import ProtokeAudio
 import ProtokePhonetics
+import ProtokeProject
 
 struct AnalysisAudio {
     let source: URL
@@ -9,8 +13,7 @@ struct AnalysisAudio {
     let origin: Int64
 
     static func prepare(_ input: AcousticInput, rate: Int) throws -> Self {
-        let mix = try AVAudioFile(forReading: input.audio)
-        let duration = Double(mix.length) / mix.processingFormat.sampleRate
+        let duration = try length(input.audio)
         guard duration.isFinite, duration > 0, duration <= 1800,
               input.stemOffsetSeconds.isFinite, abs(input.stemOffsetSeconds) <= duration else {
             throw PhoneticError.invalid("Use audio up to 30 minutes and a stem offset within the song duration.")
@@ -23,6 +26,14 @@ struct AnalysisAudio {
             throw PhoneticError.invalid("The analysis audio does not overlap the mix timeline.")
         }
         return Self(source: source, sampleCount: count, samples: samples, origin: origin)
+    }
+
+    #if canImport(AVFoundation)
+    static func sampleRate(_ url: URL) throws -> Int { Int(try AVAudioFile(forReading: url).fileFormat.sampleRate.rounded()) }
+
+    private static func length(_ url: URL) throws -> Double {
+        let file = try AVAudioFile(forReading: url)
+        return Double(file.length) / file.processingFormat.sampleRate
     }
 
     static func decode(_ source: URL, rate: Int) throws -> [Float] {
@@ -62,6 +73,20 @@ struct AnalysisAudio {
             }
         }
     }
+    #else
+    static func sampleRate(_ url: URL) throws -> Int { try PortableAudio.shared.open(url).rate }
+
+    private static func length(_ url: URL) throws -> Double {
+        let audio = try PortableAudio.shared.open(url)
+        return Double(audio.samples.count) / Double(audio.rate)
+    }
+
+    static func decode(_ source: URL, rate: Int) throws -> [Float] {
+        let audio = try PortableAudio.shared.open(source)
+        try Task.checkCancellation()
+        return try AudioDecoder.resample(audio.samples, from: audio.rate, to: rate)
+    }
+    #endif
 
     /// The caller can pad inference windows without changing the song origin.
     func window(start: Int64, count: Int, normalize: Bool) -> [Float] {
@@ -84,6 +109,7 @@ struct AnalysisAudio {
     }
 }
 
+#if canImport(AVFoundation)
 // AVAudioConverter invokes this input block synchronously on the conversion call.
 private final class MonoReader: @unchecked Sendable {
     let file: AVAudioFile
@@ -125,3 +151,36 @@ private final class MonoReader: @unchecked Sendable {
         return nil
     }
 }
+#else
+/// Files as one channel at their own rate. WAV files are read directly and
+/// FFmpeg reads the rest. One command asks for the same file several times.
+private final class PortableAudio: @unchecked Sendable {
+    static let shared = PortableAudio()
+    private let lock = NSLock()
+    private var opened: [String: (samples: [Float], rate: Int)] = [:]
+
+    func open(_ url: URL) throws -> (samples: [Float], rate: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        if let known = opened[url.path] { return known }
+        let audio = try (try? AudioDecoder.average(url)) ?? convert(url)
+        guard !audio.samples.isEmpty, Double(audio.samples.count) / Double(audio.rate) <= 1800 else {
+            throw PhoneticError.invalid("Use audio up to 30 minutes long.")
+        }
+        opened[url.path] = audio
+        return audio
+    }
+
+    private func convert(_ url: URL) throws -> (samples: [Float], rate: Int) {
+        let environment = ProcessInfo.processInfo.environment
+        let named = environment["LYRIC_VIDEO_FFMPEG"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+        guard let ffmpeg = named ?? AcousticQualification.locate("ffmpeg", environment: environment) else {
+            throw PhoneticError.invalid("This audio needs FFmpeg, which was not found.")
+        }
+        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("protoke-\(UUID().uuidString).wav")
+        defer { try? FileManager.default.removeItem(at: copy) }
+        try HelperProcess(ffmpeg, ["-v", "error", "-nostdin", "-i", url.path, "-map", "0:a:0", "-ac", "2", "-c:a", "pcm_f32le", copy.path], timeout: 900).runAndWait()
+        return try AudioDecoder.average(copy)
+    }
+}
+#endif

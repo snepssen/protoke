@@ -1,0 +1,70 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Protoke · E12 listening room</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;max-width:1180px;padding:30px clamp(14px,4vw,48px);background:#0b141e;color:#eef6fa;font:15px/1.5 system-ui}
+header,.row,.keys{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;border-bottom:1px solid #264155;padding-bottom:20px}
+h1,h2,p{margin:0}h1{font-size:clamp(23px,3vw,34px);letter-spacing:-.04em}h2{font-size:21px}small,.tag{font:600 12px/1.5 ui-monospace,monospace;color:#69dec8;letter-spacing:.1em}
+section{padding:24px 0;border-bottom:1px solid #264155}.row{margin:12px 0}button,select{cursor:pointer;color:inherit;background:#182839;border:1px solid #355069;padding:9px 13px;font:inherit;border-radius:8px;max-width:100%}button:hover,select:hover{border-color:#6edfc7}
+#cases{flex:1;min-width:min(100%,290px)}.keys{gap:6px;margin:9px 0}.keys button{background:#0e1b28;font:13px ui-monospace,monospace;border-color:#263e51}
+#plot{position:relative;background:#08121b}canvas{display:block;width:100%;cursor:crosshair}#needle{pointer-events:none;position:absolute;top:0;width:1px;height:100%;background:#fff}
+p{color:#c0cfdd}#why{font-size:16px;max-width:84ch}#scores{font:13px/1.7 ui-monospace,monospace;color:#a6bfd1}audio{height:36px;width:min(410px,100%)}video{width:min(100%,880px);margin-top:16px;background:#050b12}a{color:#81d9ff}
+</style>
+<header><div><small>PROTOKE &nbsp; / &nbsp; E12 &nbsp; / &nbsp; LOCAL RESEARCH</small><h1>Which sound owns the boundary?</h1></div><a href="#matrix">Matrix films ↓</a></header>
+<section>
+<div class="row"><select id="cases" aria-label="Occurrence"></select><button id="prev" aria-label="Previous occurrence">←</button><button id="next" aria-label="Next occurrence">→</button><select id="lane" aria-label="Audio source"><option value="lead">Lead stem</option><option value="backing">Backing stem</option><option value="master">Master</option></select></div>
+<h2 id="word"></h2><p id="why"></p>
+<div class="keys" id="keys"></div>
+<div id="plot"><canvas width="1400" height="490" id="view" aria-label="High and low frequency views"></canvas><div id="needle"></div></div>
+<div class="row"><audio controls id="listen"></audio><button id="half">Half speed</button><span id="clock" class="tag"></span></div>
+<p id="scores"></p><p>Click a marker or the spectrum to seek. Brighter colours show more energy. Scores use the lead and backing stems at the prior. Every proposed edit is offline. The reference comes from retrospective annotations.</p>
+</section>
+<section id="matrix"><small>FOR POSTING &nbsp; / &nbsp; MATRIX &nbsp; / &nbsp; APPLE M1</small><div class="row"><h2>Native playback checks</h2><select id="film" aria-label="Matrix clip"></select></div><p id="note"></p>
+<video id="screen" controls playsinline preload="metadata"></video></section>
+<script>
+const data=/*PAYLOAD*/, $=id=>document.getElementById(id), cases=$('cases'), lane=$('lane'), audio=$('listen'), canvas=$('view'), ctx=canvas.getContext('2d')
+const labels={birthday:'Birthday · echo and stutter',interrupt:'Birthday · interruptions',yodel:'Single File · scat',dense:'Single File · dense lyrics',chant:'The Courtesy Forecast · final chant',slow:'Verdict Garbage · extended vowel',objections:'Poor Decision · objections',chops:'Poor Decision · chops',eeps:'Poor Decision · eeps',overlap:'O Come, Save Me · counter-line',spoken:'Voice Forge · speech',natural:'MCUR · singing',lab:'Controls · hum and whistle',intro:'Intro',verse:'Verse',firework:'Fireworks',pseudo:'Pseudo-Polish',repeats:'Retriggers',settle:'Return to rest',seek:'Frame 1799 region'}
+data.cases.forEach((v,i)=>cases.add(new Option(v.name+'   /   '+v.word+'   ·   '+v.label,i)))
+let current, speed=1
+function seek(t){audio.currentTime=Math.max(0,Math.min(1.399,t-current.start))}
+function show(){
+ const r=current=data.cases[cases.selectedIndex], key=lane.value, diff=t=>Math.round(1000*Math.abs(t-r.reference))
+ audio.src='listen-'+r.id+'-'+key+'.wav';audio.playbackRate=speed
+ const changed=r.prior!==r.estimate, state=changed?'Corrected proposal':r.decision==='protected'?'Protected':'Unresolved'
+ $('word').textContent=r.word+'  /  '+(r.side?'Release':'Onset')+'  ·  '+state
+ const action=changed?'The '+r.decision+' candidate moved the boundary '+Math.round(Math.abs(r.estimate-r.prior)*1000)+' ms '+(r.estimate>r.prior?'later':'earlier')+'.':r.decision==='protected'?'The prior passed the trust gate.':'No change passed the identity, duration and candidate checks.'
+ $('why').textContent=action+' Absolute error '+diff(r.prior)+' → '+diff(r.estimate)+' ms. '+(changed&&diff(r.estimate)>diff(r.prior)?'The selected transition increased the error.':'')
+ const q=r.physical, pct=n=>Math.round(100*n)+'%'
+ $('scores').textContent='Identity '+pct(r.identity)+'   ·   Prior within 100 ms '+pct(r.trust100)+'   ·   Continuity '+q.continuity.toFixed(2)+'   ·   Frication '+q.frication.toFixed(2)+'   ·   Closure '+q.closure.toFixed(2)+'   ·   Lead − backing '+q.sourceDB.toFixed(1)+' dB   ·   Spelling hint '+(r.phone||'unknown')
+ const tile=document.createElement('canvas');tile.width=700;tile.height=144
+ const c=tile.getContext('2d'), pixels=c.createImageData(700,144)
+ ctx.fillStyle='#0a1521';ctx.fillRect(0,0,1400,490)
+ r.views[key].forEach((raw,i)=>{
+ const bytes=atob(raw)
+ for(let j=0;j<bytes.length;j++){
+ const u=bytes.charCodeAt(j)/255
+ pixels.data.set([6+249*Math.pow(u,3),15+222*u,30+175*Math.sin(u*2.7),255],4*j)}
+ c.putImageData(pixels,0,0);ctx.drawImage(tile,0,i*227,1400,222)
+ })
+ $('keys').replaceChildren()
+ const marks=[['Inferred',r.prior+r.inferredShift,'#e1aaff'],[r.side?'Next onset':'Previous end',r.neighbor,'#8eb6d9'],['Level drop',r.energyFall,'#c7c795'],['Prior',r.prior,'#ffb25d'],['Reference',r.reference,'#ff819b'],[state,r.estimate,changed?'#5dfad8':state==='Protected'?'#9eee8d':'#fff']]
+ marks.forEach(([label,t,col],j)=>{
+ if(t==null||t<r.start||t>r.start+1.4||(!changed&&label==='Prior'))return
+ let x=(t-r.start)*1000
+ ctx.strokeStyle=col;ctx.lineWidth=3;ctx.setLineDash(j<3?[6,6]:j===4?[16,4]:[]);ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,450);ctx.stroke()
+ const el=document.createElement('button');el.textContent=label+' '+t.toFixed(4);el.style.color=col;el.onclick=()=>seek(t);$('keys').append(el)
+ })
+ ctx.font='19px monospace';ctx.fillStyle='#dcf0ff'
+ for(let i=1;i<14;i+=2)ctx.fillText((r.start+i/10).toFixed(3)+' s',i*100-47,477)
+ ;['12 kHz · 5.5 ms','3 kHz · 44 ms'].forEach((s,i)=>{ctx.fillStyle='#08121bcc';ctx.fillRect(0,i*227,221,34);ctx.fillStyle='white';ctx.fillText(s,10,i*227+24)})
+}
+function tick(){if(current){$('needle').style.left=100*audio.currentTime/1.4+'%';$('clock').textContent=(current.start+audio.currentTime).toFixed(4)+' s  ·  sample '+Math.round((current.start+audio.currentTime)*current.rate)}requestAnimationFrame(tick)}
+canvas.onclick=e=>seek(current.start+1.4*e.offsetX/canvas.clientWidth)
+$('half').onclick=()=>{speed=speed===1?.5:1;audio.playbackRate=speed;$('half').textContent=speed===1?'Half speed':'Full speed'}
+cases.onchange=lane.onchange=show
+for(const [id,d] of [['prev',-1],['next',1]])$(id).onclick=()=>{cases.selectedIndex=(cases.selectedIndex+d+cases.length)%cases.length;show()}
+for(const k of ['intro','verse','firework','pseudo','repeats','settle','seek'])labels[k+'-visor']='Maybe One More · '+labels[k]+' · isolated'
+data.clips.forEach(k=>$('film').add(new Option((['intro','verse','firework','pseudo','repeats','settle','seek'].includes(k)?'Maybe One More · ':'')+labels[k],k)))
+function film(){const k=$('film').value;$('screen').src='face-'+k+'.mp4';$('note').textContent=({lab:'The hum registers. The quiet whistle at 2.84–4.14 s has no vocal event.',chant:'Repeated Futhárdás line. Precise word boundaries are unverified.',overlap:'The lead drives the face. Listen for the independent backing voice.',seek:'Excerpt from the sequential export. The seek comparison uses raw pixels before encoding.'})[k]||($('film').selectedIndex<13?'E11 shared evidence, rendered again at 30 fps. This checks animation continuity.':k.endsWith('-visor')?'Studio visor on its own at 30 fps. Foreground protection can obscure it in the full composition.':'Excerpt from the full native 1080p60 Studio export with foreground protection enabled.')}
+$('film').value='verse-visor';$('film').onchange=film;audio.onplay=()=>$('screen').pause();$('screen').onplay=()=>audio.pause()
+show();film();tick()
+</script></html>

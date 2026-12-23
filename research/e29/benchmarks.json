@@ -1,0 +1,146 @@
+{
+ "pass": "E29 increment 1",
+ "machine": "M1 MacBook Pro, built-in 60 Hz display",
+ "curvedVisor": {
+  "isolatedForPostingLED": {
+   "core": {
+    "flat": 191,
+    "curved": 193
+   },
+   "falloffRelativeToCore_0_4_8_12_16px": {
+    "flat": [
+     0.48,
+     0.39,
+     0.28,
+     0.17,
+     0.09
+    ],
+    "curved": [
+     0.47,
+     0.41,
+     0.3,
+     0.17,
+     0.07
+    ]
+   },
+   "gapFill": {
+    "flat": 0.74,
+    "curved": 0.72
+   },
+   "haloEnergyThousands": {
+    "flat": 4167,
+    "curved": 4992
+   }
+  },
+  "medianLitPixelRGB": {
+   "flat": [
+    191,
+    159,
+    0
+   ],
+   "curved": [
+    180,
+    150,
+    0
+   ],
+   "note": "curved lower because LEDs facing away are dimmed by the projection"
+  },
+  "shader": {
+   "glowStrength": 0.68,
+   "falloff": 3.8,
+   "coreWhiteMix": 0
+  },
+  "e27HybridProof": {
+   "frames": 540,
+   "gpuMsPerFrame": 1.341,
+   "visorUploadsBytes": 0,
+   "visorGeometryBytes": 14076,
+   "renderSeconds": 1.211
+  }
+ },
+ "visualBaseline": {
+  "cases": 9,
+  "frames": 45,
+  "deterministic": true,
+  "freezeSeconds": 33.5,
+  "verifySeconds": 5.2,
+  "vsE28Renderer": {
+   "unchanged": [
+    "artwork-mom-two-line",
+    "artwork-one-line",
+    "artwork-two-line",
+    "director-electronic",
+    "director-elegant",
+    "for-posting-flat"
+   ],
+   "changed": [
+    "for-posting-curved",
+    "hybrid-curved",
+    "protogen-matrix-curved"
+   ]
+  }
+ },
+ "projectParity": {
+  "manifests": 62,
+  "savedProjectsE11toE28": 21,
+  "savedProjectsOpened": 21,
+  "syntheticCases": 41,
+  "refusedCases": 29,
+  "cliMismatches": 0,
+  "tracks": 41,
+  "folderScans": 3,
+  "canonicalStems": 13,
+  "floatReprs": 23,
+  "sidecarsByteIdentical": 147,
+  "sidecarsNotPythonReproducible": 6
+ },
+ "discoverySeconds": {
+  "nativeCLIIncludingProcessStart": {
+   "assets70MBSong": 0.01,
+   "scanProjectFolder": 0.01,
+   "assetsProjectMaster": 0.01
+  },
+  "pythonInProcess": {
+   "assets70MBSong": 0.0002,
+   "scanProjectFolder": 0.0022,
+   "assetsProjectMaster": 0.0042,
+   "importApp": 0.219
+  }
+ },
+ "inApp": {
+  "projectFolderOpenedNatively": true,
+  "restoredSettings": {
+   "compositionMode": "hybrid",
+   "faceExpression": "For posting",
+   "faceStyle": "matrix",
+   "faceVisor": "curved",
+   "lineCount": 1
+  },
+  "preparedFromNativeProjectPath": true
+ },
+ "tests": {
+  "swift": {
+   "passed": 51,
+   "failed": 0,
+   "new": 20
+  },
+  "python": {
+   "ran": 319,
+   "skipped": 1,
+   "failures": 0,
+   "new": 2
+  },
+  "releaseAuditPrivatePathFindings": 22
+ },
+ "qualifiedHelperSHA256": "fbf2e3aa00da2d9abc8ac55b7be00ba59f711df2c2469f9e12aa2a8cb17adcba",
+ "carriedFromE28FollowUp": {
+  "previewPresentedFramesPer2s": "120/120 at 60 Hz",
+  "previewFootprintMBPlayingWithFaceEdits": [
+   185,
+   205
+  ],
+  "previewFootprintMBPreparedPaused": 93,
+  "artworkFullSongExportSeconds": 74.18,
+  "artworkExportPeakFootprintMB": 128
+ }
+}

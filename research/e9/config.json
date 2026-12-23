@@ -1,0 +1,14 @@
+{
+  "seed": 902,
+  "production": "98d10f8f1c9ffe88a7971e21e8b8fb966b0e4ecf",
+  "e8": "05d823f4736f735835888bf618855c5bf061979d",
+  "train": ["ADIZ/sing/01","JLEE/sing/05"],
+  "dev": ["KENN/sing/04"],
+  "test": ["MPUR/sing/02","JTAN/sing/07","MPUR/read/02","JTAN/read/07"],
+  "fixtureTrain": ["phrase-fast","second-voice","who","invented","scat","training","reduced"],
+  "fixtureDev": ["phew","phrase-slow","tune"],
+  "fixtureTest": ["clocked","fricatives","dutch","probe","vowel","polish","spanish"],
+  "windowsMs": [2.75,5.5,11,22,44,88], "modelMs": [5.5,22,44], "hopMs": 2.5,
+  "secondsPerTake": 60, "chunkSeconds": 5, "epochs": 18,
+  "factors": [1.5,2,4], "transformSecondsPerTake": 10
+}

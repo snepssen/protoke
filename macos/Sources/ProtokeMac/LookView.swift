@@ -2,287 +2,401 @@ import AppKit
 import SwiftUI
 import ProtokeCore
 
-struct LookView: View {
+/// Studio: everything about how the video looks, beside the permanent
+/// preview. Before preparation these settings travel with Prepare; after it
+/// they update the preview from the cached analysis.
+struct StudioInspector: View {
     @Bindable var studio: StudioModel
-    @State private var section = "Lyrics"
+    /// Interface state only. It is never written into a project.
+    @AppStorage("studioInspectorTab") private var tab = StudioTab.look
     @State private var askForStrobe = false
-    @State private var askToAuditionStrobe = false
-    @State private var previewStart = 0.0
+    @State private var showAutomation = false
+    @State private var moreLyrics = false
+    @State private var directionDetails = false
+
+    enum StudioTab: String, CaseIterable, Identifiable {
+        case look, direction, character, effects
+        var id: String { rawValue }
+        var title: String {
+            switch self { case .look: "Look"; case .direction: "Direction"; case .character: "Character"; case .effects: "Effects" }
+        }
+    }
+
+    private var mode: String { studio.settings["compositionMode"]?.text ?? "auto" }
+    private var characterApplies: Bool {
+        mode == "protogen" || mode == "hybrid" || mode == "legacy" || (mode == "auto" && studio.songs.contains(where: \.face))
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 15) {
-                PageHeading(title: "Shape the video", subtitle: "Set a shared look for this queue.")
-                HStack(spacing: 16) {
-                    CompositionPreview(studio: studio) { Color.clear }.frame(width: 214, height: 118)
-                    VStack(alignment: .leading, spacing: 8) {
-                        Picker("Preview song", selection: Binding(
-                            get: { studio.previewSong?.id ?? "" },
-                            set: { studio.previewSongID = $0 }
-                        )) {
-                            ForEach(studio.songs) { song in Text(song.name).tag(song.id) }
-                        }
-                        .frame(maxWidth: 325)
-                        if let preset = studio.stats?.presets, !preset.isEmpty {
-                            Menu("Apply Preset") {
-                                ForEach(preset) { item in Button(item.name) { studio.applyLook(item.settings) } }
-                            }
-                            .disabled(!studio.canEditFiles)
-                        }
-                        if section != "Motion & Light" { Text("Frame and lyric placement preview").font(.caption).foregroundStyle(.secondary) }
-                    }
-                    Spacer(minLength: 0)
-                }
-                Picker("Look section", selection: $section) {
-                    ForEach(["Lyrics", "Motion & Light", "Face & Audio"], id: \.self) { Text($0) }
-                }
-                .pickerStyle(.segmented).labelsHidden()
+            Picker("Studio section", selection: $tab) {
+                ForEach(StudioTab.allCases) { Text($0.title).tag($0) }
             }
-            .padding(.horizontal, 24).padding(.vertical, 14)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 15) {
-                    if !studio.canEditFiles {
-                        Label("This queue already uses a prepared look. Edit Look to process it again.",
-                              systemImage: "lock")
-                            .foregroundStyle(.secondary)
-                    }
-                    Group {
-                        switch section {
-                        case "Motion & Light": motion
-                        case "Face & Audio": face
-                        default: lyrics
-                        }
-                    }
-                    .disabled(!studio.canEditFiles)
-                    if studio.fileIssueCount > 0 {
-                        HStack {
-                            Label("Resolve missing files before processing.", systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(.orange)
-                            Button("Open Files") { studio.changeStep(.files) }
-                        }
-                    }
-                    if !studio.ffmpeg, let hint = studio.defaults["ffmpegHint"]?.text {
-                        Label(hint, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange).textSelection(.enabled)
-                    }
+            .pickerStyle(.segmented).labelsHidden()
+            .controlSize(.small)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 12).padding(.top, 12).padding(.bottom, 4)
+            Form {
+                switch tab {
+                case .look: look
+                case .direction: direction
+                case .character: character
+                case .effects: effects
                 }
-                .padding(.horizontal, 24).padding(.bottom, 24)
             }
+            .formStyle(.grouped)
+            .scrollContentBackground(.hidden)
         }
-        .task { if studio.stats == nil { await studio.loadStats() } }
-        .confirmationDialog("Preview Extreme Strobe?", isPresented: $askToAuditionStrobe, titleVisibility: .visible) {
-            Button("Play With Strobe", role: .destructive) { Task { await studio.previewLook(position: previewStart, includeStrobe: true) } }
-            Button("Play Without Strobe") { Task { await studio.previewLook(position: previewStart) } }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("Rapid full-frame flashes can trigger seizures.") }
+        .disabled(studio.job?.running == true)
+        .onChange(of: studio.liveLook) { studio.applyLookChange() }
+        .onChange(of: studio.liveDirection) { studio.applyDirectionChange() }
+        .task {
+            await studio.loadFacePresets()
+            if studio.stats == nil { await studio.loadStats() }
+        }
         .confirmationDialog("Enable Extreme Strobe?", isPresented: $askForStrobe, titleVisibility: .visible) {
             Button("Enable Extreme Strobe", role: .destructive) { studio.settings["extremeMode"] = .bool(true) }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Rapid full-frame flashes can trigger seizures. Warn viewers before sharing an export.")
         }
+        .popover(isPresented: $showAutomation, arrowEdge: .leading) {
+            AutomationEditor(studio: studio, position: studio.cursor)
+        }
     }
 
-    private var lyrics: some View {
-        VStack(spacing: 15) {
-            StudioCard(title: "Format & typography") {
-                HStack {
-                    picker("Format", key: "format", choices: [("landscape", "Landscape"), ("portrait", "Portrait")])
-                    picker("Size", key: "sizeMode", choices: [("big", "Large"), ("default", "Standard"), ("dense", "Compact")])
+    // MARK: Look: composition and lyrics
+
+    @ViewBuilder private var look: some View {
+        Section {
+            Picker("Composition", selection: studio.text("compositionMode", fallback: "auto")) {
+                Text("Automatic").tag("auto")
+                Text("Artwork").tag("artwork")
+                Text("Protogen").tag("protogen")
+                Text("Hybrid").tag("hybrid")
+                if mode == "legacy" { Text("Saved layout").tag("legacy") }
+            }
+            Text(modeNote).font(.caption).foregroundStyle(.secondary)
+            if mode != "protogen" && mode != "legacy" {
+                Picker("Artwork framing", selection: studio.text("artworkFraming", fallback: "auto")) {
+                    Text("Automatic").tag("auto")
+                    Text("Cover").tag("cover")
+                    Text("Fit").tag("fit")
                 }
+            }
+        } header: { Text("Composition") }
+        Section {
+            Picker("Visible lines", selection: studio.integer("lineCount", fallback: 2)) {
+                Text("One").tag(1)
+                Text("Two").tag(2)
+                Text("Three").tag(3)
+                Text("Four").tag(4)
+                Text("Five").tag(5)
+            }
+            Picker("Typeface", selection: studio.text("font")) {
+                let fonts = studio.defaults["fonts"]?.array?.compactMap(\.text) ?? []
+                let current = studio.settings["font"]?.text ?? ""
+                if !current.isEmpty && !fonts.contains(current) { Text(current).tag(current) }
+                ForEach(fonts, id: \.self) { Text($0).tag($0) }
+            }
+            Picker("Size", selection: studio.text("sizeMode", fallback: "default")) {
+                Text("Large").tag("big")
+                Text("Standard").tag("default")
+                Text("Compact").tag("dense")
+            }
+            Picker("Position", selection: studio.text("lyricPosition", fallback: "lower")) {
+                Text("Lower third").tag("lower")
+                Text("Centre").tag("center")
+            }
+            if let track = studio.track { HighlightControl(studio: studio, track: track) }
+            ColorPicker("Highlight colour", selection: studio.swatch("accent"), supportsOpacity: false).disabled(directed)
+            if directed {
+                Text("Auto Director chooses the lyric colours to suit the artwork. Turn it off in the Direction tab to set your own.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            DisclosureGroup("More lyric options", isExpanded: $moreLyrics) {
+                Picker("Colour theme", selection: Binding(get: { studio.settings["lyricPalette"]?.text ?? "custom" },
+                                                          set: { studio.selectPalette($0) })) {
+                    ForEach(StudioPalette.names, id: \.self) { Text($0.capitalized).tag($0) }
+                }.disabled(directed)
+                ColorPicker("Active line", selection: studio.swatch("active"), supportsOpacity: false).disabled(directed)
+                ColorPicker("Inactive lines", selection: studio.swatch("inactive"), supportsOpacity: false).disabled(directed)
+                Toggle("Vary the active line colour", isOn: Binding(
+                    get: { !(studio.settings["activeColors"]?.array?.isEmpty ?? true) },
+                    set: { studio.updateSwatches(random: $0) })).disabled(directed)
+                Picker("Spacing", selection: studio.text("spacing", fallback: "normal")) {
+                    Text("Tight").tag("tight")
+                    Text("Normal").tag("normal")
+                    Text("Wide").tag("wide")
+                }
+                Toggle("Smart size", isOn: studio.flag("smartSize"))
+                TextField("Custom typeface", text: studio.text("font"))
+            }
+        } header: { Text("Lyrics") }
+        if let presets = studio.stats?.presets, !presets.isEmpty {
+            Section {
+                Menu("Apply Saved Look") {
+                    ForEach(presets) { item in Button(item.name) { studio.applyLook(item.settings) } }
+                }
+            }
+        }
+    }
+
+    /// Its palette replaces every lyric colour (`directed_style`).
+    private var directed: Bool { studio.settings["director"]?.flag == true }
+
+    private var modeNote: String {
+        switch mode {
+        case "artwork": "The artwork fills the frame and the lyrics sit over it. No character is added."
+        case "protogen": "The face is the subject on black or a dark atmosphere, with the lyrics below."
+        case "hybrid": "The artwork and the face share the frame. Place the face in Character."
+        case "legacy": "A layout saved before E27. Choose a mode to use the current composition."
+        default: "Artwork when the song has artwork; the character joins for songs marked Character in Media."
+        }
+    }
+
+    // MARK: Direction: Auto Director and artwork treatment
+
+    @ViewBuilder private var direction: some View {
+        Section {
+            Toggle("Auto Director", isOn: studio.flag("director"))
+            if studio.settings["director"]?.flag == true {
+                Picker("Profile", selection: Binding(get: { studio.settings["directorProfile"]?.text ?? "cinematic" },
+                                                     set: { name in Task { await studio.selectDirectorProfile(name) } })) {
+                    Text("Precision Karaoke").tag("precision")
+                    Text("Gentle Motion").tag("gentle")
+                    Text("Cinematic").tag("cinematic")
+                    Text("Electronic").tag("electronic")
+                    Text("Party Hard").tag("party")
+                }
+                Picker("Intensity", selection: studio.text("directorIntensity", fallback: "moderate")) {
+                    Text("Low · steady").tag("low")
+                    Text("Moderate · musical").tag("moderate")
+                    Text("High · energetic").tag("high")
+                    Text("Maximum · dense").tag("maximum")
+                }
+                .help("How dramatic the execution is")
+                Picker("Creativity", selection: studio.text("directorCreativity", fallback: "moderate")) {
+                    Text("Low · stable picture").tag("low")
+                    Text("Moderate · shapes").tag("moderate")
+                    Text("High · evolving scenes").tag("high")
+                    Text("Maximum · experimental").tag("maximum")
+                }
+                .help("How adventurous the interpretation is")
+                Picker("Aesthetic", selection: studio.text("directorAesthetic", fallback: "elegant")) {
+                    Text("Simple").tag("simple")
+                    Text("Elegant").tag("elegant")
+                    Text("Lovely").tag("lovely")
+                    Text("Wild").tag("wild")
+                }
+                .help("The visual style of the treatment")
                 HStack {
-                    TextField("Typeface", text: studio.text("font"))
-                    Menu("Fonts") {
-                        ForEach(studio.defaults["fonts"]?.array?.compactMap(\.text) ?? [], id: \.self) { font in
-                            Button(font) { studio.settings["font"] = .string(font) }
-                        }
+                    Button("Regenerate", systemImage: "dice") { Task { await studio.redirect() } }
+                        .help("A new seeded arrangement from the same analysis. Nothing is recognised again.")
+                    Spacer()
+                    if studio.previewLoading { ProgressView().controlSize(.small) }
+                }
+                Text(studio.directorSummary ?? (studio.isPrepared ? "The arrangement stays with the song until you regenerate it."
+                                                : "The arrangement is made when the song is prepared."))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Toggle("Reduced motion", isOn: studio.flag("directorReducedMotion"))
+            Toggle("Reduced flashing", isOn: studio.flag("directorReducedFlashing"))
+            if studio.settings["director"]?.flag == true {
+                DisclosureGroup("Direction details", isExpanded: $directionDetails) {
+                    Picker("Lyric pitch movement", selection: studio.text("directorPitch", fallback: "subtle")) {
+                        Text("Off").tag("off")
+                        Text("Subtle").tag("subtle")
+                        Text("Expressive").tag("expressive")
+                    }
+                    Picker("Artwork treatment", selection: studio.text("directorArtwork", fallback: "protect")) {
+                        Text("Protected lighting").tag("protect")
+                        Text("Protected depth").tag("depth")
+                        Text("Static").tag("static")
+                    }
+                    Toggle("Keep palette when regenerating", isOn: studio.directorLock("palette"))
+                    Toggle("Keep layout when regenerating", isOn: studio.directorLock("layout"))
+                    Toggle("Keep character direction when regenerating", isOn: studio.directorLock("character"))
+                }
+            }
+        } header: { Text("Appearance") } footer: {
+            Text("Intensity, creativity and aesthetic are independent. Regenerating reuses the analysis and keeps lyric timing exactly.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Section {
+            LabeledContent("Image") {
+                HStack {
+                    Button("Replace…") {
+                        if let path = FilePicker.choose(FilePicker.images).first { Task { await studio.replaceArtwork(path) } }
+                    }
+                    .help("Replace the artwork for this song. Timing and analysis are kept.")
+                    Button("Procedural") { Task { await studio.replaceArtwork(nil) } }
+                        .help("Use a generated background instead of the artwork.")
+                }
+            }
+            .disabled(!studio.isPrepared || studio.working)
+            if !studio.isPrepared {
+                Text("Choose artwork for a song in Media before preparing.").font(.caption).foregroundStyle(.secondary)
+            }
+        } header: { Text("Artwork") }
+        Section {
+            if studio.isPrepared {
+                if studio.gpuProof?.compositor.composition.automationIntensity != nil {
+                    AmountSlider(label: "Strength", value: $studio.intensity, range: 0...1.5, percent: true)
+                    Button("Edit Modulation Routes…") { showAutomation = true }
+                } else {
+                    LabeledContent("Preset") {
+                        Text(automationPresets.first { $0.0 == studio.settings["automationPreset"]?.text }?.1 ?? "Off")
+                            .foregroundStyle(.secondary)
                     }
                 }
-                HStack {
-                    picker("Spacing", key: "spacing", choices: [("tight", "Tight"), ("normal", "Normal"), ("wide", "Wide")])
-                    picker("Placement", key: "lyricPosition", choices: [("lower", "Lower third"), ("center", "Centre")])
-                }
-                HStack {
-                    Stepper("Visible lines · \(Int(studio.settings["lineCount"]?.number ?? 5))",
-                            value: studio.integer("lineCount", fallback: 5), in: 1...5)
-                    Toggle("Smart size", isOn: studio.flag("smartSize"))
-                }
-            }
-            StudioCard(title: "Lyric colours") {
-                Picker("Theme", selection: Binding(get: { studio.settings["lyricPalette"]?.text ?? "custom" },
-                                                   set: { studio.selectPalette($0) })) {
-                    ForEach(StudioPalette.names, id: \.self) { Text($0.capitalized).tag($0) }
-                }
-                HStack(spacing: 22) {
-                    ColorPicker("Sung word", selection: studio.swatch("accent"), supportsOpacity: false)
-                    ColorPicker("Active line", selection: studio.swatch("active"), supportsOpacity: false)
-                    ColorPicker("Inactive lines", selection: studio.swatch("inactive"), supportsOpacity: false)
-                }
-                Toggle("Randomise active line colour", isOn: Binding(
-                    get: { !(studio.settings["activeColors"]?.array?.isEmpty ?? true) },
-                    set: { studio.updateSwatches(random: $0) }
-                ))
-            }
-        }
-    }
-
-    private var direction: some View {
-        StudioCard(title: "Creative direction") {
-            Toggle("Direct the video automatically", isOn: studio.flag("director"))
-            if studio.settings["director"]?.flag == true {
-                picker("Intensity", key: "directorIntensity", choices: [
-                    ("low", "Low · steady, readable karaoke"), ("moderate", "Moderate · musical movement"),
-                    ("high", "High · energetic, stem-driven"), ("maximum", "Maximum · densely choreographed")])
-                picker("Creativity", key: "directorCreativity", choices: [
-                    ("low", "Low · lyrics over a stable picture"), ("moderate", "Moderate · shapes and transitions"),
-                    ("high", "High · evolving scenes and lyric themes"), ("maximum", "Maximum · experimental")])
-                picker("Aesthetic", key: "directorAesthetic", choices: [
-                    ("simple", "Simple"), ("elegant", "Elegant"), ("lovely", "Lovely"), ("wild", "Wild")])
-                Toggle("Reduced motion", isOn: studio.flag("directorReducedMotion"))
-                HStack(alignment: .firstTextBaseline) {
-                    Button("Auto") { Task { await studio.redirect() } }
-                        .help("Make a different arrangement from the same analysis")
-                        .disabled(studio.working)
-                    Text(studio.directorSummary ?? "The arrangement is kept with the song until you press Auto.")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Text("While on, the director replaces the background, Party motion and musical automation below. Preview and export use the same arrangement. Flashes stay under three per second.")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    private var motion: some View {
-        VStack(spacing: 15) {
-            direction
-            StudioCard(title: "Musical automation") {
+            } else {
                 Picker("Preset", selection: Binding(get: { studio.settings["automationPreset"]?.text ?? "off" },
-                                                      set: studio.selectAutomation)) {
+                                                    set: { studio.selectAutomation($0) })) {
                     ForEach(automationPresets, id: \.0) { key, name in Text(name).tag(key) }
                 }
-                Toggle("Restore saved song automation when available", isOn: Binding(
+                Toggle("Restore saved song automation", isOn: Binding(
                     get: { !studio.visualOverride }, set: { studio.visualOverride = !$0 }))
-                    .controlSize(.small)
-                if studio.settings["automationPreset"]?.text != "off" {
-                    picker("Stem sources", key: "stemMode", choices: [("automatic", "Automatic · discover supplied stems"),
-                           ("master", "Master only"), ("supplied", "Supplied stems"),
-                           ("two-stem", "Separate vocals and accompaniment"),
-                           ("multi-stem", "Separate vocals, drums, bass and other")])
-                    picker("Analysis", key: "acousticQuality",
-                           choices: [("standard", "Standard · 20 ms"), ("detailed", "Detailed · 10 ms")])
-                    Text("Open Composition Preview after preparation to play the result and edit routes.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
             }
-            StudioCard(title: "") {
+        } header: { Text("Musical automation") } footer: {
+            Text(studio.isPrepared ? "Routes from stems and musical features to visual layers."
+                 : "A musical preset is analysed during preparation.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: Character
+
+    @ViewBuilder private var character: some View {
+        if !characterApplies {
+            Section {
+                Text(mode == "artwork" ? "Artwork mode shows the artwork without a character."
+                     : "Automatic composition adds the character only to songs marked Character in Media.")
+                    .foregroundStyle(.secondary)
                 HStack {
-                    Label("Preview from", systemImage: "play.rectangle")
-                    TextField("Seconds into the song", value: $previewStart, format: .number)
-                        .frame(width: 65).accessibilityLabel("Preview start in seconds")
-                    Text("s").foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Audition Effects") {
-                        if studio.settings["extremeMode"]?.flag == true { askToAuditionStrobe = true }
-                        else { Task { await studio.previewLook(position: previewStart) } }
-                    }
-                    .disabled(studio.settings["automationPreset"]?.text != "off" || studio.working || !studio.ffmpeg || studio.previewSong.map { studio.fileIssue($0) != nil } != false)
+                    Button("Use Protogen") { studio.settings["compositionMode"] = .string("protogen") }
+                    Button("Use Hybrid") { studio.settings["compositionMode"] = .string("hybrid") }
                 }
+            } header: { Text("Character") }
+        } else {
+            Section {
+                Toggle("Show character", isOn: Binding(get: { studio.settings["compositionFace"]?.flag ?? true },
+                                                       set: { studio.settings["compositionFace"] = .bool($0) }))
+                Picker("Face preset", selection: Binding(get: { studio.settings["faceExpression"]?.text ?? "" },
+                                                         set: { studio.applyFacePreset($0) })) {
+                    ForEach(studio.facePresets) { Text($0.label).tag($0.name) }
+                }
+                if !studio.faceMatchesPreset && studio.settings["faceDials"] != nil {
+                    Text("Custom dials, edited in the Face Editor.").font(.caption).foregroundStyle(.secondary)
+                }
+                Picker("Style", selection: studio.text("faceStyle", fallback: "solid")) {
+                    ForEach(studio.defaults["faceStyles"]?.array?.compactMap(\.text) ?? ["solid", "matrix"], id: \.self) {
+                        Text($0 == "solid" ? "Smooth" : $0.capitalized).tag($0)
+                    }
+                }
+                if studio.settings["faceStyle"]?.text == "matrix" {
+                    Picker("Visor", selection: studio.text("faceVisor", fallback: "flat")) {
+                        Text("Flat").tag("flat")
+                        Text("Curved").tag("curved")
+                    }
+                    .help("Curved projects the LEDs on an invisible visor surface in the native renderer. Compatibility uses the flat face.")
+                }
+                AmountSlider(label: "Size", value: studio.number("faceScale", fallback: 0.62), range: 0.2...1.1, percent: true)
+                Picker("Position", selection: studio.text("facePlacement", fallback: "upper")) {
+                    ForEach(studio.defaults["facePlacements"]?.array?.compactMap(\.text) ?? [], id: \.self) {
+                        Text($0.capitalized).tag($0)
+                    }
+                }
+                if mode == "hybrid" {
+                    Picker("Side", selection: studio.text("compositionSide", fallback: "auto")) {
+                        Text("Automatic").tag("auto")
+                        Text("Left").tag("left")
+                        Text("Right").tag("right")
+                    }
+                }
+            } header: { Text("Character") }
+            Section {
+                Picker("Profile", selection: studio.text("visorPerformance", fallback: "classic")) {
+                    ForEach(studio.defaults["visorProfiles"]?.array?.compactMap(\.text) ?? ["classic"], id: \.self) {
+                        Text($0.capitalized).tag($0)
+                    }
+                }
+                Toggle("Glow", isOn: studio.flag("faceGlow"))
+                if studio.settings["visorPerformance"]?.text != "classic" {
+                    AmountSlider(label: "Glow response", value: studio.visorDial("glow", fallback: 0.72), percent: true)
+                    Toggle("Reduced motion", isOn: studio.visorFlag("reduceMotion", fallback: false))
+                }
+                Toggle("Follow acoustic events", isOn: studio.flag("faceSound"))
+                    .help("Use vocal activity for articulation and light, and musical structure for movement. Lyric timing is unchanged.")
+                Button("Regenerate Performance", systemImage: "dice") { Task { await studio.regenerateVisor(position: studio.cursor) } }
+                    .disabled(!studio.isPrepared)
+            } header: { Text("Performance") } footer: {
+                Text("Performance settings never change the face preset.").font(.caption).foregroundStyle(.secondary)
             }
-            StudioCard(title: "") {
-                Toggle("Frame motion", isOn: studio.motionFlag("frame")).font(.headline)
-                if studio.motion["frame"]?.flag == true {
-                VStack(alignment: .leading, spacing: 12) {
-                    Picker("Effect", selection: studio.text("partyEffect", fallback: "shuffle")) {
-                        ForEach(effectKeys, id: \.self) { key in Text(studio.effects[key]?.text ?? key).tag(key) }
-                    }
-                    if studio.settings["partyEffect"]?.text == "shuffle" {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 146), alignment: .leading)],
-                                  alignment: .leading, spacing: 8) {
-                            ForEach(effectKeys.filter { $0 != "shuffle" }, id: \.self) { key in
-                                Toggle(studio.effects[key]?.text ?? key, isOn: effectEnabled(key))
-                            }
-                        }
-                        if studio.motion["enabled"]?.array?.isEmpty == true {
-                            Text("Choose at least one effect to use Shuffle.").foregroundStyle(.secondary)
-                        }
-                    }
-                    Picker("Speed", selection: studio.motionNumber("frameSpeed", fallback: 1)) {
-                        Text("½×").tag(0.5)
-                        Text("1×").tag(1.0)
-                        Text("2×").tag(2.0)
-                    }
-                    AmountSlider(label: "Strength", value: studio.motionNumber("frameStrength", fallback: 0.8), percent: true)
+            Section {
+                Button("Face Editor…") { studio.sheet = .face }
+                    .help("Geometry dials, colour, LED columns, visor shape and shell, channel strengths and presets")
+            }
+        }
+    }
+
+    // MARK: Effects
+
+    @ViewBuilder private var effects: some View {
+        Section {
+            Toggle("Frame motion", isOn: studio.motionFlag("frame"))
+            if studio.motion["frame"]?.flag == true {
+                Picker("Effect", selection: studio.text("partyEffect", fallback: "shuffle")) {
+                    ForEach(effectKeys, id: \.self) { key in Text(studio.effects[key]?.text ?? key).tag(key) }
                 }
+                if studio.settings["partyEffect"]?.text == "shuffle" {
+                    ForEach(effectKeys.filter { $0 != "shuffle" }, id: \.self) { key in
+                        Toggle(studio.effects[key]?.text ?? key, isOn: effectEnabled(key))
+                    }
                 }
+                Picker("Speed", selection: studio.motionNumber("frameSpeed", fallback: 1)) {
+                    Text("½×").tag(0.5)
+                    Text("1×").tag(1.0)
+                    Text("2×").tag(2.0)
+                }
+                AmountSlider(label: "Strength", value: studio.motionNumber("frameStrength", fallback: 0.8), percent: true)
             }
             motionChannel("Edge lighting", key: "lights", speed: 0.75, strength: 0.55)
             motionChannel("Hue shifts", key: "hue", speed: 1, strength: 0.65)
-            StudioCard(title: "Equaliser & beat") {
-                picker("Equaliser", key: "waveform", choices: [("off", "Off"), ("center", "Centred & mirrored"),
-                                                               ("bottom", "Bottom"), ("side", "Right side")])
-                HStack(spacing: 15) {
-                    ForEach(Array(zip(["Peak", "Bass", "Voice", "Melody", "Quiet"], studio.equaliserColours)),
-                            id: \.0) { name, colour in
+        } header: { Text("Motion & light") } footer: {
+            Text("The native renderer draws ambient motion, edge lighting and hue. Frame warps and Extreme Strobe export through Compatibility.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        Section {
+            Picker("Equaliser", selection: studio.text("waveform", fallback: "off")) {
+                Text("Off").tag("off")
+                Text("Centred").tag("center")
+                Text("Bottom").tag("bottom")
+                Text("Right side").tag("side")
+            }
+            if studio.settings["waveform"]?.text != "off" {
+                HStack(spacing: 12) {
+                    ForEach(Array(zip(["Peak", "Bass", "Voice", "Melody", "Quiet"], studio.equaliserColours)), id: \.0) { name, colour in
                         Label { Text(name) } icon: { Circle().fill(Color(studioHex: colour)).frame(width: 8, height: 8) }
                     }
                 }
                 .font(.caption).foregroundStyle(.secondary)
-                Toggle("Detect BPM automatically", isOn: Binding(
-                    get: { (studio.settings["bpm"]?.number ?? 0) == 0 },
-                    set: { studio.settings["bpm"] = .number($0 ? 0 : 120) }
-                ))
-                if (studio.settings["bpm"]?.number ?? 0) > 0 {
-                    Stepper("Tempo · \(Int(studio.settings["bpm"]?.number ?? 120)) BPM",
-                            value: studio.integer("bpm", fallback: 120), in: 40...240)
-                }
             }
-            StudioCard(title: "Extreme Strobe") {
-                Toggle("Enable Extreme Strobe", isOn: Binding(
-                    get: { studio.settings["extremeMode"]?.flag == true },
-                    set: { if $0 { askForStrobe = true } else { studio.settings["extremeMode"] = .bool(false) } }
-                ))
-                Text("Rapid full-frame flashes. Seizure risk.").font(.callout).foregroundStyle(.orange)
-            }
-        }
-    }
-
-    private var face: some View {
-        VStack(spacing: 15) {
-            StudioCard(title: "Face overlay") {
-                HStack {
-                    Text("Face-enabled songs use the face in place of the equaliser.")
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Edit Face…") { studio.sheet = .face }
-                }
-                Toggle("Use voice-reactive mouth during untimed lyrics", isOn: studio.flag("faceVocals"))
-            }
-            StudioCard(title: "Vocal separation") {
-                Toggle("Separate vocals before matching", isOn: studio.flag("separateVocals"))
-                VStack(alignment: .leading, spacing: 10) {
-                    picker("Quality", key: "separationQuality",
-                           choices: [("fast", "Fast · Demucs"), ("smooth", "Smooth · MDX-Net")])
-                    Toggle("Keep the isolated vocal beside the song", isOn: studio.flag("keepVocalStem"))
-                    Text(studio.toolStatus("separators", fallback: "No vocal separator is available. The original mix will be used."))
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .disabled(studio.settings["separateVocals"]?.flag != true)
-            }
-        }
+        } header: { Text("Equaliser") }
+        Section {
+            Toggle("Extreme Strobe", isOn: Binding(
+                get: { studio.settings["extremeMode"]?.flag == true },
+                set: { if $0 { askForStrobe = true } else { studio.settings["extremeMode"] = .bool(false) } }))
+                .disabled(studio.isPrepared)
+            Text(studio.isPrepared ? "Set before preparing. Rapid full-frame flashes. Seizure risk."
+                 : "Rapid full-frame flashes. Seizure risk.")
+                .font(.caption).foregroundStyle(.orange)
+        } header: { Text("Strobe") }
     }
 
     private var effectKeys: [String] {
         let order = ["shuffle", "bounce", "pulse", "bloom", "crest", "roll", "wave", "stretch", "vhs"]
         return order.filter { studio.effects[$0] != nil } + studio.effects.keys.filter { !order.contains($0) }.sorted()
-    }
-
-    private func picker(_ label: String, key: String, choices: [(String, String)]) -> some View {
-        Picker(label, selection: studio.text(key, fallback: choices[0].0)) {
-            ForEach(choices, id: \.0) { key, name in Text(name).tag(key) }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func effectEnabled(_ key: String) -> Binding<Bool> {
@@ -294,15 +408,46 @@ struct LookView: View {
         })
     }
 
-    private func motionChannel(_ label: String, key: String, speed: Double, strength: Double) -> some View {
-        StudioCard(title: "") {
-            Toggle(label, isOn: studio.motionFlag(key)).font(.headline)
-            if studio.motion[key]?.flag == true {
-            VStack {
-                AmountSlider(label: "Speed", value: studio.motionNumber(key + "Speed", fallback: speed), range: 0.25...2, suffix: "×")
-                AmountSlider(label: "Strength", value: studio.motionNumber(key + "Strength", fallback: strength), percent: true)
+    @ViewBuilder private func motionChannel(_ label: String, key: String, speed: Double, strength: Double) -> some View {
+        Toggle(label, isOn: studio.motionFlag(key))
+        if studio.motion[key]?.flag == true {
+            AmountSlider(label: "Speed", value: studio.motionNumber(key + "Speed", fallback: speed), range: 0.25...2, suffix: "×")
+            AmountSlider(label: "Strength", value: studio.motionNumber(key + "Strength", fallback: strength), percent: true)
+        }
+    }
+}
+
+/// Lyric highlighting resolution for the prepared song. Unavailable finer
+/// levels fall back in the renderer; the control says which source applies.
+struct HighlightControl: View {
+    let studio: StudioModel
+    let track: Track
+
+    var body: some View {
+        if let pilot = track.acousticPilot, pilot.status == "ready" {
+            Picker("Highlighting", selection: Binding(get: { pilot.mode ?? "adaptive" },
+                                                     set: { mode in Task { await studio.setPresentation(mode) } })) {
+                Text("Word").tag("word")
+                Text("Syllable").tag("syllable")
+                Text("Sound group").tag("sound")
+                Text("Automatic adaptive").tag("adaptive")
             }
+            if let count = pilot.observations {
+                Text(pilot.protectedProjection == true
+                     ? "Experimental pilot · \(count) acoustic occurrences · fresh sound-group timing"
+                     : "Experimental pilot · \(count) acoustic occurrences · existing highlighting")
+                    .font(.caption).foregroundStyle(.secondary)
             }
+        } else if track.generatedTimeline == true {
+            Picker("Highlighting", selection: Binding(get: { track.karaokeMode ?? "adaptive" },
+                                                     set: { mode in Task { await studio.setPresentation(mode) } })) {
+                ForEach(["adaptive", "phrase", "word", "syllable", "progressive"], id: \.self) { Text($0.capitalized).tag($0) }
+            }
+        } else {
+            LabeledContent("Highlighting") { Text((track.karaokeMode ?? "word").capitalized).foregroundStyle(.secondary) }
+        }
+        if track.acousticPilot?.status != "ready", let detail = track.acousticPilot?.detail {
+            Text(detail).font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -399,6 +544,11 @@ extension StudioModel {
     func toolStatus(_ key: String, fallback: String) -> String {
         let available = defaults[key]?.array?.compactMap(\.fields).first { $0["available"]?.flag == true }
         return available?["label"]?.text.map { "Available · \($0)" } ?? fallback
+    }
+
+    /// Only a developer's Python service has the quicker separator, which also finds drums and bass.
+    var hasDemucs: Bool {
+        defaults["separators"]?.array?.compactMap(\.fields).contains { $0["name"]?.text != "protoke" && $0["available"]?.flag == true } ?? false
     }
 
     func text(_ key: String, fallback: String = "") -> Binding<String> {

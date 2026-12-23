@@ -10,6 +10,11 @@ on:
         description: Build, package and smoke-test all release targets
         type: boolean
         default: true
+      only:
+        description: Build one target instead of all
+        type: choice
+        default: ""
+        options: ["", linux-x64, macos-arm64, macos-x64, windows-x64]
   schedule:
     - cron: "23 5 * * 1"
 
@@ -17,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: tests-${{ github.event_name }}-${{ github.ref }}
+  group: tests-${{ github.event_name }}-${{ github.ref }}-${{ inputs.only }}
   cancel-in-progress: true
 
 jobs:
@@ -26,10 +31,11 @@ jobs:
     uses: ./.github/workflows/platforms.yml
     with:
       comprehensive: ${{ github.event_name == 'schedule' || inputs.comprehensive == true }}
+      only: ${{ inputs.only || '' }}
   rehearse-release:
     name: Rehearse release assembly
     needs: platforms
-    if: github.event_name == 'workflow_dispatch' && inputs.comprehensive
+    if: github.event_name == 'workflow_dispatch' && inputs.comprehensive && !inputs.only
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:

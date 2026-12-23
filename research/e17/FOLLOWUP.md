@@ -1,0 +1,5 @@
+# Secondary comparisons
+
+The first evaluation recovered 221 intervals from 497 independent boundary pairs and 170 from the protected selection at 388 proposals. Local replacements at 323 and 349 did little. Test whether a simple sequence objective can exploit the alternatives over longer runs. Maximise summed interval scores with a 0.10 E15 preservation bonus and up to 12 ms adjacent overlap. Use exact quotas of 323 and 349 where the compatibility constraint permits. Fall back to the original per-clip baseline if the quota is infeasible. This is a retrospective, exploratory comparator. The selected research path remains protected.
+
+Adaptive restarts succeeded on constructed repetitions and proposed three additional cuts in the sustained Sloooooow excerpt. Probe a rule that requires stronger physical interruption when 50 ms coherence is high. Use fixed thresholds of 0.80 for coherence and 16 dB for the interruption. Report repeat and sustain counts under both rules. This probe does not set the main experiment's thresholds.

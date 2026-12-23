@@ -78,3 +78,4 @@ windows/**/obj/
 
 # Portable renderer build products
 portable/target/
+windows/tools/

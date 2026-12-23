@@ -2,119 +2,151 @@ import SwiftUI
 import ProtokeCore
 
 struct SyncView: View {
-    @Bindable var studio: StudioModel
+    enum Part { case editor, inspector }
 
-    @State private var showLivePreview = true
+    @Bindable var studio: StudioModel
+    var part: Part = .editor
     @State private var showPhoneticReview = false
 
     var body: some View {
         if let track = studio.track, studio.canReviewTiming {
-            ViewThatFits(in: .vertical) {
-                workspace(track, preview: showLivePreview)
-                ScrollView { workspace(track, preview: showLivePreview) }
+            switch part {
+            case .editor: editor(track)
+            case .inspector: inspector(track)
             }
         } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    PageHeading(title: "Recognise lyrics", subtitle: "Prepare the performance and timing for karaoke.")
-                    StudioCard(title: "Recognition") { JobProgress(studio: studio) }
-                }
-                .padding(24)
+            ContentUnavailableView {
+                Label(part == .editor ? "Timing appears after preparation" : "Sync", systemImage: "waveform")
+            } description: {
+                Text(studio.job?.running == true ? "Preparation is running. Progress is in the toolbar."
+                     : "Prepare the queue in Media to review the performed lyric timeline.")
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
-    private func workspace(_ track: Track, preview: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack {
-                Text(track.summary.name).font(.title3.weight(.semibold)).lineLimit(1)
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
+    // MARK: lower pane: the performed lyric timeline
+
+    private func editor(_ track: Track) -> some View {
+        let content = VStack(alignment: .leading, spacing: 8) {
+            wordActions(track)
+            timelineEditor(track)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 10)
+        return ViewThatFits(in: .vertical) {
+            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            ScrollView { content }
+        }
+        .background(StudioStyle.background)
+    }
+
+    @ViewBuilder private func wordActions(_ track: Track) -> some View {
+        HStack(spacing: 8) {
+            if track.focus != nil {
+                Button("Audition Word", systemImage: "speaker.wave.2") { studio.togglePlayback(word: true) }
+                    .keyboardShortcut("l", modifiers: [.option])
+                    .help("Play the selected word with a little context (⌥L)")
+            }
+            if track.vocalPreview {
+                Toggle("Isolated vocal", isOn: $studio.vocals)
+                    .onChange(of: studio.vocals) { studio.replaceAudio() }
+                    .help("Listen to the vocal stem while timing")
+            }
+            Spacer(minLength: 0)
+            if let focus = track.focus {
+                if let previous = studio.previousWordIndex {
+                    Button("Previous") { Task { await studio.selectWord(previous) } }
+                        .keyboardShortcut(.leftArrow, modifiers: [.option])
+                }
+                if let pending = track.pendingWord, pending != focus.index {
+                    Button("Next Unreviewed") { Task { await studio.selectWord(pending) } }
+                }
+                Button("Leave Untimed") { Task { await studio.saveWord(untimed: true) } }
+                Button(focus.index == track.pendingWord ? "Save & Next" : "Save Timing") {
+                    Task { await studio.saveWord(untimed: false) }
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.rightArrow, modifiers: [.option])
+                .disabled(studio.timing?.canSave != true)
+            } else if let next = studio.nextPending(after: studio.trackIndex), next != studio.trackIndex {
+                Button("Next Song") { Task { await studio.openTrack(next) } }.buttonStyle(.borderedProminent)
+            } else if let previous = studio.previousWordIndex {
+                Button("Previous Word") { Task { await studio.selectWord(previous) } }
+            }
+        }
+        .controlSize(.small)
+        .disabled(studio.working)
+    }
+
+    // MARK: inspector: song, review state and highlighting
+
+    private func inspector(_ track: Track) -> some View {
+        Form {
+            Section {
                 if let job = studio.job, job.review.count > 1 {
-                    Menu("Songs") {
+                    Picker("Song", selection: Binding(get: { studio.trackIndex }, set: { index in
+                        Task { await studio.openTrack(index) }
+                    })) {
                         ForEach(job.review.indices, id: \.self) { index in
                             if let review = job.review[index], review.error == nil, review.output != nil {
-                                let count = review.remaining ?? 0
-                                Button("\(review.name) · \(count) pending") {
-                                    Task { await studio.openTrack(index) }
-                                }
+                                Text("\(review.name) · \(review.remaining ?? 0) pending").tag(index)
                             }
                         }
                     }
                     .disabled(studio.working)
                 }
-                Text(track.summary.performance?.analysis ?? "\(studio.pending) \(studio.pending == 1 ? "word" : "words") to review")
-                    .foregroundStyle(.secondary).font(.caption).monospacedDigit()
-                Button { showLivePreview.toggle() } label: {
-                    Image(systemName: showLivePreview ? "eye.slash" : "eye")
+                LabeledContent("Timing") {
+                    Text(track.summary.performance?.analysis ?? "\(studio.pending) \(studio.pending == 1 ? "word" : "words") to review")
+                        .foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                 }
-                .help(showLivePreview ? "Hide Live Preview" : "Show Live Preview")
-                .accessibilityLabel(showLivePreview ? "Hide Live Preview" : "Show Live Preview")
-            }
-            playback(track)
-            if let sources = track.summary.acousticSources, !sources.isEmpty {
-                Text(sources.map { "\($0.id) (\($0.origin))" }.joined(separator: " · "))
-                    .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
-            }
-            if let warnings = track.summary.acousticWarnings, !warnings.isEmpty {
-                DisclosureGroup("Review stem sources") {
-                    ForEach(warnings, id: \.self) { Text($0).font(.caption).textSelection(.enabled) }
-                }
-                .foregroundStyle(.orange)
-            }
-            if let summary = track.summary.performance {
-                HStack(spacing: 10) {
+                if let summary = track.summary.performance {
                     Text("\(summary.unresolved) uncertain or absent · \(summary.added ?? 0) added · \(summary.repeated ?? 0) repeated · \(summary.fragments ?? 0) vocal fragments")
                         .font(.caption).foregroundStyle(.secondary)
                     performanceReview(track)
                 }
+            } header: { Text(track.summary.name) }
+            Section {
+                HighlightControl(studio: studio, track: track)
+            } header: { Text("Highlighting") } footer: {
+                Text("Finer resolution falls back to the next supported level when it is not available for this song. The preview shows the result.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
-            if preview { LivePreview(studio: studio, track: track).frame(height: 107) }
-            timelineEditor(track)
-        }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .frame(maxHeight: .infinity, alignment: .top)
-    }
-
-    private func playback(_ track: Track) -> some View {
-        HStack(spacing: 8) {
-            Button(studio.playing ? "Pause" : "Play", systemImage: studio.playing ? "pause.fill" : "play.fill") {
-                studio.togglePlayback()
-            }
-            .keyboardShortcut(.space, modifiers: [])
-            if track.focus != nil {
-                Button("Audition", systemImage: "speaker.wave.2") { studio.togglePlayback(word: true) }
-                    .keyboardShortcut("l", modifiers: [.option])
-                    .help("Audition the selected word")
-            }
-            Picker("Playback Speed", selection: $studio.playbackRate) {
-                Text("0.5×").tag(Float(0.5))
-                Text("1×").tag(Float(1))
-            }
-            .pickerStyle(.segmented).labelsHidden().frame(width: 84)
-            if track.vocalPreview {
-                Toggle("Isolated vocal", isOn: $studio.vocals)
-                    .onChange(of: studio.vocals) { studio.replaceAudio() }
-            }
-            Spacer(minLength: 0)
-            Button("Render Preview", systemImage: "play.rectangle") { Task { await studio.preview() } }
-            if studio.songs.indices.contains(studio.trackIndex) {
-                Button("Phonetic Review…", systemImage: "waveform.badge.magnifyingglass") { showPhoneticReview = true }
-                    .sheet(isPresented: $showPhoneticReview) {
-                        let song = studio.songs[studio.trackIndex]
-                        PhoneticReviewView(audio: song.audio, stem: track.vocalSource ?? song.vocals,
-                                           legacy: track.sourceWords ?? track.words, generatedReport: track.analysisReport,
-                                           observedTranscript: track.rawTranscript, reload: {
-                            Task { await studio.reloadTimingPresentation() }
-                        }) { sample in
-                            studio.scrub(sample, centre: true)
-                        }
+            Section {
+                if studio.songs.indices.contains(studio.trackIndex) {
+                    Button("Phonetic Review…", systemImage: "waveform.badge.magnifyingglass") { showPhoneticReview = true }
+                }
+                if let stages = track.summary.stages, !stages.isEmpty {
+                    AnalysisStages(stages: stages, summary: track.summary.stageSummary)
+                }
+                if let sources = track.summary.acousticSources, !sources.isEmpty {
+                    LabeledContent("Sources") {
+                        Text(sources.map { "\($0.id) (\($0.origin))" }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                     }
+                }
+                if let warnings = track.summary.acousticWarnings, !warnings.isEmpty {
+                    DisclosureGroup("Review stem sources") {
+                        ForEach(warnings, id: \.self) { Text($0).font(.caption).textSelection(.enabled) }
+                    }
+                    .foregroundStyle(.orange)
+                }
+            } header: { Text("Inspection") }
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .disabled(studio.working)
+        .sheet(isPresented: $showPhoneticReview) {
+            if studio.songs.indices.contains(studio.trackIndex) {
+                let song = studio.songs[studio.trackIndex]
+                PhoneticReviewView(audio: song.audio, stem: track.vocalSource ?? song.vocals,
+                                   legacy: track.sourceWords ?? track.words, generatedReport: track.analysisReport,
+                                   observedTranscript: track.rawTranscript, reload: {
+                    Task { await studio.reloadTimingPresentation() }
+                }) { sample in
+                    studio.scrub(sample, centre: true)
+                }
             }
         }
-        .buttonStyle(.bordered)
-        .controlSize(.small)
-        .disabled(studio.working)
     }
 
     private func performanceReview(_ track: Track) -> some View {
@@ -171,23 +203,12 @@ struct SyncView: View {
                 Text("Word review complete. Select a word to adjust it.").foregroundStyle(.secondary)
             }
         }
-        .padding(10)
         .frame(maxWidth: .infinity)
-        .background(StudioStyle.surface, in: RoundedRectangle(cornerRadius: 9))
         .disabled(studio.working)
     }
 
     private var timelineControls: some View {
         VStack(spacing: 8) {
-            HStack(spacing: 12) {
-                Text(studioTime(studio.cursor)).font(.system(.caption, design: .monospaced))
-                Slider(value: Binding(get: { studio.cursor }, set: { studio.scrub($0, centre: true) }),
-                       in: 0...max(studio.duration, 0.001)) {
-                    Text("Song position")
-                }
-                .help("Seek through the whole song and centre the timeline on the playhead.")
-                Text(studioTime(studio.duration)).font(.system(.caption, design: .monospaced))
-            }
             HStack {
                 Slider(value: Binding(get: { log(max(0.001, min(studio.timelineSpan, max(1.001, studio.duration)))) },
                                       set: { studio.timelineSpan = exp($0) }),
@@ -508,148 +529,37 @@ private struct TimingCanvas: View {
     }
 }
 
-private struct LivePreview: View {
-    let studio: StudioModel
-    let track: Track
-    @State private var syllablePreview = true
+/// Which analysis stages ran for this song, opened by default when one fell short.
+private struct AnalysisStages: View {
+    let stages: [AnalysisStage]
+    let summary: String?
+    @State private var expanded: Bool
+
+    init(stages: [AnalysisStage], summary: String?) {
+        self.stages = stages
+        self.summary = summary
+        _expanded = State(initialValue: stages.contains(where: \.fellShort))
+    }
 
     var body: some View {
-        let active = activeWord
-        let line = track.lines.firstIndex(where: { indices in
-            if indices.contains(active ?? -1) { return true }
-            guard active == nil, let first = indices.first, let last = indices.last,
-                  track.words[first].presentation == "phrase" else { return false }
-            return track.words[first].start <= studio.cursor && studio.cursor < track.words[last].end
-        })
-        let highlighted = active.flatMap { index in
-            let word = track.words[index]
-            return word.timing_reliable != false || word.manual == true || index == track.focus?.index ? index : nil
-        }
-        let format = track.summary.format == "portrait" ? 9.0 / 16 : 16.0 / 9
-        HStack(alignment: .center, spacing: 16) {
-            GeometryReader { proxy in
-                ZStack {
-                    Color.black
-                    AsyncImage(url: studio.trackArtwork) { image in
-                        image.resizable().scaledToFill()
-                    } placeholder: { Color.black }
-                    .frame(width: proxy.size.width, height: proxy.size.height).clipped()
-                    .overlay(.black.opacity(0.27))
-                    if track.settings["waveform"]?.text != "off" { equaliser }
-                    if let line {
-                        VStack(spacing: 4) {
-                            lyricLine(track.lines[line], active: highlighted)
-                                .font(.custom(track.settings["font"]?.text ?? "Helvetica Neue", size: min(23, proxy.size.width * 0.071))).bold()
-                            if track.lines.indices.contains(line + 1) {
-                                lyricLine(track.lines[line + 1], active: nil, inactive: true)
-                                    .font(.system(size: min(15, proxy.size.width * 0.055)))
-                            }
-                        }
-                        .multilineTextAlignment(.center)
-                        .padding(7)
-                        .background(.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 5))
-                        .frame(maxHeight: .infinity, alignment: track.settings["lyricPosition"]?.text == "center" ? .center : .bottom)
-                        .padding(.bottom, 12)
-                    }
-                }
-            }
-            .aspectRatio(format, contentMode: .fit)
-            .frame(maxHeight: 180)
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            VStack(alignment: .leading, spacing: 7) {
-                Label("Live timing preview", systemImage: "rectangle.on.rectangle").font(.headline)
-                if track.generatedTimeline == true {
-                    Menu {
-                        ForEach(["adaptive", "phrase", "word", "syllable", "progressive"], id: \.self) { value in
-                            Button(value.capitalized) { Task { await studio.setPresentation(value) } }
-                        }
-                    } label: { Text("Highlight · \((track.karaokeMode ?? "adaptive").capitalized)") }
-                } else if track.karaokeMode == "syllable" || track.karaokeMode == "progressive" {
-                    Picker("Highlight", selection: $syllablePreview) {
-                        Text("Word").tag(false)
-                        Text(track.karaokeMode == "progressive" ? "Progressive syllable" : "Syllable").tag(true)
-                    }.pickerStyle(.segmented)
-                }
-                Text("Render Preview shows the finished face, effects and type.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    private var activeWord: Int? {
-        let time = studio.cursor
-        if let focus = track.focus, let timing = studio.timing, (timing.start..<timing.end).contains(time) {
-            return focus.index
-        }
-        return track.words.indices.last(where: { index in
-            let word = track.words[index]
-            return index != track.focus?.index && time >= word.start && time < word.end
-        })
-    }
-
-    private func lyricLine(_ line: [Int], active: Int?, inactive: Bool = false) -> some View {
-        let current = track.settings["active"]?.text ?? "#FFFFFF"
-        let muted = track.settings["inactive"]?.text ?? "#8A99A8"
-        let accent = track.settings["accent"]?.text ?? "#FFD400"
-        let phrase = !inactive && line.first.map { track.words[$0].presentation == "phrase" } == true
-        let parts = line.filter { track.words.indices.contains($0) }.enumerated().map { position, index in
-            let word = track.words[index]
-            let pad = position == 0 ? "" : " "
-            let time = studio.cursor
-            func part(_ text: String, _ colour: String) -> AttributedString {
-                AttributedString(text, attributes: AttributeContainer.foregroundColor(Color(studioHex: colour)))
-            }
-            if syllablePreview, !inactive, index == active, let units = word.karaokeUnits, !units.isEmpty,
-               index != track.focus?.index || studio.timing == nil || studio.timing?.start == word.start && studio.timing?.end == word.end {
-                if let shown = units.first(where: { $0.start <= time && time < $0.end }) {
-                    return part(pad + shown.prefix, current) + part(shown.active, accent) + part(shown.suffix, current)
-                }
-                return part(pad + word.text, current)
-            }
-            let highlighted = index == active || phrase && word.timing_reliable != false
-            return part(pad + word.text, inactive ? muted : highlighted ? accent : current)
-        }
-        return Text(parts.reduce(into: AttributedString()) { $0.append($1) })
-    }
-
-    private var equaliser: some View {
-        Canvas { context, size in
-            guard let analysis = track.visuals, !analysis.bands.isEmpty, track.equaliserColours.count >= 5 else { return }
-            let frame = min(analysis.bands.count - 1, max(0, Int(studio.cursor * analysis.bandRate)))
-            let bands = analysis.bands[frame]
-            let mask = analysis.vocalBands.flatMap { $0.indices.contains(frame) ? $0[frame] : nil }
-            let layout = track.settings["waveform"]?.text ?? "center"
-            for (index, band) in bands.enumerated() {
-                let colourIndex = role(level: band, index: index, mask: mask, frequencies: analysis.frequencies)
-                let paint = GraphicsContext.Shading.color(Color(studioHex: track.equaliserColours[colourIndex]).opacity(0.83))
-                let width = size.width / Double(max(1, bands.count * (layout == "center" ? 2 : 1)))
-                let height = size.height * 0.17 * band / 100
-                if layout == "side" {
-                    let step = size.height / Double(max(1, bands.count))
-                    let length = size.width * 0.15 * band / 100
-                    let rect = CGRect(x: size.width - length, y: Double(index) * step, width: length, height: max(1, step - 1))
-                    context.fill(Path(roundedRect: rect, cornerRadius: 1), with: paint)
-                } else {
-                    let offsets = layout == "center" ? [bands.count + index, bands.count - 1 - index] : [index]
-                    for offset in offsets {
-                        let baseline = layout == "center" ? size.height * 0.57 : size.height
-                        let rect = CGRect(x: Double(offset) * width, y: baseline - height,
-                                          width: max(1, width - 1), height: max(0.5, height))
-                        context.fill(Path(roundedRect: rect, cornerRadius: 1), with: paint)
-                    }
+        DisclosureGroup("Analysis", isExpanded: $expanded) {
+            if let summary { Text(summary).font(.caption).foregroundStyle(.secondary) }
+            ForEach(stages) { stage in
+                LabeledContent {
+                    Text(stage.statusText)
+                        .foregroundStyle(stage.fellShort ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                        .multilineTextAlignment(.trailing)
+                } label: {
+                    Text(stage.title)
+                    if !note(stage).isEmpty { Text(note(stage)).font(.caption).foregroundStyle(.secondary) }
                 }
             }
         }
-        .accessibilityHidden(true)
     }
 
-    private func role(level: Double, index: Int, mask: Int?, frequencies: [Double]) -> Int {
-        if level >= 94 { return 0 }
-        if level < 23 { return 4 }
-        let frequency = frequencies.indices.contains(index) ? frequencies[index] : 0
-        if frequency < 225 { return 1 }
-        if let mask { return mask & (1 << index) != 0 ? 2 : 3 }
-        return (350...2800).contains(frequency) ? 2 : 3
+    private func note(_ stage: AnalysisStage) -> String {
+        var parts = stage.detail.isEmpty ? [] : [stage.detail]
+        if let found = stage.wordsWithSounds, let words = stage.words { parts.append("\(found) of \(words) words have sounds.") }
+        return parts.joined(separator: " ")
     }
 }

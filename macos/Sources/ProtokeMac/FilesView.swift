@@ -1,151 +1,28 @@
 import AppKit
 import SwiftUI
+import ProtokeCore
 
-struct FilesView: View {
+/// Media: the songs in the queue and what was found beside each one.
+struct QueueList: View {
     @Bindable var studio: StudioModel
-    @State private var dropping = false
     @State private var pasteSong: String?
     @State private var pasted = ""
     @State private var showPaste = false
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                PageHeading(title: "Build your queue", subtitle: "Add songs and any written lyrics or artwork you want to use.")
-                HStack {
-                    Button("Add Audio…", systemImage: "plus") {
-                        let paths = FilePicker.choose(FilePicker.audio, multiple: true)
-                        Task { await studio.addSongs(paths) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(!studio.canEditFiles)
-                    Button("Add Folder…", systemImage: "folder.badge.plus") {
-                        if let path = FilePicker.choose(folders: true).first {
-                            Task { await studio.addFolder(path) }
-                        }
-                    }
-                    .disabled(!studio.canEditFiles)
-                    if !studio.canEditFiles {
-                        Spacer()
-                        Button("Edit Queue…") {
-                            Task { await studio.reset(keepSongs: true); studio.changeStep(.files) }
-                        }
-                    }
-                }
-                .disabled(studio.working && studio.canEditFiles)
-
-                .disabled(!studio.canEditFiles && studio.working)
-
+            LazyVStack(alignment: .leading, spacing: 0) {
                 if studio.songs.isEmpty {
-                    StudioCard(title: "") {
-                        ContentUnavailableView("Drop audio or a folder here", systemImage: "square.and.arrow.down",
-                                               description: Text("Protoke finds matching artwork and lyrics beside your songs."))
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: 155)
-                    }
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 11)
-                            .strokeBorder(StudioStyle.accent.opacity(dropping ? 1 : 0.4), style: StrokeStyle(dash: [6, 4]))
-                            .allowsHitTesting(false)
-                    }
-                } else {
-                    if studio.fileIssueCount > 0 {
-                        Label("\(studio.fileIssueCount) \(studio.fileIssueCount == 1 ? "song needs" : "songs need") attention before processing",
-                              systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
-                    }
-                    StudioCard(title: "Songs") {
-                        ForEach($studio.songs) { $song in
-                            VStack(spacing: 10) {
-                                HStack(alignment: .center, spacing: 12) {
-                                    artwork(song.cover ?? studio.cover)
-                                    VStack(alignment: .leading, spacing: 5) {
-                                        Text(song.name).font(.headline).lineLimit(1)
-                                        Text(filename(song.audio)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                        if song.vocals != nil {
-                                            Label("Vocal stem found", systemImage: "mic").font(.caption2).foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    Spacer()
-                                    Toggle("Face", isOn: $song.face).toggleStyle(.switch).controlSize(.small)
-                                    Button {
-                                        let id = song.id
-                                        studio.songs.removeAll { $0.id == id }
-                                    } label: { Image(systemName: "trash") }
-                                    .buttonStyle(.plain).foregroundStyle(.secondary)
-                                    .help("Remove from queue")
-                                    .accessibilityLabel("Remove \(song.name) from queue")
-                                }
-                                ViewThatFits(in: .horizontal) {
-                                    HStack(spacing: 24) {
-                                        PathControl(title: "Artwork", path: $song.cover, extensions: FilePicker.images,
-                                                    empty: studio.cover == nil ? "Neutral background" : "Using shared artwork")
-                                        PathControl(title: "Lyrics", path: $song.lyrics, extensions: FilePicker.lyrics,
-                                                    empty: studio.settings["lyricsFile"]?.text == nil ? "Will be transcribed" : "Check shared lyrics")
-                                    }
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    VStack(alignment: .leading, spacing: 7) {
-                                        PathControl(title: "Artwork", path: $song.cover, extensions: FilePicker.images,
-                                                    empty: studio.cover == nil ? "Neutral background" : "Using shared artwork")
-                                        PathControl(title: "Lyrics", path: $song.lyrics, extensions: FilePicker.lyrics,
-                                                    empty: studio.settings["lyricsFile"]?.text == nil ? "Will be transcribed" : "Check shared lyrics")
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                HStack {
-                                    Button(song.lyricsText?.isEmpty != false ? "Paste Lyrics…" : "Edit Pasted Lyrics…") {
-                                        pasteSong = song.id
-                                        pasted = song.lyricsText ?? ""
-                                        showPaste = true
-                                    }
-                                    if song.lyricsText?.isEmpty == false {
-                                        Button("Remove Pasted Lyrics") { song.lyricsText = "" }
-                                    }
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                                if let choices = song.alternatives, !choices.isEmpty {
-                                    HStack {
-                                        if let files = choices["cover"] { companionChoice("Artwork", files: files, path: $song.cover) }
-                                        if let files = choices["lyrics"] { companionChoice("Written lyrics", files: files, path: $song.lyrics) }
-                                        if let files = choices["vocals"] { companionChoice("Isolated vocals", files: files, path: $song.vocals) }
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                if let issue = studio.fileIssue(song) {
-                                    Label(issue, systemImage: "exclamationmark.circle").font(.caption)
-                                        .foregroundStyle(.orange).frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                            }
-                            .disabled(!studio.canEditFiles || studio.working)
-                            if song.id != studio.songs.last?.id { Divider() }
-                        }
-                    }
+                    Text("No songs yet. Use Add in the toolbar, or drop audio, a folder or a project onto the window.")
+                        .foregroundStyle(.secondary).padding(16)
                 }
-                StudioCard(title: "Shared files") {
-                    PathControl(title: "Fallback artwork", path: pathBinding("cover"), extensions: FilePicker.images)
-                    PathControl(title: "Shared lyrics", path: pathBinding("lyricsFile"), extensions: FilePicker.lyrics)
-                    PathControl(title: "Export folder", path: pathBinding("outputDir"), folders: true, empty: "Beside each song")
+                ForEach($studio.songs) { $song in
+                    row($song)
+                    Divider().padding(.leading, 74)
                 }
-                .disabled(!studio.canEditFiles || studio.working)
             }
-            .padding(24)
-            .contentShape(Rectangle())
         }
-        .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
-            guard studio.canEditFiles, !studio.working else { return false }
-            Task {
-                var files: [String] = []
-                for provider in providers {
-                    let path: String? = await withCheckedContinuation { continuation in
-                        _ = provider.loadObject(ofClass: URL.self) { url, _ in
-                            continuation.resume(returning: url?.resolvingSymlinksInPath().path)
-                        }
-                    }
-                    if let path { files.append(path) }
-                }
-                await studio.addDropped(files)
-            }
-            return true
-        }
+        .background(StudioStyle.background)
         .sheet(isPresented: $showPaste) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Written lyrics").font(.headline)
@@ -165,6 +42,63 @@ struct FilesView: View {
         }
     }
 
+    private func row(_ song: Binding<Song>) -> some View {
+        let value = song.wrappedValue
+        let selected = studio.previewSong?.id == value.id
+        return HStack(alignment: .top, spacing: 12) {
+            artwork(value.cover ?? studio.cover)
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text(value.name).font(.headline).lineLimit(1)
+                    if let state = studio.songState(value) {
+                        Text(state.text).font(.caption).foregroundStyle(state.warning ? Color.orange : Color.secondary)
+                    }
+                    Spacer()
+                    Toggle("Character", isOn: song.face).toggleStyle(.switch).controlSize(.mini)
+                        .help("Let Automatic composition include the protogen for this song")
+                    Button {
+                        let id = value.id
+                        studio.songs.removeAll { $0.id == id }
+                    } label: { Image(systemName: "minus.circle") }
+                    .buttonStyle(.borderless).foregroundStyle(.secondary)
+                    .help("Remove from queue")
+                    .accessibilityLabel("Remove \(value.name) from queue")
+                }
+                HStack(spacing: 18) {
+                    PathControl(title: "Artwork", path: song.cover, extensions: FilePicker.images,
+                                empty: studio.cover == nil ? "Procedural" : "Shared")
+                    PathControl(title: "Lyrics", path: song.lyrics, extensions: FilePicker.lyrics,
+                                empty: value.lyricsText?.isEmpty == false ? "Pasted"
+                                : studio.settings["lyricsFile"]?.text == nil ? "Transcribe" : "Shared")
+                    PathControl(title: "Vocal stem", path: song.vocals, extensions: FilePicker.audio,
+                                empty: "Find or separate")
+                    Button(value.lyricsText?.isEmpty != false ? "Paste Lyrics…" : "Edit Lyrics…") {
+                        pasteSong = value.id
+                        pasted = value.lyricsText ?? ""
+                        showPaste = true
+                    }
+                    .buttonStyle(.link).font(.callout)
+                }
+                if let choices = value.alternatives, !choices.isEmpty {
+                    HStack {
+                        if let files = choices["cover"] { companionChoice("Artwork", files: files, path: song.cover) }
+                        if let files = choices["lyrics"] { companionChoice("Written lyrics", files: files, path: song.lyrics) }
+                        if let files = choices["vocals"] { companionChoice("Isolated vocals", files: files, path: song.vocals) }
+                    }
+                    .controlSize(.small)
+                }
+                if let issue = studio.fileIssue(value) {
+                    Label(issue, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.orange)
+                }
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(selected ? StudioStyle.accent.opacity(0.07) : .clear)
+        .contentShape(Rectangle())
+        .onTapGesture { studio.previewSongID = value.id }
+        .disabled(!studio.canEditFiles || studio.working)
+    }
+
     private func companionChoice(_ title: String, files: [String], path: Binding<String?>) -> some View {
         Menu("Choose \(title.lowercased())") {
             ForEach(files, id: \.self) { file in
@@ -172,6 +106,7 @@ struct FilesView: View {
             }
             Button("Use automatic fallback") { path.wrappedValue = nil }
         }
+        .fixedSize()
     }
 
     private func artwork(_ path: String?) -> some View {
@@ -188,9 +123,142 @@ struct FilesView: View {
         .clipShape(RoundedRectangle(cornerRadius: 7))
         .accessibilityHidden(true)
     }
+}
+
+/// Media inspector: shared inputs, what preparation will do, and the one
+/// Prepare action. These are analysis settings; Studio edits never re-run
+/// them.
+struct MediaInspector: View {
+    @Bindable var studio: StudioModel
+    @State private var advanced = false
+
+    var body: some View {
+        Form {
+            if studio.batchID != nil {
+                Section {
+                    Label(studio.job?.running == true ? "Preparing this queue."
+                          : "Prepared. Sync and Studio edits reuse this analysis.",
+                          systemImage: studio.job?.running == true ? "hourglass" : "checkmark.seal")
+                    if let job = studio.job, !job.running {
+                        ForEach(job.review.indices, id: \.self) { index in
+                            if let row = job.review[index] {
+                                LabeledContent(row.name) {
+                                    Text(row.error != nil ? "Needs attention" : (row.remaining ?? 0) > 0
+                                         ? "\(row.remaining ?? 0) to review" : "Ready")
+                                        .foregroundStyle(row.error != nil ? Color.orange : Color.secondary)
+                                }
+                            }
+                        }
+                        if job.review.contains(where: { $0?.state == "failedPrepare" || $0?.state == "queued" }) {
+                            Button("Retry Unfinished Preparation") { Task { await studio.retryPreparation() } }
+                        }
+                    }
+                    Button("Edit Queue and Prepare Again…") { Task { await studio.reset(keepSongs: true) } }
+                        .disabled(studio.job?.running == true || studio.working)
+                        .help("Discards this preparation. Matching transcripts and cached evidence are reused.")
+                } header: { Text("Preparation") }
+            }
+            Section {
+                PathControl(title: "Fallback artwork", path: pathBinding("cover"), extensions: FilePicker.images)
+                PathControl(title: "Shared lyrics", path: pathBinding("lyricsFile"), extensions: FilePicker.lyrics)
+            } header: { Text("Shared files") }
+            .disabled(!studio.canEditFiles || studio.working)
+            Section {
+                LabeledContent("Recognition") {
+                    Text(studio.toolStatus("engines", fallback: "No recogniser found · written lyrics only"))
+                        .foregroundStyle(.secondary).multilineTextAlignment(.trailing)
+                }
+                Toggle("Separate vocals when no stem is supplied", isOn: studio.flag("separateVocals"))
+                if studio.settings["separateVocals"]?.flag == true {
+                    if studio.hasDemucs {
+                        Picker("Separation", selection: studio.text("separationQuality", fallback: "fast")) {
+                            Text("Fast · Demucs").tag("fast")
+                            Text("Smooth · MDX-Net").tag("smooth")
+                        }
+                    }
+                    Text(studio.toolStatus("separators", fallback: "The separation model is not set up. The original mix is used."))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if studio.defaults["acousticPilotAvailable"]?.flag == true {
+                    Toggle(isOn: $studio.experimentalAcousticPilot) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Experimental acoustic pilot")
+                            Text("Sound-group highlighting for qualified 44.1 or 48 kHz English input. Other input keeps the existing timing.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                DisclosureGroup("Analysis options", isExpanded: $advanced) {
+                    Picker("Stem sources", selection: studio.text("stemMode", fallback: "automatic")) {
+                        Text("Automatic · supplied stems").tag("automatic")
+                        Text("Master only").tag("master")
+                        Text("Supplied stems").tag("supplied")
+                        Text("Separate vocals and accompaniment").tag("two-stem")
+                        if studio.hasDemucs { Text("Separate vocals, drums, bass, other").tag("multi-stem") }
+                        else if studio.settings["stemMode"]?.text == "multi-stem" { Text("Vocals, drums, bass, other · Unavailable").tag("multi-stem") }
+                    }
+                    Picker("Musical analysis", selection: studio.text("acousticQuality", fallback: "standard")) {
+                        Text("Standard · 20 ms").tag("standard")
+                        Text("Detailed · 10 ms").tag("detailed")
+                    }
+                    Toggle("Detect tempo automatically", isOn: Binding(
+                        get: { (studio.settings["bpm"]?.number ?? 0) == 0 },
+                        set: { studio.settings["bpm"] = .number($0 ? 0 : 120) }))
+                    if (studio.settings["bpm"]?.number ?? 0) > 0 {
+                        Stepper("Tempo · \(Int(studio.settings["bpm"]?.number ?? 120)) BPM",
+                                value: studio.integer("bpm", fallback: 120), in: 40...240)
+                    }
+                    Toggle("Keep the isolated vocal beside the song", isOn: studio.flag("keepVocalStem"))
+                    Toggle("Reuse existing word-timed transcripts", isOn: studio.flag("reuseJson"))
+                }
+            } header: { Text("Analysis") } footer: {
+                Text("Prepare recognises and aligns lyrics, then analyses music, stems and artwork. Matching transcripts, stems and cached evidence are reused.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .disabled(!studio.canEditFiles || studio.working)
+            if studio.batchID == nil {
+                Section {
+                    Button {
+                        Task { await studio.prepare() }
+                    } label: {
+                        Label(studio.songs.count > 1 ? "Prepare \(studio.songs.count) Songs" : "Prepare", systemImage: "wand.and.sparkles")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent).controlSize(.large)
+                    .disabled(!studio.canPrepare)
+                    if studio.settings["automationPreset"]?.text != "off" {
+                        Button("Prepare Without Recognising Lyrics") { Task { await studio.prepare(recognise: false) } }
+                            .disabled(!studio.canPrepare)
+                    }
+                    if !studio.ffmpeg, let hint = studio.defaults["ffmpegHint"]?.text {
+                        Label(hint, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                            .font(.caption).textSelection(.enabled)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+    }
 
     private func pathBinding(_ key: String) -> Binding<String?> {
         Binding(get: { studio.settings[key]?.text }, set: { studio.settings[key] = $0.map { .string($0) } })
+    }
+}
+
+extension StudioModel {
+    /// A per-song state for the queue row once the queue is prepared.
+    func songState(_ song: Song) -> (text: String, warning: Bool)? {
+        guard let job, let index = songs.firstIndex(where: { $0.id == song.id }),
+              job.review.indices.contains(index), let row = job.review[index] else { return nil }
+        if row.error != nil { return ("Needs attention", true) }
+        switch row.state {
+        case "ready": return ((row.remaining ?? 0) > 0 ? "\(row.remaining ?? 0) to review" : "Prepared", false)
+        case "queued": return ("Queued", false)
+        case "failedPrepare": return ("Preparation failed", true)
+        case "failedRender": return ("Export failed", true)
+        default: return row.state.map { ($0.capitalized, false) }
+        }
     }
 }
 

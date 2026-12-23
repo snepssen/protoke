@@ -29,6 +29,7 @@ pub fn serve(mut renderer: Renderer) -> Result<()> {
     let mut command = String::new();
     let mut pixels = Vec::new();
     loop {
+        const MAX_SIDE: u32 = 4096;
         const COMMAND_LIMIT: u64 = 20 * 1024 * 1024;
         command.clear();
         let bytes = (&mut input).take(COMMAND_LIMIT).read_line(&mut command)?;
@@ -39,7 +40,19 @@ pub fn serve(mut renderer: Renderer) -> Result<()> {
             command.ends_with('\n'),
             "Incomplete or oversized preview request."
         );
-        match serde_json::from_str(&command)? {
+        let request = match serde_json::from_str(&command) {
+            Ok(request) => request,
+            Err(_) => {
+                writeln!(
+                    output,
+                    "{}",
+                    json!({"id":null,"error":"PREVIEW.INVALID_REQUEST"})
+                )?;
+                output.flush()?;
+                continue;
+            }
+        };
+        match request {
             Request::Close => return Ok(()),
             Request::Patch { id, patch } => match renderer.apply_patch(patch) {
                 Ok(()) => writeln!(output, "{}", json!({"id":id,"patched":true}))?,
@@ -56,8 +69,8 @@ pub fn serve(mut renderer: Renderer) -> Result<()> {
                 intensity,
             } => {
                 let [width, height] = size.unwrap_or(renderer.dimensions().into());
-                if !(1..=1280).contains(&width)
-                    || !(1..=1280).contains(&height)
+                if !(1..=MAX_SIDE).contains(&width)
+                    || !(1..=MAX_SIDE).contains(&height)
                     || !(0..renderer.duration()).contains(&time)
                 {
                     writeln!(

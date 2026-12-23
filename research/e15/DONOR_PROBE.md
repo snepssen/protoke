@@ -1,0 +1,3 @@
+# Secondary donor-retention probe
+
+The open-only primary variant recovered nine references and lost five. Every loss was a distant proposal displaced by the fixed budget. Test one retrospective tightening of the donor rule. Retain the same trained scorer, candidate releases, budget, 0.12 utility margin and .50 donor cutoff. A donor must also have an internal E9 direct attack, corroborated within 18 ms by novelty or E11 adaptive evidence. Require at least 30 ms between this attack and either edge of the donor. An interior attack is evidence that a proposal may bridge two sounds. It cannot prove a merge. No clip-specific test annotation enters this filter.

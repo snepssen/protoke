@@ -1,27 +1,27 @@
 # Build and release Protoke
 
-Protoke currently ships native desktop frontends with a local Python render service and FFmpeg. Use the same checkout for the desktop application and its service. The browser studio and command-line renderer also use that service.
+The Mac, Linux and Windows applications are native and contain no Python. The Windows application is tested on GitHub's hosted machines and has not been used by hand yet. All of them use FFmpeg. The browser studio and command-line renderer use the Python service.
 
 ## Platform capabilities
 
 | Capability | macOS Apple silicon | macOS Intel | Windows x64 | Linux x64 |
 | --- | --- | --- | --- | --- |
 | Desktop UI | SwiftUI, macOS 14+ | SwiftUI, macOS 14+ | WPF, .NET 10 Desktop Runtime | GTK 4 with GStreamer, built on Ubuntu 24.04 |
-| Python studio, FFmpeg rendering and existing projects | Implemented | Implemented | Implemented | Implemented |
-| Shared Swift core | Native | Native | Windows uses its WPF client and Python service | Native through the GTK client |
-| Release artifact | ZIP with app bundle | ZIP with app bundle | Framework-dependent portable ZIP | Portable tar.gz with statically linked Swift runtime |
+| Studio, FFmpeg rendering and existing projects | Native | Native, hosted tests | Native, hosted tests | Native, hosted tests |
+| Shared Swift core | Native | Native | Native, reached through `protoke.exe` | Native through the GTK client |
+| Release artifact | ZIP with app bundle | ZIP with app bundle | ZIP with the .NET and Swift runtimes and libass | Portable tar.gz with statically linked Swift runtime |
 | CPU ONNX fixture | Comprehensive CI | Comprehensive CI | Comprehensive CI | Comprehensive CI |
-| Optional recognition | MLX, ONNX Parakeet, MacWhisper or Whisper | ONNX Parakeet, MacWhisper or Whisper | ONNX Parakeet or Whisper | ONNX Parakeet or Whisper |
+| Optional recognition | MLX, ONNX Parakeet or MacWhisper | ONNX Parakeet or MacWhisper | ONNX Parakeet, not tried yet | ONNX Parakeet |
 
-Native Core ML and native IPA ONNX alignment are experimental in the phonetic integration source. Core ML requires a compatible Mac model. The regular packages use the Python service and omit the optional native ONNX binary dependency. Windows ARM64 and Linux ARM64 have no native package or startup verification in this matrix. Intel macOS uses a real x64 runner. The matrix tests the host OS versions named below. It does not certify older OS releases, GPU acceleration, Linux distributions beyond the stated baseline, or real-world recognition quality.
+Native Core ML and native IPA ONNX alignment are experimental in the phonetic integration source. Core ML requires a compatible Mac model. Regular packages omit the optional native ONNX binary dependency. Windows ARM64 and Linux ARM64 have no native package or startup verification in this matrix. Intel macOS uses a real x64 runner. The matrix tests the host OS versions named below. It does not certify older OS releases, GPU acceleration, Linux distributions beyond the stated baseline, or real-world recognition quality.
 
 ## Build from source
 
-Clone the repository and run the commands below from its root. The application requires Python 3.10+ and a build of FFmpeg that includes FFprobe, libass and libx264. To run the packaging helper use Python 3.11+. The release workflows use Python 3.13, .NET SDK 10.0.405 on Windows and Xcode 26.6 on macOS, and the Swift 6 toolchain supplied by the Ubuntu runner image.
+Clone the repository and run the commands below from its root. All need a build of FFmpeg that includes FFprobe, libass and libx264. To run the packaging helper use Python 3.11+. The release workflows use Python 3.13, .NET SDK 10.0.405 on Windows and Xcode 26.6 on macOS, and the Swift 6 toolchain supplied by the Ubuntu runner image.
 
 ### macOS
 
-Install Xcode or the Command Line Tools with Swift 6 and install Python. Install the full FFmpeg build and then compile the app.
+Install Xcode or the Command Line Tools with Swift 6. Only the packaging helper needs Python. Install the full FFmpeg build and then compile the app.
 
 ```sh
 brew install ffmpeg-full
@@ -30,19 +30,23 @@ swift test --package-path macos
 python3 scripts/release.py build macos-arm64 dist/release
 ```
 
-On an Intel Mac substitute `macos-x64` in the last command. Choose a native shell on Apple silicon. The package uses the app's embedded backend and finds Python and FFmpeg on the host. A nonstandard interpreter can be set with `PROTOKE_PYTHON` for script-based launches.
+On an Intel Mac substitute `macos-x64` in the last command. Choose a native shell on Apple silicon. The app finds FFmpeg on the host. To put it inside the app, run `python3 scripts/media_tools.py EMPTY_FOLDER` and build with `PROTOKE_MEDIA_TOOLS=EMPTY_FOLDER`. That FFmpeg is GPL, so check the terms before you publish such an app.
 
 ### Windows
 
-Install Python, the .NET SDK pinned in [global.json](../global.json), and an FFmpeg build with libass and libx264. CI uses Chocolatey package `ffmpeg` 7.1.1. Open a new PowerShell so changes to PATH take effect.
+Install Swift 6.2.4, Rust 1.91.1, the .NET SDK pinned in [global.json](../global.json), Python for the build scripts, and an FFmpeg build with libass and libx264. CI uses Chocolatey package `ffmpeg` 7.1.1. Open a new PowerShell so changes to PATH take effect.
 
 ```powershell
-dotnet build windows/Protoke.Windows/Protoke.Windows.csproj -c Release
+$env:PROTOKE_ONNX_LIBRARY = python scripts/fetch_runtime.py windows-x64 onnx
+C:\msys64\usr\bin\pacman.exe -Sy --needed mingw-w64-ucrt-x86_64-libass
+python scripts/windows_libass.py libass
+$env:PROTOKE_LIBASS_FOLDER = "$PWD\libass"
+$env:PATH += ";$PWD\libass"
 .\windows\start.bat
 python scripts/release.py build windows-x64 dist/release
 ```
 
-Expand the resulting ZIP and double-click `Run-Protoke.cmd`. The app needs the matching **.NET 10 Desktop Runtime** on a machine without the SDK. [Microsoft .NET deployment](https://learn.microsoft.com/en-us/dotnet/core/deploying/).
+The ZIP carries Protoke's tools, ONNX Runtime, libass from [MSYS2](https://www.msys2.org) and the Swift and .NET runtimes. It needs FFmpeg, and no Python. Windows and Linux archives hold the licence of every Rust crate, so the build needs `cargo` even when `PROTOKE_PORTABLE_BINARY` names a finished renderer.
 
 ### Linux
 
@@ -53,17 +57,17 @@ sudo apt install python3 pkg-config libcurl4-openssl-dev libgtk-4-dev libgstream
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good ffmpeg fonts-dejavu-core
 swift test --package-path macos
 ./linux/start.sh
-python3 scripts/release.py build linux-x64 dist/release
+PROTOKE_ONNX_LIBRARY="$(python3 scripts/fetch_runtime.py linux-x64 onnx)" python3 scripts/release.py build linux-x64 dist/release
 ```
 
-Extract the resulting tar.gz and run `./Protoke/Run-Protoke.sh`. The archive needs a compatible glibc and the host libcurl, GTK, GStreamer and playback plugins. An AppImage still needs a compatible glibc baseline and testing of the GTK/GStreamer integration across target distributions. Start with the Ubuntu-based archive and expand the distribution set after testing that dependency boundary. Windows uses a portable ZIP while the desktop runtime and media tools are installed separately. [Swift installation](https://www.swift.org/install/) · [AppImage packaging guide](https://docs.appimage.org/packaging-guide/index.html).
+Extract the resulting tar.gz and run `./Protoke/Run-Protoke.sh`. The archive needs a compatible glibc and the host libcurl, GTK, GStreamer and playback plugins. An AppImage still needs a compatible glibc baseline and testing of the GTK/GStreamer integration across target distributions. Start with the Ubuntu-based archive and expand the distribution set after testing that dependency boundary. [Swift installation](https://www.swift.org/install/) · [AppImage packaging guide](https://docs.appimage.org/packaging-guide/index.html).
 
 ### Models and troubleshooting
 
 - With local timed JSON and media, rendering needs no model. Install models separately while online if you need transcription or stem separation. See the [README engine table](../README.md#transcription-engines) and use `./setup.sh` or `setup.bat`. Treat each checkpoint's terms separately.
 - To diagnose FFmpeg, run `ffmpeg -filters` and look for `subtitles`. Run `ffmpeg -encoders` and look for `libx264`. Confirm that `ffprobe -version` also works. The macOS build resolver checks the Homebrew full build and can use it even if the minimal FFmpeg appears first on PATH.
 - On Linux use `pkg-config --modversion gtk4 gstreamer-1.0` to check the native dependencies. Install the base and good GStreamer plugins for playback. In CI the GTK startup smoke runs under Xvfb.
-- On Windows use `dotnet --list-runtimes` to check for `Microsoft.WindowsDesktop.App 10.0.x`. The portable ZIP needs x64 Python and desktop runtime when run on the x64 target.
+- On Windows use `dotnet --list-runtimes` to check for `Microsoft.WindowsDesktop.App 10.0.x`. The release ZIP carries that runtime.
 - Keep the private full-song benchmark local. In a checkout with the phonetic implementation, activate its Python environment with NumPy installed, then use `python3 scripts/capture_protoke_corpus.py --help` and `python3 scripts/benchmark_protoke_projects.py --help` to configure the input and results on that machine.
 
 ## Test categories and runners

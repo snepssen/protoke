@@ -3,6 +3,7 @@ mod composition;
 mod gpu;
 mod preview;
 mod tiles;
+mod visor;
 
 use anyhow::{Context, Result, bail, ensure};
 use composition::Composition;
@@ -72,7 +73,7 @@ fn run() -> Result<()> {
             "renderer":ready,"devices":devices.reports(),"problem":problem,
             "offscreen":ready.is_some(),"textCoverage":coverage,"interactiveSurface":false,"persistentPreview":ready.is_some() && coverage,
             "previewPresentation":"bounded-bgra-readback","livePatch":ready.is_some() && coverage,"directEncoding":false,
-            "coverageTransports":["atlas","tiles"],
+            "coverageTransports":["atlas","tiles"],"visorSurface":true,
             "transport":"bgra-pipe","recipeVersions":[1],
             "layers":["image","text","visor","waveform","solid","particles"],
             "unavailable":["video","mask","frame-warp","vhs","extreme-strobe"],

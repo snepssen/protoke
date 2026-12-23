@@ -1,0 +1,158 @@
+{
+ "machine": "M1 MacBook Pro",
+ "song": "Maybe One More, 4:03, curved Protogen, Auto Director",
+ "poses": {
+  "count": 11683,
+  "pythonSeconds": [
+   0.13,
+   0.134
+  ]
+ },
+ "masks": {
+  "pythonSeconds": [
+   2.717,
+   2.75
+  ],
+  "nativeCLISeconds": [
+   0.047,
+   0.049
+  ],
+  "patterns": 855
+ },
+ "directorEditSeconds": {
+  "python": [
+   3.09,
+   3.45
+  ],
+  "native": [
+   0.463,
+   0.474
+  ]
+ },
+ "regenerateSeconds": {
+  "python": [
+   3.417,
+   3.732
+  ],
+  "native": 0.766
+ },
+ "firstPreviewSeconds": {
+  "python": [
+   3.939,
+   4.54
+  ],
+  "native": 1.335
+ },
+ "note": "the upper Python figures ran with a second service at the same time",
+ "oracle": {
+  "tracks": 62,
+  "frames": 57986,
+  "identical": 62
+ },
+ "visualBaseline": {
+  "changed": 0
+ },
+ "tests": {
+  "python": 339,
+  "pythonSkipped": 2,
+  "swift": 68,
+  "releaseAuditFindings": 22
+ },
+ "increment2": {
+  "serviceSeconds": {
+   "curved": {
+    "native": {
+     "baseline": 1.174,
+     "font": 0.022,
+     "position": 0.106,
+     "face-colour": 0.02,
+     "face-size": 0.106,
+     "seed": 0.247,
+     "intensity": 0.245,
+     "aesthetic": 0.251,
+     "regenerate": 0.592
+    },
+    "python": {
+     "baseline": 4.399,
+     "font": 0.023,
+     "position": 0.164,
+     "face-colour": 0.033,
+     "face-size": 0.164,
+     "seed": 3.424,
+     "intensity": 3.77,
+     "aesthetic": 3.563,
+     "regenerate": 3.707
+    }
+   },
+   "flat": {
+    "native": {
+     "baseline": 1.322,
+     "font": 0.024,
+     "position": 0.224,
+     "face-colour": 0.12,
+     "face-size": 0.471,
+     "seed": 0.48,
+     "intensity": 0.475,
+     "aesthetic": 0.481,
+     "regenerate": 0.786
+    },
+    "python": {
+     "baseline": 4.08,
+     "font": 0.025,
+     "position": 0.275,
+     "face-colour": 0.136,
+     "face-size": 0.716,
+     "seed": 3.089,
+     "intensity": 3.532,
+     "aesthetic": 3.333,
+     "regenerate": 3.608
+    }
+   },
+   "flatperf": {
+    "native": {
+     "baseline": 1.27,
+     "font": 0.023,
+     "position": 0.209,
+     "face-colour": 0.12,
+     "face-size": 0.446,
+     "seed": 0.445,
+     "intensity": 0.446,
+     "aesthetic": 0.45,
+     "regenerate": 0.736
+    },
+    "python": {
+     "baseline": 3.841,
+     "font": 0.023,
+     "position": 0.291,
+     "face-colour": 0.141,
+     "face-size": 0.628,
+     "seed": 3.091,
+     "intensity": 3.174,
+     "aesthetic": 3.284,
+     "regenerate": 3.312
+    }
+   }
+  },
+  "note": "Python figures ran three services at once; native ran alone",
+  "oracle": {
+   "cases": 226,
+   "identical": 226,
+   "unseenSongs": 440,
+   "unseenIdentical": 440
+  },
+  "visualBaseline": {
+   "changed": 0
+  },
+  "export": {
+   "frames": 420,
+   "expected": 420,
+   "seconds": 7.0
+  },
+  "tests": {
+   "python": 340,
+   "pythonSkipped": 1,
+   "swift": 70,
+   "releaseAuditFindings": 22
+  }
+ }
+}

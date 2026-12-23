@@ -1,0 +1,119 @@
+{
+ "pass": "E35",
+ "increments": [
+  {
+   "pass": "E35 increment 1",
+   "commit": "16f2d38"
+  },
+  {
+   "pass": "E35 increment 2",
+   "platform": "Ubuntu 24.04 arm64 virtual machine, software Vulkan",
+   "linuxWorkflow": {
+    "checks": [
+     43,
+     43
+    ],
+    "exportSeconds": {
+     "portable7sSong": 16.1,
+     "compatibility7sSong": 6.1
+    },
+    "frames": 420,
+    "endsApartMs": 0.0
+   },
+   "smallPreviewErrorOf255": {
+    "before": 4.69,
+    "after": 0.49
+   },
+   "checks": {
+    "swiftLinux": [
+     140,
+     140
+    ],
+    "python": {
+     "run": 462,
+     "skipped": 1,
+     "failed": 0
+    },
+    "macClean": [
+     52,
+     52
+    ],
+    "visualBaseline": [
+     45,
+     45
+    ],
+    "privatePathFindings": 22,
+    "pilotSHA256": "fbf2e3aa00da2d9abc8ac55b7be00ba59f711df2c2469f9e12aa2a8cb17adcba"
+   },
+   "firstVisionUseSeconds": 28,
+   "notVerified": [
+    "x64",
+    "Windows",
+    "physical GPU",
+    "hardware encoder",
+    "hosted CI",
+    "MLX tests rerun"
+   ]
+  },
+  {
+   "pass": "E35 increment 6",
+   "checks": {
+    "windowsWorkspaceOnMacEngine": [
+     26,
+     26
+    ],
+    "macCleanProject": [
+     52,
+     52
+    ],
+    "macCleanSong": [
+     51,
+     51
+    ],
+    "visualBaseline": [
+     45,
+     45
+    ],
+    "linuxWindowSteps": [
+     29,
+     29
+    ],
+    "linuxArchiveProject": [
+     28,
+     28
+    ],
+    "linuxArchiveSong": [
+     26,
+     27
+    ],
+    "python": {
+     "run": 462,
+     "skipped": 1,
+     "failed": 0
+    },
+    "privatePathFindings": 22,
+    "pilotSHA256": "fbf2e3aa00da2d9abc8ac55b7be00ba59f711df2c2469f9e12aa2a8cb17adcba"
+   },
+   "seconds": {
+    "macNewSong25s": {
+     "prepare": 33.5,
+     "nativeExport": 8.9
+    },
+    "linuxVmNewSong25s": {
+     "prepare": 55.3,
+     "portableExport": 111.0
+    }
+   },
+   "frames25s": 1501,
+   "notVerified": [
+    "Windows",
+    "x64 Linux",
+    "physical GPU outside the Mac",
+    "hardware encoder outside the Mac",
+    "hosted CI",
+    "MLX tests",
+    "real eSpeak NG on Linux"
+   ]
+  }
+ ]
+}

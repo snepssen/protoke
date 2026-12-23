@@ -1,0 +1,56 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Protoke · Acoustic review</title>
+<style>
+*{box-sizing:border-box}body{color:#eaf2f4;background:#091017;margin:auto;max-width:1220px;padding:20px;font:15px/1.45 system-ui}header,.row,.labels{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:12px}h1{font-size:23px;margin:0}small,.dim{color:#a7bac9}button,select{background:#152331;color:inherit;padding:8px 11px;font:inherit;border:1px solid #334758;border-radius:6px;max-width:100%}button{cursor:pointer}button:hover,select:hover{border-color:#64e0e0}.labels{background:#152331;padding:6px;justify-content:space-around;font-weight:600}.labels span:last-child,b{color:#73e8e4}video,canvas{display:block;width:100%;background:#030b10}video{aspect-ratio:32/9}canvas{height:198px;cursor:crosshair}#clock,#readout,pre{font:13px/1.6 ui-monospace,monospace;font-variant-numeric:tabular-nums}#clock{margin-left:auto}#readout{min-height:44px;color:#c7dce5}p{margin:8px 0}.row{margin:9px 0}#note{min-height:24px}details{margin-top:16px;padding:14px;background:#111e29}summary{cursor:pointer}pre{white-space:pre-wrap}#words button{font-size:13px;padding:3px 6px}#words{display:flex;flex-wrap:wrap;gap:4px}button.on{color:#031917;background:#73e8e4}a{color:#8edcf0}#status{color:#ffcb86}
+</style>
+<header><h1>Protoke <small> &nbsp; E11 &nbsp; / &nbsp; Acoustic review</small></h1><select aria-label="Passage" id="pass"></select></header>
+<div class="labels"><span>Qualified · Matrix</span><span>E11 · Follow acoustic events</span></div>
+<video id="film" controls playsinline preload="auto"></video>
+<div class="row"><button id="back" aria-label="Previous frame">−1 frame</button><button id="play">Play</button><button id="forward" aria-label="Next frame">+1 frame</button><select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value=".5">½×</option><option value=".25">¼×</option></select><label id="switch"><input type="checkbox" checked id="solo"> Isolate visor</label><b id="clock"></b></div>
+<div id="status"></div><canvas id="scope" width="1720" height="300" aria-label="Click to seek by acoustic event"></canvas>
+<p id="readout"></p><div id="words"></div><p id="note"></p>
+<div class="dim">Lead spectrum 60 Hz–8.4 kHz · Cyan activity, amber attacks, pink releases, violet backing, white aperture, gold LED intensity. Click a trace or word to seek. Pitch and movement are observations. Mouth values sample the controller before Matrix rounding.</div>
+<details><summary>Inspect sound-group hypotheses and proposed word edits</summary>
+<p>Separate retrospective benchmark. Times below are local to the indicated five-second clip for sound groups and absolute for song edits. No changes were applied.</p>
+<div class="row"><select id="mode" aria-label="Test condition"><option>native</option><option>shift</option><option>missing</option><option>oracle</option></select><select id="group" aria-label="Word and clip"></select></div><pre id="hyp"></pre>
+<select id="song" aria-label="Song"></select><pre id="edits"></pre></details>
+<p class="dim">Local research · For posting · <a href="timeline.json">Full occurrence and evidence data</a> · <a href="benchmark.json">Benchmark</a></p>
+<script>
+const data=/*PAYLOAD*/;
+const $=id=>document.getElementById(id), v=$('film'), pass=$('pass'), scope=$('scope'), ctx=scope.getContext('2d'), base=document.createElement('canvas'), w=base.width=scope.width,h=base.height=scope.height,g=base.getContext('2d');
+const labels={verse:['Maybe One More · ordinary singing','Full production lyrics. Compare the direct transition into the grin around 32 s.'],intro:['Maybe One More · opening','Instrumental opening. Watch the head and mouth independently.'],settle:['Maybe One More · ending','Check the return to the exact saved grin.'],dense:['Single File · dense lyrics','E8 native word hypotheses. Text can be incorrect.'],yodel:['Single File · scat','Untimed articulation. The sound has no forced lexical identity.'],slow:['Verdict Garbage · Sloooooow','Sustained pitch changes. No fabricated word boundaries.'],firework:['Maybe One More · firework','Effect or vocal remains ambiguous.'],repeats:['Maybe One More · rapid repeats','Modulation can resemble retriggers.'],chant:['The Courtesy Forecast · Futhárdás','The repeated final line is confirmed. Its exact interval remains open.'],eeps:['Poor Decision · eeps','High tones may include leakage.'],objections:['Poor Decision · layered voices','A single vocal stem can contain several voices.'],chops:['Poor Decision · acid chops','Rapid retriggers can merge or be missed.'],birthday:['Karubi Birthday · rhythmic words','Cached vocal stem only. Echo may resemble a repeat.'],interrupt:['Karubi Birthday · stutters','Second cached stem. Listen for interruptions before the refrain.'],overlap:['O Come, Save Me · overlap','The independent backing lane is shown in violet. Only lead evidence drives the visor.'],natural:['Natural singing · MCUR','Isolated natural performance control.'],spoken:['Voice Forge · speech','Original fixture word clock.'],lab:['Synthetic · hum and whistle','Known hum 0.45–2.40 s and whistle 2.84–4.14 s. The detector misses the whistle.']};
+for(const [k,[name]] of Object.entries(labels))pass.add(new Option(name,k));
+let c,buttons=[];
+function load(){
+ c=data.clips[pass.value];$('switch').hidden=c.key!=='01';v.src=pass.value+(c.key==='01'&&$('solo').checked?'-visor':'')+'.mp4';v.playbackRate=Number($('speed').value);$('status').textContent='';
+ $('note').textContent=labels[pass.value][1]+' · '+c.source+(c.key==='01'?($('solo').checked?' · Isolated visor layer':' · Protected artwork can obscure the visor'):' · 110 BPM comparison rig');
+ $('words').replaceChildren();buttons=c.words.map(([text,a,b,level])=>{let btn=document.createElement('button');btn.textContent=text;btn.title=level+' · '+(b-a).toFixed(3)+' s';btn.onclick=()=>seek(a);$('words').append(btn);return btn});
+ g.fillStyle='#061322';g.fillRect(0,0,w,h);
+ c.spectrum.forEach((row,j)=>row.forEach((q,i)=>{g.fillStyle='rgb('+[Math.max(4,q*1.6-130),q*.94+8,Math.min(243,q*1.6+21)]+')';g.fillRect(i*w/row.length,139-j*2,w/row.length+1,2)}));
+ for(let j=0;j<c.seconds;j++){g.fillStyle='#94adbf';g.font='17px monospace';g.fillText((c.originSample/c.masterRate+j).toFixed(1),5+w*j/c.seconds,296)}
+ for(let [k,col,y] of [[2,'#62f2de',203],[11,'#bd93ff',206],[3,'#fec168',203],[4,'#ff709a',203],[5,'white',264],[7,'#ffd569',264]]){
+ if(k===11&&c.id!=='overlap')continue;
+ g.strokeStyle=col;g.lineWidth=2;g.beginPath();c.grid.forEach((r,i)=>g.lineTo(i*w/c.grid.length,y-r[k]*54));g.stroke()}
+ draw()
+}
+function draw(){
+ if(!c)return;
+ const t=v.currentTime||0,m=c.originSample/c.masterRate+t,r=c.grid[Math.min(c.grid.length-1,Math.floor(t*100))],event=c.events.find(e=>e[0]<=t&&t<e[1]);
+ $('clock').textContent=m.toFixed(3)+' s   ·   '+Math.round(m*c.masterRate)+' samples @ '+c.masterRate+' Hz';
+ ctx.drawImage(base,0,0);ctx.fillStyle='white';ctx.fillRect(t*w/c.seconds,0,2,h);
+ $('readout').textContent=[r[10],r[0]+' Hz · voicing '+r[1],'continuity '+r[12],'open '+r[5]+' · skew '+r[6],'LED '+Math.round(r[7]*100)+'%','head ('+r[8]+', '+r[9]+')',event?'event '+event[2]+' ±'+Math.round(event[3]*1000)+' ms':'no detected event'].join('   /   ');
+ buttons.forEach((b,i)=>b.classList.toggle('on',c.words[i][1]<=t&&t<c.words[i][2]));
+}
+function seek(t){v.currentTime=Math.max(0,Math.min(t,c.seconds-.001));draw()}
+function tick(){draw();if(!v.paused)requestAnimationFrame(tick)}
+v.onplay=()=>{$('play').textContent='Pause';tick()};v.onpause=()=>{$('play').textContent='Play';draw()};v.onseeked=draw;v.onerror=()=>$('status').textContent='Video unavailable. Keep Review.html beside the paired MP4 files.';
+$('solo').onchange=()=>{const t=v.currentTime;load();v.currentTime=t};pass.onchange=load;$('play').onclick=()=>v.paused?v.play():v.pause();$('speed').onchange=()=>v.playbackRate=Number($('speed').value);
+$('forward').onclick=()=>{v.pause();seek(v.currentTime+1/30)};$('back').onclick=()=>{v.pause();seek(v.currentTime-1/30)};
+scope.onclick=e=>seek(c.seconds*e.offsetX/scope.clientWidth);
+const group=$('group'),mode=$('mode'),song=$('song');
+mode.onchange=()=>{group.replaceChildren();data.links.forEach((q,i)=>{if(q.mode===mode.value)group.add(new Option(q.clip+' · '+q.word,i))});group.onchange()};
+group.onchange=()=>{let q=data.links[group.value],p=q.prior;$('hyp').textContent=(p?'Prior '+p.start.toFixed(3)+'–'+p.end.toFixed(3)+' s':'Missing prior')+' · '+(q.local[1]?'Passed experimental gate':'Review only')+'\n'+q.local[0].map(l=>(l.letters||'extra')+'   '+(l.span?l.span.map(x=>(x/q.rate).toFixed(3)).join('–')+' s   '+(l.inferred?'inferred':l.left||'candidate'):'unresolved')).join('\n')+'\nBoth edges within 30 ms · '+Object.entries(q.correct).map(([m,r])=>m+' '+r.filter(Boolean).length+'/'+r.length).join('   ')};
+for(let k of Object.keys(data.edits).sort())song.add(new Option('E3 · '+k,k));
+song.onchange=()=>$('edits').textContent=data.edits[song.value].map(([a,b])=>a.text+'   '+[a,b].map(t=>t.start.toFixed(3)+'–'+t.end.toFixed(3)+' s').join(' → ')).join('\n')||'No gated edits.';
+mode.onchange();song.onchange();load()
+</script></html>

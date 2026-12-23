@@ -17,14 +17,16 @@ import array
 import math
 import subprocess
 
+import audio_decode
+import implementations
+import native_voice
+
 
 FRAME_RATE = 50.0
 #: A separated vocal only has to be audible to count. A full mix has to look
 #: like a voice as well, so it needs a far higher bar before the mouth moves.
 STEM_THRESHOLD = 0.12
 MIX_THRESHOLD = 0.50
-#: The band a voice lives in, give or take.
-LOW_HZ, HIGH_HZ = 180, 3400
 #: Syllables per second: the range that separates voice from accompaniment.
 SLOWEST_SYLLABLE, FASTEST_SYLLABLE = 2.0, 10.0
 # The least fluctuation that can count as a voice, in level units (0..1).
@@ -37,19 +39,13 @@ MODULATION_FLOOR = 0.01
 def envelope(audio_path, ffmpeg, frame_rate=FRAME_RATE, timeout=900):
     """Vocal-band level per frame, normalised so a loud line reaches 1.0."""
     sample_rate = 4000
-    command = [ffmpeg, "-v", "error", "-i", audio_path,
-               "-af", f"highpass=f={LOW_HZ},lowpass=f={HIGH_HZ}",
-               "-ac", "1", "-ar", str(sample_rate), "-f", "f32le", "pipe:1"]
     try:
-        result = subprocess.run(command, capture_output=True, timeout=timeout)
-    except (OSError, subprocess.TimeoutExpired):
-        return [], frame_rate
-    if result.returncode != 0 or len(result.stdout) < 4:
+        decoded = audio_decode.decode(audio_path, ffmpeg, sample_rate, "voice", timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired, audio_decode.DecodeError):
         return [], frame_rate
 
     samples = array.array("f")
-    usable = len(result.stdout) - (len(result.stdout) % 4)
-    samples.frombytes(result.stdout[:usable])
+    samples.frombytes(decoded)
 
     window = max(1, int(sample_rate / frame_rate))
     levels = []
@@ -129,6 +125,9 @@ class VocalTrack:
         putting the mix's modulation test in front of that only throws away
         the held notes it was meant to catch.
         """
+        native = implementations.choose("Voice measurement", native_voice.measure(audio_path, isolated))
+        if native:
+            return cls(*native, FRAME_RATE, **options)
         levels, frame_rate = envelope(audio_path, ffmpeg)
         if isolated:
             strengths = _moving_average(levels,

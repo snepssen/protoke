@@ -1,0 +1,167 @@
+{
+ "pass": "E30 increment 1",
+ "machine": "M1 MacBook Pro",
+ "song": "Maybe One More, 4:03, 1080p60 composition",
+ "method": "scripts/profile_look_edit.py drives app.py --native-service as the Mac app does; edits are cumulative; wall time is the HTTP round trip; steps come from PROTOKE_PREVIEW_PROFILE",
+ "serviceWallSecondsBefore": {
+  "artwork": {
+   "baseline": 0.1915,
+   "font": 0.0073,
+   "colour": 0.007,
+   "position": 0.0067,
+   "lines-1": 0.006,
+   "lines-2": 0.0068,
+   "size": 0.0067,
+   "face-glow": 0.0071,
+   "face-colour": 0.0068
+  },
+  "protogen-flat": {
+   "baseline": 3.1214,
+   "font": 2.0932,
+   "colour": 2.091,
+   "position": 2.0918,
+   "lines-1": 2.0967,
+   "lines-2": 2.0934,
+   "size": 2.0909,
+   "face-glow": 2.0998,
+   "face-colour": 2.0894
+  },
+  "protogen-curved": {
+   "baseline": 3.7933,
+   "font": 2.9903,
+   "colour": 2.9972,
+   "position": 3.0075,
+   "lines-1": 2.9734,
+   "lines-2": 2.9722,
+   "size": 2.9744,
+   "face-glow": 2.9643,
+   "face-colour": 2.9804
+  }
+ },
+ "serviceWallSecondsAfter": {
+  "protogen-flat": {
+   "baseline": 2.9536,
+   "font": 0.0116,
+   "colour": 0.012,
+   "position": 2.1019,
+   "lines-1": 2.1484,
+   "lines-2": 2.1198,
+   "size": 0.0121,
+   "face-glow": 2.0945,
+   "face-colour": 2.0953
+  },
+  "protogen-curved": {
+   "baseline": 3.8449,
+   "font": 0.0087,
+   "colour": 0.008,
+   "position": 0.0574,
+   "lines-1": 0.0568,
+   "lines-2": 0.0576,
+   "size": 0.0082,
+   "face-glow": 0.0576,
+   "face-colour": 0.0581
+  }
+ },
+ "stepsBefore": {
+  "artwork": {
+   "transcript": 0.0017,
+   "project_presentation": 0.0002,
+   "direction_for": 0.0001,
+   "style_lyrics": 0.0032,
+   "face": 0.0,
+   "equaliser": 0.0,
+   "cover": 0.0,
+   "recipe": 0.0003,
+   "cleanup": 0.0005
+  },
+  "protogen-flat": {
+   "transcript": 0.0019,
+   "project_presentation": 0.0003,
+   "direction_for": 0.0001,
+   "style_lyrics": 0.0037,
+   "face": 2.0843,
+   "equaliser": 0.0,
+   "cover": 0.0,
+   "recipe": 0.0004,
+   "cleanup": 0.0012
+  },
+  "protogen-curved": {
+   "transcript": 0.0017,
+   "project_presentation": 0.0002,
+   "direction_for": 0.0,
+   "style_lyrics": 0.0032,
+   "face": 2.9824,
+   "equaliser": 0.0,
+   "cover": 0.0,
+   "recipe": 0.0004,
+   "cleanup": 0.001
+  }
+ },
+ "faceRebuildProfile": "cProfile: flat time in face_render.write_face_ass (eye outlines, Matrix cells); curved time in face_visor.compile_track LED patterns",
+ "inApp": [
+  {
+   "edit": "prepare+first preview (Smooth)",
+   "serviceSeconds": 1.7203,
+   "installSeconds": 0.0589,
+   "residentMiB": 227.1
+  },
+  {
+   "edit": "For posting",
+   "serviceSeconds": 1.0562,
+   "installSeconds": 0.0411,
+   "residentMiB": 249.8
+  },
+  {
+   "edit": "Matrix (flat)",
+   "serviceSeconds": 2.114,
+   "installSeconds": 0.0474,
+   "residentMiB": 279.9
+  },
+  {
+   "edit": "Curved",
+   "serviceSeconds": 3.048,
+   "installSeconds": 0.0771,
+   "residentMiB": 282.9
+  },
+  {
+   "edit": "Position Lower",
+   "serviceSeconds": 0.0992,
+   "installSeconds": 0.061,
+   "residentMiB": 228.2
+  },
+  {
+   "edit": "Glow off",
+   "serviceSeconds": 0.1006,
+   "installSeconds": 0.061,
+   "residentMiB": 228.2
+  },
+  {
+   "edit": "One line",
+   "serviceSeconds": 0.0877,
+   "installSeconds": 0.075,
+   "residentMiB": 231.8
+  },
+  {
+   "edit": "Large size",
+   "serviceSeconds": 0.0224,
+   "installSeconds": 0.0871,
+   "residentMiB": 231.9
+  }
+ ],
+ "parity": {
+  "faceIdentityTests": 7,
+  "cumulativeCurvedEditsVsFreshBuild": "visor and text assets byte-identical",
+  "compileTrackVsPreviousCommit": "4 settings cases identical"
+ },
+ "tests": {
+  "python": {
+   "ran": 325,
+   "skipped": 1,
+   "failures": 0,
+   "new": 6
+  },
+  "swift": "unchanged since E29 (51 passed); no Swift changes",
+  "releaseAuditPrivatePathFindings": 22
+ },
+ "qualifiedHelperSHA256": "fbf2e3aa00da2d9abc8ac55b7be00ba59f711df2c2469f9e12aa2a8cb17adcba"
+}

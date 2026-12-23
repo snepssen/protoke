@@ -246,7 +246,7 @@ def eye_outline(eye, mirrored=False, sharpness=0.0):
 
 # --------------------------------------------------------------------- mouth
 
-def _lens(half_width, aperture, lift, steps=30, sharpness=0.0):
+def _lens(half_width, aperture, lift, steps=30, sharpness=0.0, skew=0.0):
     """A closed mouth aperture: an ellipse bent along a smiling centre line.
 
     Built directly rather than by offsetting a curve. The tips of a mouth are
@@ -259,6 +259,8 @@ def _lens(half_width, aperture, lift, steps=30, sharpness=0.0):
         x = half_width * math.cos(angle)
         ratio = x / half_width if half_width else 0.0
         centre = MOUTH_CENTRE_Y + lift * 0.75 - lift * 1.75 * ratio * ratio
+        # Carry the corner tilt through the last open frames as well.
+        centre -= skew * ratio
         y = centre + (aperture / 2.0) * math.sin(angle)
         if sharpness > 0.0:
             # Towards the diamond in the same box: an angular open mouth.
@@ -292,7 +294,7 @@ def mouth_outline(mouth, sharpness=0.0):
             spine = _quadratic(left, (0.0, MOUTH_CENTRE_Y + lift * 0.75),
                                right, steps=16, sharpness=sharpness)
         return [_stroke(spine, MOUTH_THICKNESS * mouth.weight)]
-    return [_lens(half_width, aperture, lift, sharpness=sharpness)]
+    return [_lens(half_width, aperture, lift, sharpness=sharpness, skew=skew)]
 
 
 def _jagged(left, right, lift, amount, peaks=2, sharpness=0.0):
@@ -454,6 +456,17 @@ def _draw(shapes, scale):
     return " ".join(parts)
 
 
+def matrix_bounds(resting):
+    """Fixed panel shared by the editor and export, including wide profiles."""
+    eye = resting.eye.with_openness(1.0)
+    shapes = face_shapes_for(face_shapes.Face(eye, face_shapes.VISEMES["ah"]))
+    shapes.extend(mouth_outline(resting.mouth, resting.sharpness))
+    xs = [x for shape in shapes for x, _ in shape]
+    ys = [y for shape in shapes for _, y in shape]
+    pad = (max(xs) - min(xs)) * 0.04
+    return min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad
+
+
 def build_face_ass(words, duration, colour="#4FE3F5", video_format="landscape",
                    placement=DEFAULT_PLACEMENT, scale=DEFAULT_SCALE,
                    step_rate=DEFAULT_STEP_RATE, glow=True, motion=1.0,
@@ -462,7 +475,7 @@ def build_face_ass(words, duration, colour="#4FE3F5", video_format="landscape",
                    vocals=None,
                    expression=face_expression.DEFAULT_EXPRESSION,
                    blink_every=face_expression.BLINK_EVERY, dials=None,
-                   blink_seed=20260906, checkpoint=None):
+                   blink_seed=20260906, checkpoint=None, reduced=False, manual_tempo=False, character=None, placement_region=None):
     """Return ``(ass_document, event_count, performance)`` for a whole track.
 
     An event is written when the pose changes, and in any case often enough
@@ -470,33 +483,122 @@ def build_face_ass(words, duration, colour="#4FE3F5", video_format="landscape",
     glides between its start and end position, so the movement is continuous
     rather than stepped even though the shapes are not.
     """
+    motion_track = face_motion(words, duration, step_rate=step_rate, motion=motion, style=style,
+                               columns=columns, tempo=tempo, beat_phase=beat_phase,
+                               beat_confidence=beat_confidence, vocals=vocals, expression=expression,
+                               blink_every=blink_every, dials=dials, blink_seed=blink_seed,
+                               checkpoint=checkpoint, reduced=reduced, manual_tempo=manual_tempo,
+                               character=character)
+    document, count = render_face_ass(motion_track, colour=colour, video_format=video_format,
+                                      placement=placement, scale=scale, glow=glow,
+                                      placement_region=placement_region)
+    return document, count, motion_track.performance
+
+
+class FaceMotion:
+    """A flat face track before colour, glow, placement and size are applied.
+
+    ``segments`` holds, per subtitle event, its start and end, the pose's
+    outlines in face units, its light level, and the head offset at both
+    ends. ``drawings`` caches the ASS drawing strings per drawing scale.
+    """
+
+    def __init__(self, segments, lit, performance):
+        self.segments = segments
+        self.lit = lit
+        self.performance = performance
+        self.drawings = {}
+
+    def drawn(self, unit_scale):
+        if unit_scale not in self.drawings:
+            self.drawings.clear()
+            self.drawings[unit_scale] = [_draw(shapes, unit_scale) for _, _, shapes, _, _, _ in self.segments]
+        return self.drawings[unit_scale]
+
+
+def face_width_for(video_format="landscape", scale=DEFAULT_SCALE):
+    """The face's width in pixels."""
+    profile = video_formats.get_video_format(video_format)
+    width, height = int(profile["width"]), int(profile["height"])
+    return min(width, height * 1.35) * max(0.15, min(float(scale), 1.2))
+
+
+def unit_scale_for(video_format="landscape", scale=DEFAULT_SCALE):
+    """Pixels per face unit: what a track's drawings are scaled by."""
+    return face_width_for(video_format, scale) / UNIT
+
+
+def render_face_ass(track, colour="#4FE3F5", video_format="landscape", placement=DEFAULT_PLACEMENT,
+                    scale=DEFAULT_SCALE, glow=True, placement_region=None):
+    """Apply colour, glow, placement and size to a :class:`FaceMotion`.
+
+    Returns ``(ass_document, event_count)``.
+    """
     profile = video_formats.get_video_format(video_format)
     width, height = int(profile["width"]), int(profile["height"])
     placement_ratio = PLACEMENTS.get(placement, PLACEMENTS[DEFAULT_PLACEMENT])
-    scale = max(0.15, min(float(scale), 1.2))
-    face_width = min(width, height * 1.35) * scale
+    face_width = face_width_for(video_format, scale)
     unit_scale = face_width / UNIT
-    centre_x = width / 2.0
-    centre_y = height * placement_ratio
+    centre_x = width/2.0
+    centre_y = height*placement_ratio
+    if placement_region:
+        centre_x,centre_y = width*placement_region[0],height*placement_region[1]
+    colour_code = ass_colour(colour)
 
-    keys = face_visemes.mouth_keyframes(words, vocals=vocals)
+    def head_at(offset):
+        dx, dy, tilt = offset
+        return centre_x + dx * face_width, centre_y + dy * face_width, tilt
+
+    events = []
+    drawings = track.drawn(unit_scale)     # a native track refreshes its segments here
+    for (pose_start, end, _, light, first, last), drawing in zip(track.segments, drawings):
+        start_x, start_y, start_tilt = head_at(first)
+        end_x, end_y, end_tilt = head_at(last)
+        movement = (f"\\move({start_x:.1f},{start_y:.1f},"
+                    f"{end_x:.1f},{end_y:.1f})")
+        rotation = f"\\frz{start_tilt:.2f}"
+        if abs(end_tilt - start_tilt) > 0.01:
+            rotation += f"\\t(\\frz{end_tilt:.2f})"
+        finish = (f"\\bord9\\3c{colour_code}\\3a&H70&\\blur11"
+                  if glow else "\\bord0\\blur1.2")
+        if track.lit:
+            brightness = light / 24
+            alpha = round(255 * (1 - brightness))
+            halo = round(188 - 70 * brightness)
+            finish = (f"\\bord{6 + 3 * brightness:.1f}\\3c{colour_code}"
+                      f"\\3a&H{halo:02X}&\\blur{6 + 5 * brightness:.1f}"
+                      if glow else "\\bord0\\blur1.2")
+            finish += f"\\1a&H{alpha:02X}&"
+        events.append(
+            f"Dialogue: 0,{_ass_time(pose_start)},{_ass_time(end)},"
+            f"Face,,0,0,0,{{\\an7{movement}{rotation}\\shad0"
+            f"\\1c{colour_code}{finish}\\p1}}{drawing}\n")
+    document = ASS_HEADER.format(width=width, height=height,
+                                 colour=colour_code) + "".join(events)
+    return document, len(events)
+
+
+def face_motion(words, duration, step_rate=DEFAULT_STEP_RATE, motion=1.0,
+                style=SOLID, columns=face_matrix.DEFAULT_COLUMNS,
+                tempo=None, beat_phase=0.0, beat_confidence=1.0, vocals=None,
+                expression=face_expression.DEFAULT_EXPRESSION,
+                blink_every=face_expression.BLINK_EVERY, dials=None,
+                blink_seed=20260906, checkpoint=None, reduced=False, manual_tempo=False, character=None):
+    """The expensive half of a flat face track: poses, outlines and head motion."""
     performing = face_visemes.sung_spans(words, vocals=vocals)
-    # A face dialled in through the editor overrides the named expression, so
-    # a saved preset renders exactly as it previewed.
-    if dials:
-        import face_presets
+    import face_presets
 
-        resting = face_presets.to_face(dials)
-    else:
-        resting = face_expression.resting_face(expression)
+    resting = face_presets.resolve(dials, expression)
+    keys = face_visemes.mouth_keyframes(
+        words, vocals=vocals, resting_mouth=resting.mouth)
     performance = face_expression.EyePerformance(
         duration, expression=expression, seed=blink_seed,
         blink_every=blink_every)
     head = face_expression.HeadMotion(tempo=tempo, beat_phase=beat_phase,
                                       amount=motion, seed=blink_seed,
                                       beat_confidence=beat_confidence)
+    shared = vocals if hasattr(vocals, "mouth_for") else None
     step = 1.0 / max(4.0, float(step_rate))
-    colour_code = ass_colour(colour)
 
     def idleness(time):
         """0 while the face is performing, 1 once it has settled to rest."""
@@ -509,13 +611,24 @@ def build_face_ass(words, duration, colour="#4FE3F5", video_format="landscape",
                 return 0.0
         return 1.0
 
-    def head_at(time, singing):
-        dx, dy, tilt = head.at(time, singing=singing)
-        return centre_x + dx * face_width, centre_y + dy * face_width, tilt
+    def motion_at(time):
+        if character:
+            pose = character.pose_at(time)
+            return (*pose.position,pose.angles[2])
+        # Both adjoining events must agree at the same timestamp. A
+        # per-event singing flag jumps when the between-lines gain changes.
+        if reduced:
+            return 0., 0., 0.
+        if shared:
+            clock, amount = shared.motion(time, head.tempo, head.beat_phase, manual_tempo)
+            return tuple(v * amount for v in head.at(clock))
+        idle = idleness(time)
+        gain = 1.0 + (face_expression.BETWEEN_LINES - 1.0) * idle
+        return tuple(v * gain for v in head.at(time, singing=True))
 
-    def muzzle_at(time, singing):
+    def muzzle_at(time):
         """How much further the mouth travels than the eyes, in face units."""
-        dx, dy, _ = head.at(time, singing=singing)
+        dx, dy, _ = motion_at(time)
         extra = MOUTH_PARALLAX - 1.0
         return dx * UNIT * extra, dy * UNIT * extra * 0.5
 
@@ -524,16 +637,7 @@ def build_face_ass(words, duration, colour="#4FE3F5", video_format="landscape",
     # inside them change. Bounds taken per pose would make the whole panel
     # jump every time the mouth opened.
     matrix = style == MATRIX
-    grid_bounds = None
-    if matrix:
-        widest = face_shapes_for(
-            face_shapes.Face(resting.eye.with_openness(1.0),
-                             face_shapes.VISEMES["ah"]))
-        xs = [x for shape in widest for x, _ in shape]
-        ys = [y for shape in widest for _, y in shape]
-        pad = (max(xs) - min(xs)) * 0.04
-        grid_bounds = (min(xs) - pad, min(ys) - pad,
-                       max(xs) + pad, max(ys) + pad)
+    grid_bounds = matrix_bounds(resting) if matrix else None
 
     # A panel is bolted to the head; its cells do not slide. So matrix mode
     # does not need an event every eighth of a second to keep the movement
@@ -541,26 +645,14 @@ def build_face_ass(words, duration, colour="#4FE3F5", video_format="landscape",
     # four megabyte subtitle track and an eighteen megabyte one.
     segment = MOTION_SEGMENT * (4.0 if matrix else 1.0)
 
-    events = []
-    state = None          # (pose key, drawing, singing)
+    segments = []
+    state = None          # (pose key, shapes, light)
     pose_start = 0.0
 
-    def flush(end, singing):
+    def flush(end):
         if state is None or end - pose_start < 0.005:
             return
-        start_x, start_y, start_tilt = head_at(pose_start, singing)
-        end_x, end_y, end_tilt = head_at(end, singing)
-        movement = (f"\\move({start_x:.1f},{start_y:.1f},"
-                    f"{end_x:.1f},{end_y:.1f})")
-        rotation = f"\\frz{start_tilt:.2f}"
-        if abs(end_tilt - start_tilt) > 0.01:
-            rotation += f"\\t(\\frz{end_tilt:.2f})"
-        finish = (f"\\bord9\\3c{colour_code}\\3a&H70&\\blur11"
-                  if glow else "\\bord0\\blur1.2")
-        events.append(
-            f"Dialogue: 0,{_ass_time(pose_start)},{_ass_time(end)},"
-            f"Face,,0,0,0,{{\\an7{movement}{rotation}\\shad0"
-            f"\\1c{colour_code}{finish}\\p1}}{state[1]}\n")
+        segments.append((pose_start, end, state[1], state[2], motion_at(pose_start), motion_at(end)))
 
     mouth_hint = 0
     steps = int(math.ceil(max(0.0, duration) / step)) + 1
@@ -568,38 +660,44 @@ def build_face_ass(words, duration, colour="#4FE3F5", video_format="landscape",
         if checkpoint is not None and index % 12 == 0:
             checkpoint()
         time = index * step
-        rest_blend = idleness(time)
-        singing = rest_blend < 1.0
         openness = performance.openness_at(time)
         sung, mouth_hint = face_visemes.mouth_at(keys, time, mouth_hint)
 
-        # One face, blended: the sung mouth towards the resting one as the
-        # singing dies away, and the eyes closing over the top of whatever
-        # that lands on. Nothing here swaps between shapes.
-        singing_face = face_shapes.Face(resting.eye, sung)
-        pose = singing_face.blended(resting, rest_blend)
-        pose = face_shapes.Face(pose.eye.with_openness(
-            pose.eye.openness * openness), pose.mouth)
-
-        # A grid quantises anyway, so matrix poses are compared coarsely —
-        # finer buckets would emit new events that light identical cells.
+        animated = character.pose_at(time) if character else None
+        pose = face_shapes.Face(resting.eye.with_openness(
+            resting.eye.openness * openness), sung if keys else resting.mouth,
+            resting.sharpness)
+        light = 24
         buckets = 10 if matrix else 24
-        key = (tuple(round(v * buckets) for v in pose.eye.values()),
-               tuple(round(v * buckets) for v in pose.mouth.values()))
+        if animated:
+            from face_visor import eye_shapes
+            key = (tuple(round(v*buckets) for v in animated.mouth.values()),
+                   tuple(round(v*24) for v in animated.eyes), tuple(round(v*2) for v in animated.gaze))
+            light = round(sum(animated.lighting[:2])*12)
+            def shapes_at():
+                return list(eye_shapes(resting,animated)) + mouth_outline(animated.mouth,resting.sharpness)
+        else:
+            key = (tuple(round(v * buckets) for v in pose.eye.values()),
+                   tuple(round(v * buckets) for v in pose.mouth.values()))
+            if shared and not reduced:
+                position = min(len(shared.light) - 1, max(0, shared._index(time)))
+                light = round(shared.light[position] * 24)
+                if state:
+                    light = max(state[2] - 1, min(state[2] + 1, light))
+            def shapes_at():
+                return face_shapes_for(pose, muzzle_at(time))
+        key = (key, light)
         if state is None or key != state[0] or \
                 time - pose_start >= segment:
-            flush(time, state[2] if state else singing)
-            shapes = face_shapes_for(pose, muzzle_at(time, singing))
+            flush(time)
+            shapes = shapes_at()
             if matrix:
                 shapes = face_matrix.matrix_shapes(
                     shapes, columns=columns, bounds=grid_bounds)
-            state = (key, _draw(shapes, unit_scale), singing)
+            state = (key, shapes, light)
             pose_start = time
-    flush(max(duration, step), state[2] if state else False)
-
-    document = ASS_HEADER.format(width=width, height=height,
-                                 colour=colour_code) + "".join(events)
-    return document, len(events), performance
+    flush(max(duration, step))
+    return FaceMotion(segments, bool(character or shared and not reduced), character or performance)
 
 
 def write_face_ass(path, words, duration, **options):

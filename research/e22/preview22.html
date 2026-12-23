@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Protoke E22 · Lyric timing review</title>
+<style>
+:root { color-scheme: dark; font-family: system-ui, sans-serif; background: #10191c; color: #e7f2ef; }
+body { margin: 0; }
+main { max-width: 930px; margin: auto; padding: 3rem clamp(1rem, 5vw, 3rem); }
+h1 { margin: 0 0 1.7rem; font-size: clamp(1.7rem, 4vw, 3rem); letter-spacing: -.035em; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+label { display: grid; gap: .35rem; font-size: .88rem; font-weight: 600; }
+select, button { font: inherit; color: inherit; border: 1px solid #5b7878; border-radius: .45rem;
+  padding: .55rem .7rem; background: #1b2c2f; appearance: auto; }
+button { cursor: pointer; }
+a { color: #83e3c9; }
+audio { width: 100%; margin-top: 1rem; }
+section { margin-top: 1.5rem; border: 1px solid #395457; border-radius: 1rem; padding: clamp(1rem, 4vw, 2rem);
+  background: #172528; }
+#lyrics { font: 650 clamp(1.6rem, 4.5vw, 2.8rem)/1.5 Georgia, serif; color: #acbfbc; margin: 0; }
+.word { display: inline-block; position: relative; white-space: pre; }
+.fill { position: absolute; inset: 0 auto auto 0; color: #9af4d1; pointer-events: none;
+  clip-path: inset(0 100% 0 0); }
+#caption,#clock { color: #b6cdc8; }
+#clock { margin-top: 1.25rem; font-variant-numeric: tabular-nums; }
+#diagnostic { max-width: 100%; margin-top: 1rem; display: block; border-radius: .45rem; }
+#segments { margin-top: 1rem; min-height: 1.4em; color: #c3ded8; font: .9rem/1.5 ui-monospace, monospace; }
+:focus-visible { outline: 2px solid #9af4d1; outline-offset: 3px; }
+</style>
+</head>
+<body>
+<main>
+<h1>Protoke E22 lyric timing review</h1>
+<div class="toolbar">
+<label>Excerpt<select id="scene"></select></label>
+<label>Highlighting<select id="mode">
+<option value="whole">Whole word</option><option value="syllable">Syllable</option>
+<option value="sound">Supported sound groups</option><option value="mixed" selected>Mixed adaptive</option>
+</select></label>
+<button id="restart">Play excerpt</button>
+</div>
+<audio id="audio" preload="metadata" controls></audio>
+<section aria-label="Lyrics">
+<p id="lyrics"></p>
+<div id="clock"></div>
+<div id="segments"></div>
+</section>
+<p id="caption"></p>
+<a id="figureLink"><img id="diagnostic" alt="Acoustic evidence and candidate timing"></a>
+</main>
+<script type="application/json" id="data">/*SCENES*/</script>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const scenes = JSON.parse(byId('data').textContent);
+const player = byId('audio');
+const selector = byId('scene');
+const mode = byId('mode');
+let scene, words, frame;
+for (const item of scenes) selector.add(new Option(item.title, item.id));
+function position() { return Math.floor(player.currentTime * scene.rate + scene.audioOrigin); }
+function seekSample(s) { player.currentTime = (s - scene.audioOrigin) / scene.rate; }
+function makeWord(word) {
+  const box = document.createElement('span');
+  box.className = 'word';
+  box.dataset.text = word.text;
+  const text = document.createTextNode(word.text);
+  const fill = document.createElement('span');
+  fill.className = 'fill';
+  fill.textContent = word.text;
+  fill.setAttribute('aria-hidden', 'true');
+  box.append(text, fill);
+  return { word, box, text, fill };
+}
+function setScene(value) {
+  if (frame) cancelAnimationFrame(frame);
+  scene = scenes.find(item => item.id === value);
+  player.pause();
+  player.src = scene.audio;
+  player.addEventListener('loadedmetadata', () => seekSample(scene.span[0]), {once:true});
+  words = scene.words.map(makeWord);
+  const lyrics = byId('lyrics');
+  lyrics.replaceChildren();
+  for (const [i, w] of words.entries()) lyrics.append(i ? ' ' : '', w.box);
+  if (!words.length) lyrics.textContent = 'Lyrics unavailable for this passage';
+  byId('caption').textContent = scene.caption;
+  byId('diagnostic').src = scene.figure;
+  byId('figureLink').href = scene.figure;
+  paint();
+}
+function width(item, count) {
+  if (!count) return 0;
+  if (count === item.text.length) return item.box.getBoundingClientRect().width;
+  const range = document.createRange();
+  range.setStart(item.text, 0);
+  range.setEnd(item.text, count);
+  return range.getBoundingClientRect().right - item.box.getBoundingClientRect().left;
+}
+function paint() {
+  const sample = position();
+  let active;
+  for (const item of words) {
+    const {word, box, fill} = item;
+    const start = word.publishedWord.startSample, end = word.publishedWord.endSample;
+    const current = start <= sample && sample < end;
+    const parts = word.presentation[mode.value];
+    let count = sample >= end ? word.text.length : 0;
+    if (current) {
+      count = parts.filter(p => p.startSample <= sample).at(-1)?.utf16Range[1] ?? 0;
+      active = {word, parts};
+    }
+    const w = box.getBoundingClientRect().width;
+    fill.style.clipPath = `inset(0 ${Math.max(0,w-width(item,count))}px 0 0)`;
+    box.dataset.highlightEnd = count;
+    box.toggleAttribute('data-current',current);
+  }
+  byId('clock').textContent = (sample/scene.rate).toFixed(3) + ' s';
+  byId('segments').textContent = active ? active.parts.map(
+    p => active.word.text.slice(...p.utf16Range)).join(' · ') : '';
+}
+function tick() {
+  if (position() >= scene.span[1]) { player.pause(); seekSample(scene.span[1]); }
+  paint();
+  if (!player.paused) frame=requestAnimationFrame(tick);
+}
+byId('restart').addEventListener('click', () => { seekSample(scene.span[0]); player.play(); });
+selector.addEventListener('change', () => setScene(selector.value));
+mode.addEventListener('change', paint);
+player.addEventListener('play', () => { if (frame) cancelAnimationFrame(frame); tick(); });
+player.addEventListener('seeked', paint);
+player.addEventListener('timeupdate', paint);
+window.addEventListener('resize', paint);
+document.fonts.ready.then(paint);
+setScene(selector.value);
+</script>
+</body>
+</html>

@@ -72,11 +72,45 @@ signals and routes. Preview (`studio_gpu_preview`) and export (`render_item` →
 surroundings), six `rim-<n>.png` outline sectors, and `analysis.json` (method, coverage, faces,
 salient boxes, palette, light direction, quietest third for text).
 
-Masks come from Apple's Vision framework (`VNGenerateForegroundInstanceMaskRequest`, macOS 14+). It is
-part of the OS, so there are no downloaded weights or licences to manage. Detected faces are kept
-inside the subject so background distortion never warps them. Elsewhere, a colour-contrast heuristic
-is tried and used only when its mask is compact and plausibly sized. Otherwise the artwork stays one
-layer.
+Masks come from Apple's Vision framework (`VNGenerateForegroundInstanceMaskRequest`, macOS 14+).
+The local text detector combines line and character quadrilaterals and discards recognised strings.
+Faces and salient objects are recorded as candidate regions. Elsewhere a conservative colour-contrast
+mask can furnish rim light and the protection layer reserves common title and credit areas.
+
+#### Protected artwork contract
+
+`protoke.artwork-protection/1` uses normalised top-left image coordinates. `text` contains ordered
+quadrilaterals, `edgeInset` is measured against the shorter side, and `fallbackBands` records when title and
+credit bands are used. `regions` also records faces, foreground availability and salient objects. Add a
+same-size grayscale file named `<artwork-stem>.protect.png` next to artwork to protect additional areas.
+White pixels add protection. Packed projects carry the manual mask with the artwork.
+
+The app samples the original plate once. It composites animated atmosphere and foreground contour light,
+restores unchanged source pixels over the protected areas, then renders karaoke text independently. The
+protected texture has solid interiors for glyphs and shadows and a narrow feather outside them. With a
+stationary original underneath, the restoration layer cannot leave a displaced duplicate of the title.
+Art uses the same contain geometry in preview and export, including when a landscape cover is presented
+in a portrait frame. If analysis fails entirely, the original uses a static composition.
+
+Artwork and scene caches are keyed independently. Adding, replacing or removing art, editing the manual
+mask and changing semantic analysis can invalidate a scene without restarting recognition. A matching
+packed project retains the seed and plan. Scene changes and artwork analysis run outside the job lock,
+so playback can continue while the recipe is regenerated.
+
+#### Visual verification
+
+The old native preview allocated a 960×540 composition and defaulted to a 480×270 drawable, which was
+then enlarged to fit the window. The old directed artwork was also decoded into analysis layers and
+transformed by camera, grading and parallax. Those transforms were already visible in unencoded frames.
+The native preview now shares the export composition dimensions and sizes the drawable against window
+backing pixels. Half resolution remains selectable. The artwork layer bypasses the legacy FFmpeg cover
+resample for directed renders.
+
+`scripts/check_protected_artwork.py` takes local media and a native renderer. It renders corresponding
+master-clock frames, asserts pixel stability inside protected regions at the requested sizes and checks
+decoded H.264 separately. `protokerender --output - --frame INDEX` emits one unencoded BGRA frame through
+the same Metal and IOSurface path as export. Samples can be exercised at 720p, 1080p, 1440p, 4K and portrait
+without exporting the full track at every size.
 
 ## Controls
 
@@ -114,5 +148,5 @@ whatever the aesthetic.
   recipe is renderer-neutral (Metal on macOS, wgpu elsewhere).
 - The native acoustic pass and Vision artwork masks are macOS-only today. On Windows and Linux, words
   keep their ASR timing, `vocalActivity` comes from a vocal stem when available, and artwork uses the
-  heuristic or stays one layer. These paths are implemented but not run on Windows or Linux hardware
+  heuristic or stays one layer. These paths have not run on Windows or Linux graphics hardware
   in this pass.

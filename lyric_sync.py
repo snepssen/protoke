@@ -14,13 +14,17 @@ MIN_WORD_SECONDS = 0.06
 
 
 def write_json(path, data):
+    write_text(path, json.dumps(data, ensure_ascii=False))
+
+
+def write_text(path, text):
     """Replace a sidecar only after its complete new contents have been written."""
     path = Path(path)
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", delete=False,
                                      dir=path.parent, suffix=".tmp") as handle:
         temp = handle.name
         try:
-            json.dump(data, handle, ensure_ascii=False)
+            handle.write(text)
             handle.close()
             os.replace(temp, path)
         finally:
@@ -88,8 +92,12 @@ class Draft:
 
     def bounds(self, index, edits=None):
         edits = self.edits if edits is None else edits
-        _, (_, start) = self.anchor(index, -1, edits)
+        before, (_, start) = self.anchor(index, -1, edits)
         _, (end, _) = self.anchor(index, 1, edits)
+        # A recognised word may begin before the previous one has ended.
+        word = self.words[index]
+        if word.get("timing_reliable", True) and before is not None and str(before) not in edits:
+            start = min(start, word["start"])
         return start, min(end, self.duration)
 
     def check_index(self, index, revisit):
@@ -169,7 +177,11 @@ class Draft:
         right, _ = self.anchor(index, 1, self.edits)
         words, _ = self.resolved()
         word = words[index]
+        # Propose what is shown: an overlapping word is highlighted until the next begins.
+        start, end = max(word["start"], low), min(word["end"], high)
+        if end <= start:
+            start, end = word["start"], word["end"]
         return {"index": index, "text": word["text"], "low": low, "high": high,
-                "start": word["start"], "end": word["end"], "leftAnchor": left, "rightAnchor": right,
+                "start": start, "end": end, "leftAnchor": left, "rightAnchor": right,
                 "previous": words[index - 1]["text"] if index else "",
                 "next": words[index + 1]["text"] if index + 1 < len(words) else ""}

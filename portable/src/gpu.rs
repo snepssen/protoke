@@ -1,7 +1,7 @@
 use crate::{
     ass,
     composition::{Composition, Kind, Quad},
-    tiles,
+    tiles, visor,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -165,6 +165,8 @@ struct Gpu {
     textures: BindGroupLayout,
     uniforms: BindGroupLayout,
     pipeline: RenderPipeline,
+    visor: BindGroupLayout,
+    visor_pipeline: RenderPipeline,
     fault: Fault,
 }
 
@@ -208,7 +210,7 @@ impl Gpu {
                 ty: BindingType::Buffer {
                     ty: BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: BufferSize::new(16),
+                    min_binding_size: BufferSize::new(32),
                 },
                 count: None,
             }],
@@ -234,9 +236,9 @@ impl Gpu {
             step_mode: VertexStepMode::Instance,
             attributes: &attributes,
         }];
-        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+        let build = |layout: &PipelineLayout, paint| device.create_render_pipeline(&RenderPipelineDescriptor {
             label: Some("Protoke compositor"),
-            layout: Some(&layout),
+            layout: Some(layout),
             vertex: VertexState {
                 module: &shader,
                 entry_point: Some("quad"),
@@ -251,7 +253,7 @@ impl Gpu {
             multisample: Default::default(),
             fragment: Some(FragmentState {
                 module: &shader,
-                entry_point: Some("paint"),
+                entry_point: Some(paint),
                 compilation_options: Default::default(),
                 targets: &[Some(ColorTargetState {
                     format: OUTPUT,
@@ -262,6 +264,34 @@ impl Gpu {
             multiview: None,
             cache: None,
         });
+        let pipeline = build(&layout, "paint");
+        let entry = |binding, ty, size| BindGroupLayoutEntry {
+            binding,
+            visibility: ShaderStages::FRAGMENT,
+            ty: BindingType::Buffer {
+                ty,
+                has_dynamic_offset: false,
+                min_binding_size: BufferSize::new(size),
+            },
+            count: None,
+        };
+        let visor = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("Curved visor"),
+            entries: &[
+                entry(
+                    0,
+                    BufferBindingType::Uniform,
+                    std::mem::size_of::<visor::Light>() as u64,
+                ),
+                entry(1, BufferBindingType::Storage { read_only: true }, 4),
+            ],
+        });
+        let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("Curved visor pipeline"),
+            bind_group_layouts: &[&textures, &uniforms, &visor],
+            push_constant_ranges: &[],
+        });
+        let visor_pipeline = build(&layout, "paint_visor");
         Self {
             device,
             queue,
@@ -269,6 +299,8 @@ impl Gpu {
             textures,
             uniforms,
             pipeline,
+            visor,
+            visor_pipeline,
             fault,
         }
     }
@@ -472,8 +504,56 @@ impl Coverage {
 enum Source {
     Image(Arc<Sampled>),
     Ass(Box<Coverage>),
+    Curved(Box<Curved>),
     Solid,
     Particles,
+}
+
+struct Curved {
+    visor: visor::Visor,
+    light: Buffer,
+    binding: BindGroup,
+}
+
+impl Curved {
+    /// The LED table goes to the GPU once. A frame sends only its pose.
+    fn new(gpu: &Gpu, mut visor: visor::Visor) -> Self {
+        let masks = std::mem::take(&mut visor.masks);
+        let buffer = |label, size, usage| {
+            gpu.device.create_buffer(&BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: usage | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let cover = buffer("Visor LEDs", masks.len() as u64, BufferUsages::STORAGE);
+        gpu.queue.write_buffer(&cover, 0, &masks);
+        let light = buffer(
+            "Visor pose",
+            std::mem::size_of::<visor::Light>() as u64,
+            BufferUsages::UNIFORM,
+        );
+        let binding = gpu.device.create_bind_group(&BindGroupDescriptor {
+            label: Some("Curved visor"),
+            layout: &gpu.visor,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: light.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: cover.as_entire_binding(),
+                },
+            ],
+        });
+        Self {
+            visor,
+            light,
+            binding,
+        }
+    }
 }
 
 struct PreparedLayer {
@@ -497,6 +577,7 @@ pub struct Metrics {
     pub tile_upload_bytes: u64,
     pub tile_dictionary_upload_bytes: u64,
     pub tile_resource_bytes: u64,
+    pub visor_geometry_bytes: u64,
     pub tile_atlas_fallbacks: u64,
     pub gpu_reconstruct_seconds: Option<f64>,
     pub gpu_sampling_and_blend_seconds: Option<f64>,
@@ -580,6 +661,7 @@ impl Renderer {
         let mut bytes = 0;
         let mut tile_settings = tile_settings;
         let mut tile_resource_bytes = 0;
+        let mut visor_geometry_bytes = 0;
         for layer in &scene.layers {
             let asset = || base.join(layer.asset.as_ref().unwrap());
             let source = match layer.kind {
@@ -615,6 +697,11 @@ impl Renderer {
                         Source::Image(tex)
                     }
                 }
+                Kind::Visor if layer.asset.as_ref().unwrap().ends_with(visor::SUFFIX) => {
+                    let track = visor::Visor::open(&asset())?;
+                    visor_geometry_bytes += track.masks.len() as u64;
+                    Source::Curved(Box::new(Curved::new(&gpu, track)))
+                }
                 Kind::Text | Kind::Visor | Kind::Waveform => Source::Ass(Box::new(Coverage {
                     ass: ass::open_track(&asset(), scene.width, scene.height)?,
                     atlas: Atlas::default(),
@@ -633,7 +720,7 @@ impl Renderer {
             };
             let uniform = gpu.device.create_buffer(&BufferDescriptor {
                 label: Some("Frame time and layer mode"),
-                size: 16,
+                size: 32,
                 usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
@@ -678,6 +765,7 @@ impl Renderer {
                 gpu_sampling_and_blend_seconds: timing.as_ref().map(|_| 0.),
                 asset_and_atlas_bytes: bytes,
                 tile_resource_bytes,
+                visor_geometry_bytes,
                 ..Default::default()
             },
             timing,
@@ -734,6 +822,10 @@ impl Renderer {
         let (width, height) = (self.scene.width, self.scene.height);
         let ratio = width as f32 / height as f32;
         let mix = self.scene.automation_intensity.unwrap_or(1.);
+        let (w, h) = (self.target.width() as f32, self.target.height() as f32);
+        let scale = (w / width as f32).min(h / height as f32);
+        let (active_w, active_h) = (width as f32 * scale, height as f32 * scale);
+        let area = [(w - active_w) / 2., (h - active_h) / 2., active_w, active_h];
         self.quads.clear();
         self.segments.clear();
         let mut upload = 0;
@@ -779,6 +871,18 @@ impl Renderer {
                     }
                     1.
                 }
+                Source::Curved(curved) => {
+                    let (rect, mut color, light) = curved.visor.pose(now, width, height);
+                    let look = self.scene.evaluate(i, now, mix, None).0;
+                    for (c, tint) in color.iter_mut().zip(look.color) {
+                        *c *= tint;
+                    }
+                    self.quads.push(Quad::new(rect, color));
+                    self.gpu
+                        .queue
+                        .write_buffer(&curved.light, 0, bytemuck::bytes_of(&light));
+                    0.
+                }
                 Source::Solid => {
                     self.quads.push(self.scene.evaluate(i, now, mix, None).0);
                     2.
@@ -796,7 +900,7 @@ impl Renderer {
             self.gpu.queue.write_buffer(
                 &layer.uniform,
                 0,
-                bytemuck::cast_slice(&[ratio, now as f32 / 1_000_000., mode, width as f32]),
+                bytemuck::cast_slice(&[[ratio, now as f32 / 1_000_000., mode, 0.], area]),
             );
         }
         self.metrics.coverage_seconds += started.elapsed().as_secs_f64();
@@ -826,18 +930,8 @@ impl Renderer {
                 })],
                 ..Default::default()
             });
-            let (w, h) = (self.target.width() as f32, self.target.height() as f32);
-            let scale = (w / width as f32).min(h / height as f32);
-            let (active_w, active_h) = (width as f32 * scale, height as f32 * scale);
             if (self.target.width(), self.target.height()) != (width, height) {
-                pass.set_viewport(
-                    (w - active_w) / 2.,
-                    (h - active_h) / 2.,
-                    active_w,
-                    active_h,
-                    0.,
-                    1.,
-                );
+                pass.set_viewport(area[0], area[1], active_w, active_h, 0., 1.);
             }
             pass.set_pipeline(&self.gpu.pipeline);
             pass.set_vertex_buffer(0, self.instances.slice(..));
@@ -852,6 +946,13 @@ impl Renderer {
                 };
                 pass.set_bind_group(0, &texture.binding, &[]);
                 pass.set_bind_group(1, &layer.binding, &[]);
+                if let Source::Curved(curved) = &layer.source {
+                    pass.set_pipeline(&self.gpu.visor_pipeline);
+                    pass.set_bind_group(2, &curved.binding, &[]);
+                    pass.draw(0..4, segment.clone());
+                    pass.set_pipeline(&self.gpu.pipeline);
+                    continue;
+                }
                 pass.draw(0..4, segment.clone());
             }
         }

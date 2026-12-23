@@ -1,0 +1,386 @@
+{
+ "machine": "M1 MacBook Pro, 16 GB",
+ "onnxRuntime": "1.32.0",
+ "model": "parakeet-tdt-0.6b-v2 ONNX, full precision",
+ "comparedWith": "onnx-asr 0.13.0",
+ "recordings": [
+  {
+   "song": "Maybe One More (mix)",
+   "seconds": 243.4,
+   "words": 228,
+   "nativeWords": 228,
+   "identical": true,
+   "differing": 0,
+   "pythonSeconds": 21.8,
+   "nativeSecondsWithLoading": 29.5
+  },
+  {
+   "song": "The Courtesy Forecast (mix)",
+   "seconds": 85.0,
+   "words": 216,
+   "nativeWords": 216,
+   "identical": true,
+   "differing": 0,
+   "pythonSeconds": 7.4,
+   "nativeSecondsWithLoading": 13.2
+  },
+  {
+   "song": "O Come, Save Me (lead)",
+   "seconds": 85.0,
+   "words": 175,
+   "nativeWords": 175,
+   "identical": true,
+   "differing": 0,
+   "pythonSeconds": 7.8,
+   "nativeSecondsWithLoading": 12.4
+  },
+  {
+   "song": "Verdict Garbage (mix)",
+   "seconds": 85.0,
+   "words": 213,
+   "nativeWords": 213,
+   "identical": true,
+   "differing": 0,
+   "pythonSeconds": 9.1,
+   "nativeSecondsWithLoading": 13.2
+  },
+  {
+   "song": "Karubi Birthday (vocal)",
+   "seconds": 205.9,
+   "words": 315,
+   "nativeWords": 315,
+   "identical": true,
+   "differing": 0,
+   "pythonSeconds": 18.9,
+   "nativeSecondsWithLoading": 24.6
+  },
+  {
+   "song": "Swept Clean PL (vocal)",
+   "seconds": 264.8,
+   "words": 495,
+   "nativeWords": 495,
+   "identical": true,
+   "differing": 0,
+   "pythonSeconds": 25.0,
+   "nativeSecondsWithLoading": 32.2
+  },
+  {
+   "song": "I-There (vocal)",
+   "seconds": 318.4,
+   "words": 626,
+   "nativeWords": 626,
+   "identical": true,
+   "differing": 0,
+   "pythonSeconds": 28.1,
+   "nativeSecondsWithLoading": 34.4
+  },
+  {
+   "song": "Pilot performance 44k.wav",
+   "seconds": 7.0,
+   "words": 31,
+   "nativeWords": 31,
+   "identical": true,
+   "differing": 0,
+   "pythonSeconds": 1.1,
+   "nativeSecondsWithLoading": 8.8
+  },
+  {
+   "song": "intro.master.wav",
+   "seconds": 6.0,
+   "words": 0,
+   "nativeWords": 0,
+   "identical": true,
+   "differing": 0,
+   "pythonSeconds": 0.7,
+   "nativeSecondsWithLoading": 5.6
+  },
+  {
+   "song": "dense.lead.wav",
+   "seconds": 8.0,
+   "words": 39,
+   "nativeWords": 39,
+   "identical": true,
+   "differing": 0,
+   "pythonSeconds": 0.7,
+   "nativeSecondsWithLoading": 3.7
+  },
+  {
+   "song": "settle.master.wav",
+   "seconds": 8.0,
+   "words": 3,
+   "nativeWords": 3,
+   "identical": true,
+   "differing": 0,
+   "pythonSeconds": 0.8,
+   "nativeSecondsWithLoading": 4.6
+  }
+ ],
+ "wordsCompared": 2341,
+ "engines": {
+  "song": "Maybe One More, 243 s",
+  "nativeOnnxSeconds": 24.7,
+  "nativeLoadSeconds": 4.4,
+  "nativePeakMB": 3069,
+  "pythonOnnxSecondsLoaded": 21.8,
+  "mlxSeconds": 9.8,
+  "mlxPeakMB": 1371
+ },
+ "mlxAgainstOnnx": [
+  {
+   "song": "Maybe One More",
+   "mlxWords": 194,
+   "onnxWords": 228,
+   "matched": 164
+  },
+  {
+   "song": "The Courtesy Forecast",
+   "mlxWords": 217,
+   "onnxWords": 216,
+   "matched": 215
+  },
+  {
+   "song": "O Come, Save Me",
+   "mlxWords": 172,
+   "onnxWords": 175,
+   "matched": 165
+  }
+ ],
+ "cancelSeconds": 0.41,
+ "tests": {
+  "python": 349,
+  "swiftRecognition": 6,
+  "releaseAuditFindings": 22,
+  "visualBaselineChanged": 0
+ },
+ "onnxRuntimeBundled": "1.24.2",
+ "recognitionIdenticalOnBundledRuntime": "11 of 11 recordings, 2341 words",
+ "musicModel": {
+  "runtime": "1.24.2",
+  "song": "Maybe One More, 243 s",
+  "identicalToE12": true,
+  "runtime132": {
+   "words": 253,
+   "wordsOn1242": 251,
+   "startsMovedOver20ms": 6,
+   "largestStartMoveMs": 231,
+   "argmaxAgreement": 0.991
+  },
+  "wordTimingAgainstHandReferences": {
+   "development": {
+    "references": 1064,
+    "recogniserOnly": {
+     "fixes100ms": 695,
+     "fixes200ms": 294,
+     "startMedianMs": 78,
+     "endMedianMs": 84,
+     "missing": 138
+    },
+    "withMusicPass": {
+     "fixes100ms": 399,
+     "fixes200ms": 195,
+     "startMedianMs": 37,
+     "endMedianMs": 48,
+     "missing": 102
+    }
+   },
+   "evaluation": {
+    "references": 662,
+    "recogniserOnly": {
+     "fixes100ms": 366,
+     "fixes200ms": 137,
+     "startMedianMs": 68,
+     "endMedianMs": 78,
+     "missing": 32
+    },
+    "withMusicPass": {
+     "fixes100ms": 242,
+     "fixes200ms": 90,
+     "startMedianMs": 35,
+     "endMedianMs": 56,
+     "missing": 32
+    }
+   }
+  },
+  "nativeAgainstPythonOnRealTimeline": "10 of 10 edits identical, curved and flat",
+  "firstRun": {
+   "e12Standard": {
+    "seconds": 125.02,
+    "peakGB": 4.01
+   },
+   "e12LowMemory": {
+    "seconds": 137.59,
+    "peakGB": 2.09
+   },
+   "todayWhileTestsRan": {
+    "seconds": 130.81,
+    "peakGB": 3.4
+   },
+   "onRuntime132": {
+    "seconds": 86.65,
+    "peakGB": 4.4
+   }
+  }
+ },
+ "decoding": {
+  "comparedWith": "FFmpeg 9.0.2",
+  "songs": 13,
+  "comparisons": 78,
+  "differingSamples": 36,
+  "largestDifference": "one 16-bit step",
+  "cpuSeconds": {
+   "native": 5.3,
+   "ffmpeg": 3.1
+  }
+ },
+ "timeline": {
+  "development": {
+   "musicPassWords": {
+    "fixes100ms": 399,
+    "missing": 102,
+    "startMedianMs": 37,
+    "endMedianMs": 48
+   },
+   "before": {
+    "fixes100ms": 594,
+    "missing": 360,
+    "startMedianMs": 39,
+    "endMedianMs": 51
+   },
+   "phonemesAsInE12": {
+    "fixes100ms": 565,
+    "missing": 315,
+    "startMedianMs": 41,
+    "endMedianMs": 46
+   },
+   "now": {
+    "fixes100ms": 358,
+    "missing": 102,
+    "startMedianMs": 37,
+    "endMedianMs": 43
+   }
+  },
+  "evaluation": {
+   "musicPassWords": {
+    "fixes100ms": 242,
+    "missing": 32,
+    "startMedianMs": 35,
+    "endMedianMs": 56
+   },
+   "before": {
+    "fixes100ms": 337,
+    "missing": 176,
+    "startMedianMs": 36,
+    "endMedianMs": 56
+   },
+   "phonemesAsInE12": {
+    "fixes100ms": 322,
+    "missing": 159,
+    "startMedianMs": 37,
+    "endMedianMs": 52
+   },
+   "now": {
+    "fixes100ms": 210,
+    "missing": 32,
+    "startMedianMs": 35,
+    "endMedianMs": 47
+   }
+  },
+  "maybeOneMoreWithoutLyrics": {
+   "wordsBefore": 204,
+   "wordsNow": 215
+  }
+ },
+ "phonemePass": {
+  "identicalToE12": "excerpt 01",
+  "wordsWithSounds": {
+   "excerpts": "180 of 1757",
+   "maybeOneMoreMix": "2 of 215"
+  },
+  "secondsFor85s": 17,
+  "peakGB": 1.5
+ },
+ "acousticReconciliation": {
+  "e24": {
+   "archiveWords": [
+    1616,
+    1616
+   ],
+   "archiveRoles": [
+    1429,
+    1429
+   ],
+   "archiveDisplays": [
+    1424,
+    1424
+   ],
+   "freshOccurrences": [
+    954,
+    954
+   ],
+   "freshRoles": [
+    106,
+    106
+   ],
+   "freshDisplays": [
+    111,
+    111
+   ],
+   "fullSong": {
+    "seconds": 303.6,
+    "occurrences": 3649,
+    "words": 73,
+    "analysisSeconds": 21.7,
+    "peakMiB": 547
+   }
+  },
+  "packagedHealthCases": {
+   "passed": 7,
+   "of": 7
+  },
+  "fixturePilotWords": {
+   "found": 13,
+   "shown": 10
+  },
+  "wordFixesAt100ms": {
+   "published": [
+    399,
+    242
+   ],
+   "displayed": [
+    358,
+    210
+   ],
+   "e12Displayed": [
+    342,
+    193
+   ],
+   "e13Displayed": [
+    336,
+    186
+   ],
+   "references": [
+    1064,
+    662
+   ],
+   "blind": false
+  },
+  "app": {
+   "song": "O Come, Save Me",
+   "pilotOccurrences": 3649,
+   "insideWordHighlights": 485,
+   "overlappingHighlights": 0,
+   "exportFrames": 18216,
+   "videoSeconds": 303.6,
+   "audioSeconds": 303.6
+  },
+  "tests": {
+   "python": 376,
+   "pythonSkipped": 1,
+   "baselineFramesUnchanged": [
+    45,
+    45
+   ],
+   "privatePathFindings": 22
+  }
+ }
+}

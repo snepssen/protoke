@@ -44,14 +44,101 @@ def report():
     }
 
 
+def word(text, start, end, **more):
+    return dict(text=text, start=start, end=end, **more)
+
+
+def spans(lines):
+    return [(w["text"], round(w["start"], 3), round(w["end"], 3)) for line in lines for w in line]
+
+
+def shown(lines):
+    return spans([performance_timing.display([w for line in lines for w in line])[0]])
+
+
 class PerformanceTimingTests(unittest.TestCase):
+    def test_slightly_overlapping_words_are_all_kept(self):
+        words = [word("one", 1, 1.33), word("more", 1.3, 1.63), word("time", 1.6, 2)]
+        published, _ = performance_timing.project({}, words, words, 3)
+        self.assertEqual(spans(published), [("one", 1, 1.33), ("more", 1.3, 1.63), ("time", 1.6, 2)],
+                         "neighbouring sounds may genuinely overlap")
+        self.assertEqual(shown(published), [("one", 1, 1.3), ("more", 1.3, 1.6), ("time", 1.6, 2)])
+        self.assertEqual(spans(published)[0][2], 1.33, "displaying does not change the published words")
+        self.assertEqual(spans(performance_timing.project({}, words, words, 3, 2)[0]), shown(published))
+
+    def test_an_unwritten_word_fits_beside_a_lyric(self):
+        lyric = word("written", 1, 1.33)
+        lines, _ = performance_timing.project({}, [lyric, word("extra", 1.3, 1.6)], [lyric], 3)
+        self.assertEqual(spans(lines), [("written", 1, 1.33), ("extra", 1.3, 1.6)])
+        self.assertEqual(shown(lines), [("written", 1, 1.3), ("extra", 1.3, 1.6)])
+
+    def test_a_second_voice_does_not_shorten_a_held_note(self):
+        words = [word("held", 1, 3), word("counter", 1.5, 1.8), word("line", 1.9, 2.2), word("after", 3.1, 3.4)]
+        for written in (words, [words[0], words[3]]):
+            with self.subTest(written=len(written)):
+                lines, _ = performance_timing.project({}, words, written, 4)
+                self.assertEqual(spans(lines), [(w["text"], w["start"], w["end"]) for w in words])
+                self.assertEqual(shown(lines), [("held", 1, 1.5), ("counter", 1.5, 1.8), ("line", 1.9, 2.2),
+                                                ("after", 3.1, 3.4)])
+
+    def test_another_spelling_of_a_lyric_is_not_a_second_voice(self):
+        lines, _ = performance_timing.project({}, [word("wait", 1, 1.4)], [word("wade", 1, 1.4)], 3)
+        self.assertEqual(spans(lines), [("wade", 1, 1.4)])
+        lines, _ = performance_timing.project({}, [word("wait", 1.2, 1.4)], [word("wade", 1, 1.4)], 3)
+        self.assertEqual(spans(lines), [("wade", 1, 1.4)], "the lyric's own word was not recognised separately")
+
+    def test_words_sung_at_once_are_both_shown_and_one_is_highlighted(self):
+        words = [word("lead", 1, 1.5), word("backing", 1.01, 1.6), word("next", 2, 2.4)]
+        lines, _ = performance_timing.project({}, words, words, 3)
+        self.assertEqual(spans(lines), [(w["text"], w["start"], w["end"]) for w in words])
+        visible, _ = performance_timing.display([w for line in lines for w in line])
+        self.assertEqual([w.get("timing_reliable", True) for w in visible], [True, False, True])
+
+    def test_editing_starts_from_what_is_shown(self):
+        with tempfile.TemporaryDirectory() as folder:
+            words = [word("held", 1, 3), word("counter", 1.5, 1.8), word("after", 3.1, 3.4)]
+            draft = lyric_sync.Draft(Path(folder) / "edits.json", [words], 4)
+            self.assertEqual([draft.focus(0)[k] for k in ("start", "end", "high")], [1, 1.5, 1.5])
+            draft.save(1, [1.5, 1.9], revisit=True)
+            self.assertEqual(lyric_sync.Draft(draft.path, [words], 4).edits, {"1": [1.5, 1.9]})
+            visible, _ = performance_timing.display(draft.resolved()[0])
+            self.assertEqual([(w["start"], w["end"]) for w in visible], [(1, 1.5), (1.5, 1.9), (3.1, 3.4)])
+
+    def test_corrections_to_the_earlier_recognised_timeline_survive(self):
+        with tempfile.TemporaryDirectory() as folder:
+            words, path = [word("one", 1, 1.33), word("more", 1.3, 1.63)], Path(folder) / "edits.json"
+            old, _ = performance_timing.project({}, words, words, 3, 2)
+            lyric_sync.Draft(path, old, 3).save(1, [1.35, 1.6], revisit=True)
+            self.assertEqual(performance_timing.observed(path, words, 3).edits, {"1": [1.35, 1.6]})
+
+    def test_hand_timing_is_never_trimmed(self):
+        fixed = word("mine", 1, 1.4, manual=True)
+        for words in ([fixed, word("next", 1.35, 1.8)], [word("last", .7, 1.05), fixed]):
+            lines, _ = performance_timing.project({}, [], words, 3)
+            self.assertIn(("mine", 1, 1.4), spans(lines))
+            self.assertIn(("mine", 1, 1.4), shown(lines))
+            self.assertEqual(len(spans(lines)), 2)
+
+    def test_phonemes_add_sounds_without_moving_words(self):
+        evidence = report()
+        evidence["enhancement"]["words"][0]["baseline"] = {"span": {"start": 300, "end": 800}}
+        words = [word("paper", .3, .8), word("absent", .8, 1)]
+        plain, _ = performance_timing.project({}, words, words, 3)
+        lines, _ = performance_timing.project(evidence, words, words, 3)
+        self.assertEqual(spans(lines)[:2], spans(plain))
+        self.assertEqual([(p["symbol"], p["start"], p["end"]) for p in lines[0][0]["acousticPhones"]],
+                         [("p", .4, .55), ("ɜ", .65, .8)])
+        self.assertNotIn("acousticPhones", lines[0][1])
+
     def test_explicit_download_publishes_only_verified_pinned_assets(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             data = [b"test ONNX weights", b"test vocabulary"]
             hashes = {name: hashlib.sha256(value).hexdigest()
                       for name, value in zip(ipa_model.FILES, data)}
-            with patch.object(ipa_model, "FILES", hashes), patch.object(ipa_model, "managed_root", return_value=root):
+            # Without the store: with it, this would reach the models installed on this computer.
+            with patch.object(ipa_model, "FILES", hashes), patch.object(ipa_model, "managed_root", return_value=root), \
+                    patch.object(ipa_model.model_store, "available", return_value=False):
                 with patch.object(ipa_model, "urlopen", side_effect=[io.BytesIO(data[0]), io.BytesIO(b"corrupt")]):
                     with self.assertRaises(ValueError):
                         ipa_model.install()
@@ -89,6 +176,16 @@ class PerformanceTimingTests(unittest.TestCase):
         words = [word for line in lines for word in line]
         self.assertEqual(["repeat", "extra"], [w["occurrenceID"] for w in words])
         self.assertEqual(1, summary["repeated"])
+
+    def test_a_repeat_over_published_words_keeps_them(self):
+        # Published words carry the ids of the sounds inside them, and no kind of their own.
+        evidence = report()
+        evidence["enhancement"]["words"][0]["baseline"] = {"span": {"start": 400, "end": 900}}
+        evidence["performance"]["events"][0].update(
+            unit="phrase", acousticSimilarity=0.98, repeatOf="earlier", span={"start": 350, "end": 1000})
+        words = [word("Paper", .4, .9)]
+        lines, _ = performance_timing.project(evidence, words, words, 2)
+        self.assertEqual([("Paper", .4, .9), ("again", 1.48, 1.85)], spans(lines))
 
     def test_companions_offer_a_choice_for_multiple_exact_matches(self):
         with tempfile.TemporaryDirectory() as folder:

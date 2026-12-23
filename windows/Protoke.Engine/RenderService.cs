@@ -1,225 +1,183 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Net.Http.Headers;
-using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 
 namespace Protoke.Engine;
 
+/// <summary>Protoke's own tool, held open for this window: a JSON object on each line, both ways.</summary>
 public sealed class RenderService : IAsyncDisposable
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    private static readonly UTF8Encoding Utf8 = new(false);
     private readonly CancellationToken lifetime;
     private readonly Process process;
     private readonly string directory;
-    private readonly HttpClient client;
+    private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonElement>> waiting = new();
+    private readonly SemaphoreSlim writing = new(1, 1);
+    private readonly Queue<string> diagnostics = new();
+    private readonly Task reading;
+    private long sequence;
+    private volatile bool ended;
 
-    private RenderService(Process process, string directory, Ready file, CancellationToken lifetime)
+    private RenderService(Process process, string directory, CancellationToken lifetime)
     {
         this.process = process;
         this.directory = directory;
         this.lifetime = lifetime;
-        client = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false })
+        process.ErrorDataReceived += (_, entry) =>
         {
-            BaseAddress = file.Url,
-            Timeout = TimeSpan.FromMinutes(3)
-        };
-        client.DefaultRequestHeaders.Add("X-Protoke-Token", file.Token);
-    }
-
-    private sealed record Ready(Uri Url, string Token);
-
-    public static string FindBackend()
-    {
-        var configured = Environment.GetEnvironmentVariable("PROTOKE_BACKEND");
-        if (!string.IsNullOrWhiteSpace(configured))
-            return Path.GetFullPath(configured);
-        for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
-        {
-            if (File.Exists(Path.Combine(directory.FullName, "app.py")))
-                return directory.FullName;
-        }
-
-        return Environment.CurrentDirectory;
-    }
-
-    public static async Task<RenderService> StartAsync(string backend, CancellationToken cancellationToken)
-    {
-        var script = Path.Combine(backend, "app.py");
-        if (!File.Exists(script))
-            throw new StudioException("The render engine could not be found. Run windows/start.bat from the Protoke checkout.");
-
-        var python = Environment.GetEnvironmentVariable("PROTOKE_PYTHON");
-        if (string.IsNullOrWhiteSpace(python))
-        {
-            var venv = OperatingSystem.IsWindows() ? @".venv\Scripts\python.exe" : ".venv/bin/python";
-            var candidate = Path.Combine(backend, venv);
-            python = File.Exists(candidate) ? candidate : OperatingSystem.IsWindows() ? "python.exe" : "python3";
-        }
-
-        var directory = Directory.CreateTempSubdirectory("protoke-").FullName;
-        Process? process = null;
-        var diagnostics = new Queue<string>();
-        var ready = Path.Combine(directory, "ready.json");
-        try
-        {
-            var start = new ProcessStartInfo(python)
-            {
-                WorkingDirectory = backend,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardInput = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-            start.Environment["PYTHONUTF8"] = "1";
-            if (OperatingSystem.IsWindows() && Path.GetFileNameWithoutExtension(python).Equals("py", StringComparison.OrdinalIgnoreCase))
-                start.ArgumentList.Add("-3");
-            foreach (var argument in new[] { "-B", "-u", script, "--native-service", ready })
-                start.ArgumentList.Add(argument);
-
-            cancellationToken.ThrowIfCancellationRequested();
-            try
-            {
-                process = Process.Start(start) ?? throw new StudioException("Python could not be started.");
-            }
-            catch (Win32Exception error)
-            {
-                throw new StudioException("Install Python 3.10 or later, or set PROTOKE_PYTHON to your interpreter.", error);
-            }
-
-            void KeepDiagnostic(object sender, DataReceivedEventArgs entry)
-            {
-                if (entry.Data == null)
-                    return;
-                lock (diagnostics)
-                {
-                    if (diagnostics.Count == 12)
-                        diagnostics.Dequeue();
-                    diagnostics.Enqueue(entry.Data);
-                }
-            }
-
-            process.OutputDataReceived += KeepDiagnostic;
-            process.ErrorDataReceived += KeepDiagnostic;
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
-            var timer = Stopwatch.StartNew();
-            while (!process.HasExited && timer.Elapsed < TimeSpan.FromSeconds(25))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (File.Exists(ready))
-                {
-                    await using var stream = File.OpenRead(ready);
-                    var info = await JsonSerializer.DeserializeAsync<Ready>(stream, Json, cancellationToken);
-                    if (info is null || info.Url.Scheme != "http" || info.Url.Host != "127.0.0.1" ||
-                        !info.Url.IsLoopback || string.IsNullOrWhiteSpace(info.Token))
-                        throw new StudioException("The renderer did not provide a valid local service address.");
-                    return new RenderService(process, directory, info, cancellationToken);
-                }
-
-                await Task.Delay(100, cancellationToken);
-            }
-
-            if (process.HasExited)
-                process.WaitForExit(); // Drain the asynchronously collected early diagnostics.
+            if (entry.Data is null) return;
             lock (diagnostics)
             {
-                throw new StudioException(diagnostics.Count == 0 ? "The render engine did not start in time."
-                    : $"The render engine could not start.{Environment.NewLine}{string.Join(Environment.NewLine, diagnostics)}");
+                if (diagnostics.Count == 12) diagnostics.Dequeue();
+                diagnostics.Enqueue(entry.Data);
             }
+        };
+        process.BeginErrorReadLine();
+        reading = Task.Run(ReadAsync);
+    }
+
+    /// <summary>The tool beside this program, or the one PROTOKE_TOOL names in a checkout.</summary>
+    public static string FindTool()
+    {
+        var configured = Environment.GetEnvironmentVariable("PROTOKE_TOOL");
+        return !string.IsNullOrWhiteSpace(configured) ? Path.GetFullPath(configured)
+            : Path.Combine(AppContext.BaseDirectory, OperatingSystem.IsWindows() ? "protoke.exe" : "protoke");
+    }
+
+    public static async Task<RenderService> StartAsync(string tool, CancellationToken cancellationToken)
+    {
+        if (!File.Exists(tool))
+            throw new StudioException("A part of Protoke is missing. Install it again, or use windows/start.bat in a checkout.");
+        var start = new ProcessStartInfo(tool)
+        {
+            UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardInputEncoding = Utf8, StandardOutputEncoding = Utf8, StandardErrorEncoding = Utf8
+        };
+        start.ArgumentList.Add("studio");
+        start.ArgumentList.Add("--serve");
+        cancellationToken.ThrowIfCancellationRequested();
+        Process process;
+        try { process = Process.Start(start) ?? throw new StudioException("Protoke's engine could not be started."); }
+        catch (Win32Exception error) { throw new StudioException("Protoke's engine could not be started.", error); }
+
+        var service = new RenderService(process, Directory.CreateTempSubdirectory("protoke-").FullName, cancellationToken);
+        try
+        {
+            using var patience = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            patience.CancelAfter(TimeSpan.FromSeconds(25));
+            await service.RequestAsync<JsonElement>("api/face/presets", null, patience.Token);
+            return service;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            await service.DisposeAsync();
+            throw new StudioException("Protoke's engine did not start in time.");
         }
         catch
         {
-            await StopAsync(process, directory);
+            await service.DisposeAsync();
             throw;
         }
     }
 
     public async Task<T> RequestAsync<T>(string path, object? body = null, CancellationToken cancellationToken = default)
     {
-        if (!path.StartsWith("api/", StringComparison.Ordinal))
+        if (!path.StartsWith("api/", StringComparison.Ordinal) && !path.StartsWith("window/", StringComparison.Ordinal))
             throw new ArgumentException("Expected a relative studio API path.", nameof(path));
-        using var request = new HttpRequestMessage(body is null ? HttpMethod.Get : HttpMethod.Post, path);
-        if (body != null)
-        {
-            // The local HTTP handler reads Content-Length. JsonContent would stream chunked JSON.
-            request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(body, Json));
-            request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-        }
-        using var linked = cancellationToken.CanBeCanceled
-            ? CancellationTokenSource.CreateLinkedTokenSource(lifetime, cancellationToken) : null;
-        var token = linked?.Token ?? lifetime;
-        using var response = await client.SendAsync(request, token);
-        await CheckResponseAsync(response, token);
-        return await response.Content.ReadFromJsonAsync<T>(Json, token)
-            ?? throw new StudioException("The renderer returned an empty response.");
+        var answer = await AskAsync(id => body is null ? new { id, path } : new { id, path, body }, cancellationToken);
+        return answer.Deserialize<T>(Json) ?? throw new StudioException("Protoke's engine returned an empty response.");
     }
 
+    /// <summary>A copy of a prepared song's sound or proof clip. The caller may delete it.</summary>
     public async Task<string> DownloadAsync(string job, int track, string kind)
     {
-        using var response = await client.GetAsync($"api/studio/{job}/{track}/{kind}",
-            HttpCompletionOption.ResponseHeadersRead, lifetime);
-        await CheckResponseAsync(response, lifetime);
-        var extension = kind == "preview" ? ".mp4" : ".wav";
-        var destination = Path.Combine(directory, $"{kind}-{Guid.NewGuid():N}{extension}");
-        try
-        {
-            await using var file = File.Create(destination);
-            await response.Content.CopyToAsync(file, lifetime);
-            return destination;
-        }
-        catch
-        {
-            File.Delete(destination);
-            throw;
-        }
+        var answer = await AskAsync(id => new { id, media = new object[] { job, track, kind } }, CancellationToken.None);
+        var source = answer.ValueKind == JsonValueKind.String ? answer.GetString() : null;
+        if (source is null || !File.Exists(source))
+            throw new StudioException("This file is no longer available.");
+        // A player keeps its file open, and the engine must be able to replace its own.
+        var destination = Path.Combine(directory, $"{kind}-{Guid.NewGuid():N}{Path.GetExtension(source)}");
+        await Task.Run(() => File.Copy(source, destination), lifetime);
+        return destination;
     }
 
-    private static async Task CheckResponseAsync(HttpResponseMessage response, CancellationToken token)
+    private async Task<JsonElement> AskAsync(Func<long, object> question, CancellationToken cancellationToken)
     {
-        if (response.IsSuccessStatusCode)
-            return;
-        var fallback = $"The renderer returned HTTP {(int)response.StatusCode}.";
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(lifetime, cancellationToken);
+        var id = Interlocked.Increment(ref sequence);
+        var answer = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        waiting[id] = answer;
         try
         {
-            var error = await response.Content.ReadFromJsonAsync<Dictionary<string, string>>(Json, token);
-            throw new StudioException(error?.GetValueOrDefault("error") ?? fallback);
+            if (ended) throw Stopped();
+            var line = JsonSerializer.Serialize(question(id), Json) + "\n";
+            await writing.WaitAsync(linked.Token);
+            try
+            {
+                // Never cancelled halfway: the next request would start inside this line.
+                await process.StandardInput.WriteAsync(line);
+                await process.StandardInput.FlushAsync();
+            }
+            catch (Exception error) when (error is IOException or ObjectDisposedException or InvalidOperationException) { throw Stopped(); }
+            finally { writing.Release(); }
+            return await answer.Task.WaitAsync(linked.Token);
         }
-        catch (JsonException)
+        finally { waiting.TryRemove(id, out _); }
+    }
+
+    private async Task ReadAsync()
+    {
+        try
         {
-            throw new StudioException(fallback);
+            while (await process.StandardOutput.ReadLineAsync() is { } line)
+            {
+                JsonElement row;
+                try
+                {
+                    using var document = JsonDocument.Parse(line);
+                    row = document.RootElement.Clone();
+                }
+                catch (JsonException) { continue; }
+                if (row.ValueKind != JsonValueKind.Object || !row.TryGetProperty("id", out var id) || !waiting.TryRemove(id.GetInt64(), out var asked))
+                    continue;
+                var answer = row.GetProperty("answer");
+                if (row.GetProperty("code").GetInt32() == 0) asked.TrySetResult(answer);
+                else asked.TrySetException(new StudioException(answer.TryGetProperty("error", out var why) ? why.GetString() ?? "The request failed." : "The request failed."));
+            }
         }
+        catch (Exception error) when (error is IOException or ObjectDisposedException or InvalidOperationException) { }
+        ended = true;
+        foreach (var asked in waiting.Values) asked.TrySetException(Stopped());
+    }
+
+    private StudioException Stopped()
+    {
+        lock (diagnostics)
+            return new StudioException(diagnostics.Count == 0 ? "Protoke's engine stopped. Restart Protoke to continue."
+                : $"Protoke's engine stopped.{Environment.NewLine}{string.Join(Environment.NewLine, diagnostics)}");
     }
 
     public async ValueTask DisposeAsync()
     {
-        client.Dispose();
-        await StopAsync(process, directory);
-    }
-
-    private static async Task StopAsync(Process? process, string directory)
-    {
-        if (process != null)
+        try
         {
-            using (process)
-            {
-                try
-                {
-                    process.StandardInput.Close();
-                    using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                    await process.WaitForExitAsync(grace.Token);
-                }
-                catch (OperationCanceledException)
-                {
-                    try { process.Kill(entireProcessTree: true); }
-                    catch (InvalidOperationException) { } // Exited just before the fallback kill.
-                    await process.WaitForExitAsync();
-                }
-                catch (InvalidOperationException) when (process.HasExited) { }
-            }
+            process.StandardInput.Close();
+            using var grace = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await process.WaitForExitAsync(grace.Token);
         }
-
+        catch (OperationCanceledException)
+        {
+            try { process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) { } // Exited just before the fallback kill.
+            await process.WaitForExitAsync();
+        }
+        catch (Exception error) when (error is InvalidOperationException or IOException) { }
+        await reading;
+        process.Dispose();
         try { Directory.Delete(directory, recursive: true); }
         catch (IOException) { } // The desktop player may still hold a preview file.
         catch (UnauthorizedAccessException) { }

@@ -3,7 +3,7 @@ extension MetalCompositor {
     #include <metal_stdlib>
     using namespace metal;
     struct Quad { float4 rect; float4 uv; float4 color; float4 effects; float4 grading; float4 light; float4 tint; };
-    struct Fragment { float4 position [[position]]; float2 uv; float2 local; float4 color; float4 effects; float4 grading; float4 light; float4 tint; };
+    struct Fragment { float4 position [[position]]; float2 uv; float2 local; float4 slot [[flat]]; float4 color; float4 effects; float4 grading; float4 light; float4 tint; };
     vertex Fragment makeQuad(uint vertexID [[vertex_id]], uint instance [[instance_id]],
                              constant Quad *quads [[buffer(0)]], constant float4 &globals [[buffer(1)]]) {
         Quad q = quads[instance];
@@ -13,14 +13,20 @@ extension MetalCompositor {
         delta = float2(c * delta.x - s * delta.y, s * delta.x + c * delta.y) / float2(globals.x, 1);
         float2 position = q.rect.xy + 0.5 * q.rect.zw + delta;
         return {float4(2 * position.x - 1, 1 - 2 * position.y, 0, 1),
-                q.uv.xy + local * q.uv.zw, local, q.color, q.effects, q.grading, q.light, q.tint};
+                q.uv.xy + local * q.uv.zw, local, q.uv, q.color, q.effects, q.grading, q.light, q.tint};
     }
     fragment float4 paintQuad(Fragment f [[stage_in]], texture2d<float> image [[texture(0)]],
                               constant float4 &globals [[buffer(1)]]) {
         constexpr sampler linearSampler(coord::normalized, address::clamp_to_edge, filter::linear);
         float4 color = f.color;
         if (globals.z == 1) {
-            float coverage = image.sample(linearSampler, f.uv).r;
+            // A fractional subtitle translation can sample stale coverage just
+            // outside the glyph. Clamp to this mask's texel centres, even
+            // when the atlas has grown since the previous frame.
+            float2 halfPixel = 0.5 / float2(image.get_width(), image.get_height());
+            float2 lo = f.slot.xy + halfPixel;
+            float2 hi = max(lo, f.slot.xy + f.slot.zw - halfPixel);
+            float coverage = image.sample(linearSampler, clamp(f.uv, lo, hi)).r;
             color.a *= coverage;
             color.rgb = mix(color.rgb, float3(1), clamp(0.3 * f.effects.y * coverage, 0.0, 0.55));
         } else if (globals.z == 0) {

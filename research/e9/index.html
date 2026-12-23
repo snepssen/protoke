@@ -1,0 +1,943 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  />
+  <title>Protoke · Spectral microscope</title>
+  <style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: 0;
+      background: #0d121a;
+      color: #dfe9f3;
+      font:
+        13px -apple-system,
+        BlinkMacSystemFont,
+        Arial,
+        sans-serif;
+    }
+    main {
+      max-width: 2100px;
+      margin: auto;
+      padding: 16px 24px;
+    }
+    header,
+    .bar,
+    label,
+    footer {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    header {
+      margin-bottom: 14px;
+      gap: 16px;
+    }
+    h1 {
+      font-size: 19px;
+      letter-spacing: -0.4px;
+      margin: 0;
+    }
+    b,
+    .mono,
+    output {
+      font:
+        12px ui-monospace,
+        monospace;
+      font-variant-numeric: tabular-nums;
+    }
+    b {
+      color: #69e4cd;
+      letter-spacing: 1px;
+    }
+    select,
+    input,
+    button {
+      font: inherit;
+      background: #1a2532;
+      color: inherit;
+      border: 1px solid #354354;
+      border-radius: 6px;
+      padding: 6px 9px;
+      min-width: 0;
+    }
+    button,
+    select {
+      cursor: pointer;
+    }
+    button:hover,
+    select:hover {
+      border-color: #65c5b5;
+    }
+    button.active,
+    #play {
+      background: #77ebcf;
+      color: #0b211f;
+      font-weight: 600;
+    }
+    input[type="range"],
+    input[type="checkbox"] {
+      accent-color: #66d7bf;
+      margin: 0;
+    }
+    input[type="range"] {
+      width: 92px;
+    }
+    input[type="number"] {
+      width: 82px;
+    }
+    #overview {
+      width: 100%;
+      margin: 12px 0;
+      display: block;
+    }
+    #readout {
+      font-size: 14px;
+      color: #83ebd4;
+      margin-left: auto;
+    }
+    .bar {
+      margin: 9px 0;
+      gap: 10px;
+    }
+    label,
+    small,
+    footer,
+    #info {
+      font-size: 12px;
+      color: #acbdcf;
+    }
+    label select,
+    label input {
+      color: #e1ebf5;
+    }
+    #visual {
+      position: relative;
+      border-radius: 8px;
+      overflow: hidden;
+      background: #101721;
+      box-shadow: 0 0 0 1px #334052;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    #cursor {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    #notes {
+      display: flex;
+      gap: 7px;
+      flex-wrap: wrap;
+      margin: 8px 0;
+    }
+    #label {
+      width: 162px;
+    }
+    #status {
+      color: #98b0c5;
+      margin-left: auto;
+    }
+    footer {
+      padding: 10px 0;
+      line-height: 1.55;
+      border-top: 1px solid #27313f;
+    }
+    #detail {
+      color: #ffd380;
+    }
+    hr {
+      border: none;
+      border-top: 1px solid #283545;
+    }
+    #range {
+      color: #e3c587;
+    }
+  </style>
+  <main>
+    <header>
+      <b>PROTOKE / E9</b>
+      <h1>Spectral microscope</h1>
+      <select id="track" aria-label="Song"></select
+      ><select id="focus" aria-label="Research excerpt">
+        <option value="">Jump to evidence…</option>
+        <option value="07,36.55">Clocked · short attacks</option>
+        <option value="01,195.55">Tat · repeated syllables</option>
+        <option value="07,61">Scat · unlabelled</option>
+        <option value="02,253">Choir · overlapping voices</option></select
+      ><output id="readout"></output>
+    </header>
+    <div class="bar">
+      <button id="play">▶ Play</button><button id="solo">Play selection</button
+      ><select id="source" aria-label="Audition source">
+        <option>lead</option>
+        <option>master</option>
+        <option>backing</option>
+        <option>processed</option></select
+      ><select id="speed" aria-label="Playback speed">
+        <option>.25</option>
+        <option>.5</option>
+        <option>.75</option>
+        <option selected>1</option>
+        <option>1.5</option></select
+      >× <button id="prev">‹</button><button id="next">›</button
+      ><button id="minus">−</button><button id="plus">+</button>
+      <label
+        >Sample
+        <input id="pos" type="number" step="1" style="width: 112px" /></label
+      ><output id="range"></output><span id="status">Loading</span>
+    </div>
+    <input
+      type="range"
+      min="0"
+      step="1"
+      id="overview"
+      aria-label="Song position"
+    />
+    <div id="visual">
+      <canvas
+        id="scope"
+        aria-label="Master, lead, backing spectra and transition confidence"
+      ></canvas
+      ><canvas id="cursor"></canvas>
+    </div>
+    <div class="bar">
+      <label
+        >Windows
+        <select id="short"></select
+        ><select id="long"></select>
+        ms</label
+      >
+      <select id="mode" aria-label="Transform">
+        <option value="stft">STFT</option>
+        <option value="reassigned">Reassigned</option>
+      </select>
+      <select id="scale" aria-label="Frequency axis">
+        <option>log</option>
+        <option>linear</option>
+      </select>
+      <label
+        >Hz <input type="number" id="lo" value="60" min="1" /><input
+          id="hi"
+          type="number"
+          value="16000"
+          max="24000"
+      /></label>
+      <label
+        >Floor
+        <input
+          type="range"
+          id="floor"
+          min="-125"
+          max="-45"
+          value="-93" /><output id="db"></output
+      ></label>
+      <label
+        >Contrast
+        <input type="range" id="contrast" min="45" max="200" value="95"
+      /></label>
+    </div>
+    <div class="bar">
+      <label
+        >Compare
+        <select id="fx">
+          <option value="dry">Original only</option>
+          <option value="filter">High-pass</option>
+          <option value="noise">Noise reduction</option>
+          <option value="delay">Delay suppression</option>
+          <option value="dereverb">Dereverberation</option>
+          <option value="harmonic">Harmonic</option>
+          <option value="residual">Residual</option>
+        </select></label
+      >
+      <label><input id="pitch" type="checkbox" checked />Pitch</label
+      ><label><input id="harm" type="checkbox" />Harmonics</label
+      ><label><input id="env" type="checkbox" />Envelope ridges</label>
+      <label
+        ><input id="edges" type="checkbox" checked />Attacks / releases</label
+      ><label
+        ><input id="groups" type="checkbox" checked />Group hypotheses</label
+      >
+      <span id="info"></span>
+    </div>
+    <hr />
+    <div class="bar">
+      <input
+        id="label"
+        placeholder="Sound or letter group"
+        aria-label="Annotation"
+      /><label
+        >Edge uncertainty ±
+        <input type="number" min="0" max="1000" id="unc" value="20" /> ms</label
+      ><button id="save">Add interval</button><button id="undo">Undo</button
+      ><button id="download">Save JSON</button
+      ><button id="load">Open JSON</button
+      ><input id="file" type="file" accept=".json" hidden /><span
+        id="detail"
+      ></span>
+    </div>
+    <div id="notes"></div>
+    <footer>
+      Drag to select · Space to play / pause · S to audition · ← → one sample ·
+      Shift for 10 ms · + − zoom at cursor · 1 / 2 / 3 master, lead, backing · A
+      add · Turquoise onset · Amber release · Pink pitch · Scores are
+      uncalibrated · Dotted groups are hypotheses · Session notes stay separate
+      from Sync
+    </footer>
+  </main>
+  <script>
+    "use strict";
+    const $ = (id) => document.getElementById(id),
+      val = (id) => $(id).value,
+      ctx = $("scope").getContext("2d"),
+      overlay = $("cursor").getContext("2d");
+    const aqua = "#73ebce",
+      amber = "#ffc270",
+      rose = "#ff87c3",
+      muted = "#8fa7bf",
+      light = "#e7f2fe";
+    let catalog,
+      k,
+      rate,
+      total,
+      left,
+      span,
+      head,
+      selection = null,
+      notes = [],
+      tile,
+      W,
+      H,
+      L = 132,
+      RH = 99,
+      topY = 108,
+      controller,
+      gen = 0,
+      source,
+      ac,
+      playId = 0,
+      anchor,
+      endTime,
+      origin,
+      velocity;
+    let busy = false;
+    const clamp = (v, a, b) => Math.max(a, Math.min(v, b)),
+      time = (s) => (s / rate).toFixed(4) + " s",
+      x = (s) => L + ((W - L) * (s - left)) / span;
+    const decode = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+    const palette = [
+      [7, 12, 22],
+      [22, 31, 60],
+      [41, 66, 103],
+      [42, 126, 150],
+      [100, 208, 187],
+      [252, 213, 122],
+      [255, 245, 222],
+    ];
+    const rgb = Array.from({ length: 256 }, (_, i) => {
+      let v = (i / 255) * 5.999,
+        n = Math.floor(v);
+      return palette[n].map((c, j) =>
+        Math.round(c + (v - n) * (palette[n + 1][j] - c)),
+      );
+    });
+    function line(c, a, b, d, e, color) {
+      c.strokeStyle = color;
+      c.beginPath();
+      c.moveTo(a, b);
+      c.lineTo(d, e);
+      c.stroke();
+    }
+    function rect(c, x, y, w, h, color) {
+      c.fillStyle = color;
+      c.fillRect(x, y, w, h);
+    }
+    function text(str, x, y, color = light, size = 11) {
+      ctx.font = size + "px ui-monospace,monospace";
+      ctx.fillStyle = color;
+      ctx.fillText(str, x, y);
+    }
+    function status(t) {
+      $("status").textContent = t;
+    }
+    function update() {
+      if (!tile || busy) return;
+      overlay.clearRect(0, 0, W, H);
+      if (selection)
+        rect(
+          overlay,
+          x(selection[0]),
+          0,
+          x(selection[1]) - x(selection[0]),
+          H,
+          "#d7eaff28",
+        );
+      if (head >= left && head <= left + span)
+        rect(overlay, Math.round(x(head)), 0, 1.5, H, "white");
+      $("readout").textContent = time(head) + " / " + time(total);
+      $("pos").value = head;
+      $("range").textContent = selection
+        ? selection.join(" – ") +
+          " · " +
+          (((selection[1] - selection[0]) * 1000) / rate).toFixed(2) +
+          " ms"
+        : "";
+      $("overview").value = head;
+    }
+    function draw() {
+      if (!tile || busy) return;
+      W = $("visual").clientWidth;
+      H = topY + RH * tile.rows.length + 52;
+      const dpr = Math.min(devicePixelRatio, 2);
+      for (const id of ["scope", "cursor"]) {
+        let c = $(id);
+        c.width = W * dpr;
+        c.height = H * dpr;
+        c.style.height = H + "px";
+        c.getContext("2d").scale(dpr, dpr);
+      }
+      rect(ctx, 0, 0, W, H, "#111a25");
+      let lo = clamp(+val("lo"), 1, rate / 2 - 1),
+        hi = clamp(+val("hi"), lo + 1, rate / 2);
+      let log = val("scale") === "log",
+        frac = (f) =>
+          log ? Math.log(f / lo) / Math.log(hi / lo) : (f - lo) / (hi - lo);
+      let floor = +val("floor");
+      $("db").textContent = floor + " dB";
+      const lookup = Array.from(
+        { length: 256 },
+        (_, i) =>
+          rgb[
+            Math.round(
+              255 *
+                Math.pow(
+                  clamp((-0.5 * i - floor) / (-20 - floor), 0, 1),
+                  +val("contrast") / 100,
+                ),
+            )
+          ],
+      );
+      text("SONG TIME", 12, 17, muted);
+      text("WORD PRIOR", 12, 40, muted);
+      text("HYPOTHESIS", 12, 62, amber);
+      text("LEAD · PCM", 12, 89, muted);
+      const steps = Math.max(2, Math.floor((W - L) / 116));
+      for (let j = 0; j < steps; j++) {
+        let s = left + Math.round((j * span) / steps);
+        text(span < rate * 0.02 ? s : time(s), x(s) + 3, 17);
+      }
+      let wave = tile.wave,
+        amp = wave.reduce((v, n) => Math.max(v, Math.abs(n)), 0.001);
+      for (let i = 0; i < tile.cols; i++) {
+        let px = x(left + i * tile.rows[0].stride);
+        line(
+          ctx,
+          px,
+          88 - (16 * wave[i * 2]) / amp,
+          px,
+          88 - (16 * wave[i * 2 + 1]) / amp,
+          aqua,
+        );
+      }
+      tile.rows.forEach((row, i) => {
+        let top = topY + i * RH,
+          h = RH - 3;
+        let c = document.createElement("canvas");
+        c.width = tile.cols;
+        c.height = h * dpr;
+        let z = c.getContext("2d"),
+          im = z.createImageData(c.width, c.height);
+        for (let y = 0; y < c.height; y++) {
+          let f = log
+              ? lo * Math.pow(hi / lo, 1 - y / c.height)
+              : hi - ((hi - lo) * y) / c.height,
+            bin = clamp(Math.round(f / row.hz), 0, row.bins - 1);
+          for (let j = 0; j < c.width; j++) {
+            let q = lookup[row.values[j * row.bins + bin]],
+              a = (y * c.width + j) * 4;
+            im.data[a] = q[0];
+            im.data[a + 1] = q[1];
+            im.data[a + 2] = q[2];
+            im.data[a + 3] = 255;
+          }
+        }
+        z.putImageData(im, 0, 0);
+        ctx.drawImage(c, L, top, ((W - L) * row.stride * tile.cols) / span, h);
+        text(
+          row.name.toUpperCase(),
+          12,
+          top + 20,
+          i == 1 || i == 2 ? aqua : light,
+          12,
+        );
+        text(row.ms + " ms", 12, top + 39, light);
+        text(row.n + " smp", 12, top + 57, muted);
+        text(row.fft + " FFT", 12, top + 73, muted);
+        for (let f of [100, 500, 1000, 4000, 8000, 16000]) {
+          let y = top + h * (1 - frac(f));
+          if (y < top + 8 || y > top + h - 3) continue;
+          line(ctx, L, y, W, y, "#bbc7df22");
+          text(f >= 1000 ? f / 1000 + "k" : f, 98, y + 3, muted, 9);
+        }
+        if (row.name === "lead") {
+          for (let [s, hz, on, off, gap, repeat, fric, ridges] of tile.lines) {
+            const dot = (f, color) => {
+              if (f >= lo && f < hi)
+                rect(ctx, x(s) - 1, top + h * (1 - frac(f)) - 1, 3, 2, color);
+            };
+            if (hz && $("pitch").checked) dot(hz, rose);
+            if (hz && $("harm").checked)
+              for (let k = 2; k <= 10; k++) dot(k * hz, "#ffd7eeaa");
+            if ($("env").checked) ridges.forEach((v) => dot(v, amber));
+          }
+        }
+      });
+      const bottom = H - 7;
+      text("EDGE SCORE", 12, bottom - 22, muted);
+      text("0 – 1", 12, bottom - 6, muted);
+      for (let j of [2, 3]) {
+        ctx.beginPath();
+        ctx.strokeStyle = j === 2 ? aqua : amber;
+        tile.lines.forEach((p, i) =>
+          ctx[i ? "lineTo" : "moveTo"](x(p[0]), bottom - 39 * p[j]),
+        );
+        ctx.stroke();
+      }
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(L, 0, W - L, H);
+      ctx.clip();
+      for (let w of tile.words) {
+        let a = x(w.prior[0]),
+          b = x(w.prior[1]);
+        rect(ctx, a, 25, b - a - 1, 20, "#304157");
+        line(ctx, a, 26, a, H - 48, "#daeaff55");
+        if (b - a > 18)
+          text(
+            w.text.slice(0, Math.floor((b - a) / 7)),
+            Math.max(a, L) + 3,
+            39,
+          );
+        if ($("groups").checked && w.hypotheses?.length) {
+          for (let link of w.hypotheses[0].links) {
+            if (!link.indices.length) continue;
+            let u = x(w.observations[link.indices[0]].span[0]),
+              v = x(w.observations[link.indices.at(-1)].span[1]);
+            ctx.setLineDash([3, 3]);
+            line(ctx, u, 65, v - 2, 65, amber);
+            ctx.setLineDash([]);
+            if (v - u > 15)
+              text(
+                (link.letters || "∅") + (link.score < 0.4 ? "?" : ""),
+                Math.max(u, L) + 2,
+                60,
+                amber,
+              );
+          }
+        }
+      }
+      if ($("edges").checked)
+        for (let [s, j, p] of tile.events) {
+          let a = x(s),
+            y = topY + RH,
+            color = j ? amber : aqua;
+          rect(
+            ctx,
+            x(s - 0.03 * rate),
+            y,
+            x(s + 0.03 * rate) - x(s - 0.03 * rate),
+            RH * 2,
+            color + "0b",
+          );
+          line(ctx, a, y, a, y + RH * 2, color + "aa");
+          if (span / rate < 3)
+            text(p.toFixed(2), a + 1, y + (j ? RH * 2 - 6 : 12), color, 10);
+        }
+      notes.forEach((n, j) => {
+        let a = x(n.a),
+          b = x(n.b),
+          y = topY + 2 * RH + 16 + (j % 4) * 19;
+        rect(
+          ctx,
+          x(n.start[0]),
+          y - 12,
+          x(n.end[1]) - x(n.start[0]),
+          16,
+          "#cd85ef55",
+        );
+        rect(ctx, a, y - 12, b - a, 16, "#633c82dd");
+        text(n.label, a + 4, y);
+      });
+      ctx.restore();
+      update();
+    }
+    async function refresh() {
+      stop();
+      let id = ++gen;
+      controller?.abort();
+      controller = new AbortController();
+      busy = true;
+      status("Measuring…");
+      let q = new URLSearchParams({
+        k,
+        a: left,
+        b: left + span,
+        fx: val("fx"),
+        short: val("short"),
+        long: val("long"),
+        mode: val("mode"),
+        width: $("visual").clientWidth - 132,
+      });
+      try {
+        let start = performance.now(),
+          res = await fetch("tile?" + q, { signal: controller.signal });
+        if (!res.ok) throw Error("Tile unavailable");
+        let data = await res.json();
+        if (id !== gen) return;
+        tile = data;
+        tile.rows.forEach((r) => (r.values = decode(r.values)));
+        tile.wave = new Float32Array(decode(tile.wave).buffer);
+        busy = false;
+        draw();
+        status(
+          Math.round(performance.now() - start) +
+            " ms · " +
+            tile.cols +
+            " columns",
+        );
+        $("info").textContent =
+          rate +
+          " Hz · display hop " +
+          tile.rows[0].stride +
+          " samples · detector " +
+          Math.round(rate * 0.0025) +
+          " samples";
+      } catch (e) {
+        if (id === gen) {
+          busy = false;
+          status(e.message);
+        }
+      }
+    }
+    function move(center, length = span) {
+      span = clamp(Math.round(length), 32, rate * 12);
+      left = clamp(Math.round(center - span / 2), 0, total - span);
+      return refresh();
+    }
+    function seek(s) {
+      stop();
+      if (!Number.isFinite(s)) return;
+      head = clamp(Math.round(s), 0, total - 1);
+      if (head < left || head >= left + span) move(head);
+      else update();
+    }
+    function stop() {
+      playId++;
+      if (source) {
+        source.onended = null;
+        source.stop();
+        source = null;
+      }
+      $("play").textContent = "▶ Play";
+    }
+    async function play(selected) {
+      if (source) {
+        stop();
+        return;
+      }
+      if (busy || (selected && !selection)) return;
+      const id = ++playId;
+      ac ??= new AudioContext();
+      await ac.resume();
+      const a = selected
+          ? selection[0]
+          : head >= left + span || head < left
+            ? left
+            : head,
+        b = selected ? selection[1] : left + span;
+      if (b <= a) return;
+      let lane = val("source"),
+        fx = lane === "processed" ? val("fx") : "dry";
+      if (lane === "processed") lane = "lead";
+      let res = await fetch(
+        "audio?" + new URLSearchParams({ k, a, b, lane, fx }),
+      );
+      if (!res.ok) return status("Select up to 12 seconds");
+      let pcm = new Float32Array(await res.arrayBuffer());
+      if (id !== playId) return;
+      let buf = ac.createBuffer(1, pcm.length, rate);
+      buf.copyToChannel(pcm, 0);
+      source = ac.createBufferSource();
+      source.buffer = buf;
+      velocity = +val("speed");
+      source.playbackRate.value = velocity;
+      source.connect(ac.destination);
+      origin = a;
+      endTime = b;
+      anchor = ac.currentTime;
+      source.onended = () => {
+        source = null;
+        head = selected ? a : Math.min(b, total - 1);
+        $("play").textContent = "▶ Play";
+        update();
+      };
+      source.start(anchor);
+      $("play").textContent = "Ⅱ Pause";
+      function tick() {
+        if (!source || id !== playId) return;
+        head = Math.min(
+          endTime,
+          origin + Math.round((ac.currentTime - anchor) * rate * velocity),
+        );
+        update();
+        requestAnimationFrame(tick);
+      }
+      tick();
+    }
+    function renderNotes() {
+      $("notes").replaceChildren();
+      notes.forEach((n, i) => {
+        let b = document.createElement("button");
+        b.textContent = n.label + " · " + time(n.a);
+        b.onclick = () => {
+          selection = [n.a, n.b];
+          head = n.a;
+          move((n.a + n.b) / 2, Math.max(span, n.b - n.a));
+        };
+        $("notes").append(b);
+      });
+      draw();
+    }
+    const storage = () => "e9." + k;
+    function commit() {
+      sessionStorage.setItem(storage(), JSON.stringify(notes));
+      renderNotes();
+    }
+    function pick(key, second) {
+      if (!key) return;
+      $("detail").textContent = "";
+      k = key;
+      $("track").value = k;
+      let m = catalog[k];
+      rate = m.rate;
+      total = m.samples;
+      head = Math.round(second * rate);
+      $("overview").max = total - 1;
+      selection = null;
+      notes = JSON.parse(sessionStorage.getItem(storage()) || "[]");
+      tile = null;
+      renderNotes();
+      move(head, rate * 2.4);
+    }
+    $("save").onclick = () => {
+      if (!selection) return status("Drag a segment first");
+      let [a, b] = selection,
+        u = clamp(Math.round((+val("unc") * rate) / 1000), 0, rate);
+      notes.push({
+        a,
+        b,
+        start: [Math.max(0, a - u), Math.min(total, a + u)],
+        end: [Math.max(0, b - u), Math.min(total, b + u)],
+        label: val("label") || "unknown",
+        lane: val("source"),
+        view: val("fx"),
+      });
+      $("label").value = "";
+      commit();
+    };
+    $("undo").onclick = () => {
+      notes.pop();
+      commit();
+    };
+    $("download").onclick = () => {
+      let a = document.createElement("a");
+      a.download = "e9-" + k + ".json";
+      a.href = URL.createObjectURL(
+        new Blob([
+          JSON.stringify(
+            {
+              schema: "protoke.e9/1",
+              song: catalog[k].name,
+              rate,
+              total,
+              notes,
+            },
+            null,
+            2,
+          ),
+        ]),
+      );
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    };
+    $("load").onclick = () => $("file").click();
+    $("file").onchange = async (e) => {
+      try {
+        let v = JSON.parse(await e.target.files[0].text());
+        if (
+          v.schema !== "protoke.e9/1" ||
+          v.song !== catalog[k].name ||
+          v.rate !== rate ||
+          v.total !== total ||
+          !v.notes.every(
+            (n) =>
+              Number.isInteger(n.a) &&
+              Number.isInteger(n.b) &&
+              n.a >= 0 &&
+              n.b <= total &&
+              n.a < n.b &&
+              n.start.length === 2 &&
+              n.end.length === 2 &&
+              typeof n.label === "string",
+          )
+        )
+          throw Error();
+        notes = v.notes;
+        commit();
+      } catch {
+        status("Check annotation format and song");
+      }
+    };
+    let drag = null;
+    function sample(e) {
+      return clamp(
+        Math.round(left + ((e.offsetX - L) * span) / (W - L)),
+        left,
+        left + span - 1,
+      );
+    }
+    $("scope").onpointerdown = (e) => {
+      if (busy) return;
+      stop();
+      $("scope").setPointerCapture(e.pointerId);
+      drag = head = sample(e);
+      selection = null;
+      update();
+    };
+    $("scope").onpointermove = (e) => {
+      if (busy || !tile) return;
+      let s = sample(e);
+      if (drag !== null) {
+        head = s;
+        selection =
+          s === drag ? null : [Math.min(s, drag), Math.max(s, drag) + 1];
+        update();
+      }
+      let d = tile.lines.reduce(
+        (a, b) => (!a || Math.abs(b[0] - s) < Math.abs(a[0] - s) ? b : a),
+        null,
+      );
+      $("detail").textContent =
+        "#" +
+        s +
+        (d
+          ? " · " +
+            d[1] +
+            " Hz · pause " +
+            d[4] +
+            " · repeat " +
+            d[5] +
+            " · frication " +
+            d[6]
+          : "");
+    };
+    $("scope").onpointerup = () => {
+      drag = null;
+    };
+    $("scope").onpointercancel = () => {
+      drag = null;
+    };
+    $("play").onclick = () => play(false);
+    $("solo").onclick = () => play(true);
+    $("prev").onclick = () => seek(left - Math.round(span / 2));
+    $("next").onclick = () => seek(left + Math.round(span * 1.5));
+    $("plus").onclick = () => move(head, span / 2);
+    $("minus").onclick = () => move(head, span * 2);
+    $("track").onchange = () =>
+      pick(val("track"), catalog[val("track")].focus + 1);
+    $("focus").onchange = () => {
+      if (val("focus")) pick(...val("focus").split(","));
+      $("focus").value = "";
+    };
+    $("pos").onchange = () => seek(+val("pos"));
+    $("overview").onchange = () => {
+      head = +val("overview");
+      move(head);
+    };
+    for (let id of ["source", "speed"])
+      $(id).onchange = () => {
+        if (source) {
+          stop();
+          play(false);
+        }
+      };
+    for (let id of ["short", "long"])
+      for (let n of [2.75, 5.5, 11, 22, 44, 88])
+        $(id).add(new Option(n, n, false, n === (id === "short" ? 5.5 : 44)));
+    for (let id of ["short", "long", "fx", "mode"])
+      $(id).onchange = () => {
+        if (val("fx") === "dry" && val("source") === "processed")
+          $("source").value = "lead";
+        $("source").lastElementChild.disabled = val("fx") === "dry";
+        refresh();
+      };
+    $("source").lastElementChild.disabled = true;
+    for (let id of [
+      "scale",
+      "lo",
+      "hi",
+      "pitch",
+      "harm",
+      "edges",
+      "env",
+      "groups",
+      "floor",
+      "contrast",
+    ])
+      $(id).oninput = draw;
+    window.onresize = draw;
+    window.onkeydown = (e) => {
+      if (
+        (["INPUT", "SELECT"].includes(document.activeElement.tagName) &&
+          document.activeElement.type !== "range") ||
+        e.metaKey ||
+        e.ctrlKey
+      )
+        return;
+      let dir = e.key === "ArrowRight" ? 1 : -1;
+      if (["ArrowRight", "ArrowLeft"].includes(e.key))
+        seek(head + dir * (e.shiftKey ? Math.round(rate / 100) : 1));
+      else if (["1", "2", "3"].includes(e.key)) {
+        $("source").value = ["master", "lead", "backing"][+e.key - 1];
+        $("source").onchange();
+      } else {
+        let action = {
+          " ": "play",
+          s: "solo",
+          "+": "plus",
+          "=": "plus",
+          "-": "minus",
+          a: "save",
+        }[e.key];
+        if (!action) return;
+        $(action).click();
+      }
+      e.preventDefault();
+    };
+    fetch("catalog")
+      .then((r) => r.json())
+      .then((data) => {
+        catalog = data;
+        for (let key in data) $("track").add(new Option(data[key].name, key));
+        pick("07", 36.55);
+      });
+  </script>
+</html>

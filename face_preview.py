@@ -31,14 +31,13 @@ def _mouth_at(face, fraction):
     span = 1.0 / (len(MOUTH_CYCLE) - 1)
     index = min(int(fraction / span), len(MOUTH_CYCLE) - 2)
     local = (fraction - index * span) / span
-    first = face_shapes.VISEMES[MOUTH_CYCLE[index]]
-    second = face_shapes.VISEMES[MOUTH_CYCLE[index + 1]]
-    sung = first.blended(second, local * local * (3.0 - 2.0 * local))
-    # Keep the preset's own corner shape while the aperture does the moving,
-    # so the editor shows the mouth it will actually draw.
-    return face_shapes.Mouth(sung.width, sung.aperture, face.mouth.curve,
-                             face.mouth.skew, face.mouth.jag,
-                             face.mouth.weight)
+
+    def target(key):
+        return face.mouth if key == face_shapes.REST else face_shapes.VISEMES[key]
+
+    first = target(MOUTH_CYCLE[index])
+    second = target(MOUTH_CYCLE[index + 1])
+    return first.blended(second, local * local * (3.0 - 2.0 * local))
 
 
 def _loop_centre(face, head, seconds, count, style, columns):
@@ -49,7 +48,8 @@ def _loop_centre(face, head, seconds, count, style, columns):
         pose = face_shapes.Face(face.eye, mouth, face.sharpness)
         shapes = face_render.face_shapes_for(pose)
         if style == face_render.MATRIX:
-            shapes = face_matrix.matrix_shapes(shapes, columns=columns)
+            shapes = face_matrix.matrix_shapes(shapes, columns=columns,
+                                               bounds=face_render.matrix_bounds(face))
         for shape in shapes:
             for _, y in shape:
                 low = y if low is None else min(low, y)
@@ -92,7 +92,8 @@ def frames(dials, style=face_render.SOLID, columns=face_matrix.DEFAULT_COLUMNS,
             pose, muzzle=(dx * face_render.UNIT * extra,
                           dy * face_render.UNIT * extra * 0.5))
         if style == face_render.MATRIX:
-            shapes = face_matrix.matrix_shapes(shapes, columns=columns)
+            shapes = face_matrix.matrix_shapes(shapes, columns=columns,
+                                               bounds=face_render.matrix_bounds(face))
         produced.append({
             # Whole face units: the space is a thousand wide, so this is a
             # tenth of a percent and it halves the payload.

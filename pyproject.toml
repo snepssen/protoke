@@ -54,10 +54,10 @@ protoke = "app:main"
 
 [tool.setuptools]
 py-modules = [
-  "app", "audio_visuals", "bootstrap", "components", "diagnostics", "diagnostic_fixture", "portable_project", "face_audio", "face_expression", "face_matrix", "face_presets",
-  "face_preview", "face_render", "face_shapes", "face_visemes",
-  "ipa_model", "karaoke_timing", "lyric_sync", "party_motion", "performance_timing", "lyrics_align", "lyrics_engine", "platform_support", "render_usage", "render_composition", "track_assets",
-  "stem_evidence", "visual_automation", "acoustic_performance", "music_structure", "director", "artwork", "video_effects", "video_formats", "json_to_srt",
+  "app", "audio_decode", "audio_visuals", "bootstrap", "components", "diagnostics", "diagnostic_fixture", "model_store", "portable_project", "face_audio", "face_expression", "face_matrix", "face_presets",
+  "face_performance", "face_preview", "face_render", "face_shapes", "face_visemes", "face_visor",
+  "implementations", "ipa_model", "karaoke_timing", "lyric_sync", "party_motion", "performance_timing", "performance_evidence", "lyrics_align", "lyrics_engine", "platform_support", "render_usage", "render_composition", "track_assets",
+  "stage_health", "stem_evidence", "visual_automation", "acoustic_performance", "acoustic_pilot", "music_structure", "director", "director_inputs", "native_director", "native_character", "native_voice", "native_project", "prepared_song", "artwork", "video_effects", "video_formats", "json_to_srt",
 ]
 
 [tool.setuptools.packages.find]

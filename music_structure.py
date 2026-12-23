@@ -21,7 +21,7 @@ import hashlib
 import json
 from pathlib import Path
 
-VERSION = 1
+VERSION = 2
 GRID = 0.05
 
 
@@ -32,6 +32,8 @@ def _np():
 
 def _norm(x, lo=5, hi=95):
     np = _np()
+    if not len(x):
+        return x
     a, b = np.percentile(x, lo), np.percentile(x, hi)
     return np.clip((x - a) / max(b - a, 1e-9), 0, 1)
 
@@ -150,6 +152,8 @@ def beat_features(beats, features, step, pcm=None, rate=24_000):
     cols = [np.log1p(features[b].astype(np.float64) * 100) for b in stem_evidence.BANDS] + [
         features["centroid"].astype(np.float64) / 4000, features["flatness"].astype(np.float64),
         np.log1p(features["rms"].astype(np.float64) * 100)]
+    if len(times) < 2:
+        return np.zeros((0,len(cols)))
     timbre = np.zeros((len(times) - 1, len(cols)))
     for i, (a, b) in enumerate(zip(times[:-1], times[1:])):
         lo, hi = int(a / step), max(int(a / step) + 1, int(b / step))
@@ -195,8 +199,9 @@ def _stripe(X, a0, a1, b0, b1):
 def sections(beats, down, X, features, step, vocal=None, min_bars=4, meter=4):
     np = _np()
     nb = len(beats)
-    nov = novelty(X, kernel=min(16, max(4, nb // 8)))
-    thr = np.median(nov) + 1.0 * np.median(np.abs(nov - np.median(nov)))
+    nb = min(nb,len(X))
+    nov = novelty(X[:nb], kernel=min(16, max(4, nb // 8)))
+    thr = np.median(nov) + np.median(np.abs(nov-np.median(nov))) if len(nov) else 0.
     peaks = [i for i in range(1, nb - 1) if nov[i] >= thr and nov[i] >= nov[i - 1] and nov[i] > nov[i + 1]]
     starts = sorted(set(down))
     snapped = []
@@ -285,6 +290,30 @@ def build(evidence, timeline=None, pcm=None):
     beats = beats[(beats >= 0) & (beats < duration)]
     down, dconf = downbeats(beats, f, step)
     X = beat_features(beats, f, step, pcm)
+    g = np.arange(0,duration,GRID)
+    aligned = {}
+    roles = {"bass":"bass","drums":"drums","percussion":"drums","vocals":"lead",
+             "backing-vocals":"backing","instrument":"instrument","accompaniment":"instrument"}
+    providers = {}
+    for ident,stem in evidence["sources"].items():
+        key = roles.get(stem["role"])
+        values = stem["features"].get("intensity")
+        if key and values is not None and len(values):
+            t = np.arange(len(values))*step+stem.get("offsetUs",0)/1e6
+            drive = np.interp(g,t,values,left=0,right=0)
+            aligned[key] = np.maximum(aligned[key],drive) if key in aligned else drive
+            providers.setdefault(key,[]).append(stem.get("id",ident))
+    if aligned and len(X):
+        sampled = []
+        last = np.r_[beats[1:],beats[-1]+.5][:len(X)]
+        for values in aligned.values():
+            cumulative = np.r_[0,np.cumsum(values)]
+            a,b = np.searchsorted(g,beats[:len(X)]),np.searchsorted(g,last)
+            sampled.append((cumulative[b]-cumulative[a])/np.maximum(1,b-a))
+        arrangement = np.column_stack(sampled)
+        arrangement = (arrangement-arrangement.mean(0))/(arrangement.std(0)+.16)
+        arrangements = np.linalg.norm(arrangement,axis=1,keepdims=True)
+        X = np.c_[X*.90,.44*arrangement/np.maximum(1,arrangements)]
     # vocal presence: the acoustic activity if available, else a vocal stem's activity
     vocal_fn, act_t, act_v = None, None, None
     if timeline and timeline.get("events"):
@@ -295,7 +324,7 @@ def build(evidence, timeline=None, pcm=None):
     else:
         vs = next((s for s in evidence["sources"].values() if s["role"] in ("vocals",)), None)
         if vs:
-            act_v = (vs["features"]["activity"] > 0.3).astype(float)
+            act_v = (np.asarray(vs["features"]["activity"]) > 0.3).astype(float)
             act_t = np.arange(len(act_v)) * step + vs.get("offsetUs", 0) / 1e6
     if act_v is not None:
         cum = np.r_[0, np.cumsum(act_v)]
@@ -305,7 +334,6 @@ def build(evidence, timeline=None, pcm=None):
             return (cum[j] - cum[i]) / max(1, j - i)
     rows, nov = sections(beats, down, X, f, step, vocal_fn)
     # continuous channels on a 50 ms grid
-    g = np.arange(0, duration, GRID)
     ft = np.arange(len(f["rms"])) * step
 
     def on_grid(x):
@@ -343,6 +371,18 @@ def build(evidence, timeline=None, pcm=None):
                "drums": drums_method, "brightness": "master spectral centroid, normalised",
                "tension": "build sections, rising ramp", "beatPulse": "120 ms decay after each beat",
                "downbeatPulse": "250 ms decay after each downbeat"}
+    for key, values in aligned.items():
+        channels[key] = np.round(values,3)
+        methods[key] = "aligned stem intensity: " + ", ".join(providers[key])
+    for section in rows:
+        mask = (g >= section["start"]) & (g < section["end"])
+        section["arrangement"] = {key:round(float(vals[mask].mean()),3)
+                                  for key,vals in aligned.items() if mask.any()}
+        if len(tempi):
+            near = (centres >= section["start"]) & (centres < section["end"])
+            if near.any():
+                section["bpm"] = round(float(np.median(tempi[near])),2)
+                section["rhythmicConfidence"] = round(float(np.median(tconf[near])),3)
     if act_v is not None:
         channels["vocalActivity"] = np.round(np.interp(g, act_t, act_v), 3)
         methods["vocalActivity"] = "acoustic vocal events" if timeline else "vocal stem gated RMS"
@@ -353,16 +393,10 @@ def build(evidence, timeline=None, pcm=None):
             tt = ch.get("origin", 0) + np.arange(len(f0)) * ch.get("hop", 0.01)
             voiced = f0 > 0
             if voiced.sum() > 20:
-                med = np.median(f0[voiced])
-                semis = np.where(voiced, 12 * np.log2(np.maximum(f0, 1) / med), 0)
-                rel = np.clip(semis / 12, -1, 1)
-                # hold the last voiced value briefly so text does not snap to centre between notes
-                held = rel.copy()
-                for i in range(1, len(held)):
-                    if not voiced[i]:
-                        held[i] = held[i - 1] * 0.97
-                channels["vocalPitch"] = np.round(np.interp(g, tt, held), 3)
-                methods["vocalPitch"] = "YIN f0, semitones from the song median / 12, clipped to one octave"
+                from director_inputs import pitch_curve
+                ix = np.minimum(np.searchsorted(tt,g),len(f0)-1)
+                channels["vocalPitch"] = np.asarray(pitch_curve(f0[ix],voiced[ix],GRID))
+                methods["vocalPitch"] = "YIN F0, local register and isolated octave guard"
         un = np.zeros(len(g))
         for e in timeline.get("events", []):
             if e.get("unlabelled"):
@@ -388,7 +422,9 @@ def build(evidence, timeline=None, pcm=None):
                       "method": "bass accent phase at beats (assumes 4)"},
             "sections": rows, "events": events,
             "channels": {k: v.tolist() for k, v in channels.items()}, "methods": methods,
-            "provenance": {"evidence": master.get("signature"), "acoustic": bool(timeline)}}
+            "provenance": {"evidence": master.get("signature"), "acoustic": bool(timeline),
+                           "sources": [{"id":v.get("id",k),"role":v["role"],"offsetUs":v.get("offsetUs",0)}
+                                       for k,v in evidence["sources"].items()]}}
 
 
 def analyse(evidence, timeline_path=None, ffmpeg=None, cache=None):
@@ -398,8 +434,10 @@ def analyse(evidence, timeline_path=None, ffmpeg=None, cache=None):
     master = next(s for s in evidence["sources"].values() if s["role"] == "master")
     tl_sig = None
     if timeline_path and Path(timeline_path).is_file():
-        tl_sig = Path(timeline_path).name
-    key = hashlib.sha256(json.dumps([VERSION, master.get("signature"), evidence["stepUs"], tl_sig]).encode()).hexdigest()
+        tl_sig = stem_evidence.identity(timeline_path)
+    stems = sorted((v.get("id",k),v["role"],v.get("offsetUs",0),v.get("signature"))
+                   for k,v in evidence["sources"].items())
+    key = hashlib.sha256(json.dumps([VERSION,stems,evidence["stepUs"],tl_sig]).encode()).hexdigest()
     root = Path(cache or evidence.get("cache") or ".") / "structure"
     path = root / f"{key}.json"
     if path.is_file():
@@ -419,7 +457,6 @@ def analyse(evidence, timeline_path=None, ffmpeg=None, cache=None):
             pcm = None
     doc = build(evidence, timeline, pcm)
     root.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(doc, separators=(",", ":")), encoding="utf-8")
-    tmp.replace(path)
+    import lyric_sync
+    lyric_sync.write_json(path,doc)
     return doc

@@ -1,60 +1,69 @@
 import CGtk
 import Foundation
+import ProtokeBackend
 import ProtokeCore
+import ProtokeProject
 
 enum Stage: String, CaseIterable {
-    case files = "Files"
-    case look = "Look"
+    case media = "Media"
     case sync = "Sync"
-    case review = "Review & Export"
+    case studio = "Studio"
+    case export = "Export"
 }
 
-enum LookSection: String, CaseIterable {
-    case lyrics = "Lyrics"
-    case motion = "Motion & Light"
-    case audio = "Face & Audio"
-    case music = "Music"
-}
-
+/// The studio's state and actions. `Workspace.swift` shows it; the shared backend does the work.
 final class LinuxStudio {
     let window: Widget
-    let body: Widget
-    let steps: Widget
-    let footer: Widget
-    let notice: Widget
-    let statsButton: Widget
-    private var service: StudioService?
-    var api: StudioAPI? { service?.api }
-    var stage: Stage = .files
-    var lookSection: LookSection = .lyrics
-    var previewSongID: String?
-    var previewPosition = "0"
-    private var lookPreviewID: String?
+    let tabs = horizontal(0)
+    let activity = gtk_menu_button_new()!
+    let activityDetails = vertical(8)
+    let activitySpinner = spinner()
+    let primary = horizontal(0)
+    let notice = horizontal()
+    let noticeText = textLabel("", wrap: true)
+    let lower = horizontal(0)
+    let inspector = horizontal(0)
+    var stageView: PreviewStage!
+    var timeline: SyncTimeline?
+
+    private var session: StudioSession?
+    var api: StudioClient? { session?.client }
+    private var imports = SongImport()
+
+    var stage: Stage = .media
+    var inspectorTab = UserDefaults.standard.string(forKey: "studioInspectorTab") ?? "look" {
+        didSet { UserDefaults.standard.set(inspectorTab, forKey: "studioInspectorTab") }
+    }
+    /// Which folded groups are open, by title.
+    var opened: Set<String> = []
+    var focused = false
+    /// Files of a drop that is still arriving.
+    var dropped: [String] = []
+
     var defaults: StudioSettings = [:]
     var gpuCapabilities: StudioSettings = [:]
-    var skipRecognition = false
-    var restoreSongAutomation = true
+    var facePresets: [FacePreset] = []
+    var savedLooks: [Statistics.Preset] = []
     var settings: StudioSettings = [:]
+    var restoreSongAutomation = true
     var songs: [Song] = []
+    var previewSongID: String?
+    var previewSong: Song? { songs.first { $0.id == previewSongID } ?? songs.first }
+
     var job: Job?
     var jobID: String?
     var track: Track?
     var trackIndex = 0
     var choices: [Int: String] = [:]
+    var retryExports = false
+    var awaitingStatus = false
+    var busy = false
+    var cancelling = false
+
     var playback: SyncPlayback?
     var playbackRate = 1.0
-    var timeline: SyncTimeline?
-    var liveRenderer: PreviewRenderer?
-    var liveFrame: PreviewFrame?
-    var liveAspect = 16.0 / 9
-    var liveIntensity = 1.0
-    var liveSoftware = false
-    var liveRevision = 0
-    var liveSequence = 0
-    var liveDropped = 0
-    var livePending = false
-    var liveOpening = false
-    var livePatch: JSONValue?
+    var playbackEnd = Double.infinity
+    var vocals = false
     var cursor = 0.0
     var timelineCentre = 0.0
     var timelineSpan = max(1, UserDefaults.standard.object(forKey: "timelineSpan") as? Double ?? 6) {
@@ -62,6 +71,32 @@ final class LinuxStudio {
     }
     var timing: TimingDraft?
     private var savedTiming: TimingDraft?
+
+    var liveRenderer: PreviewRenderer?
+    var liveFrame: PreviewFrame?
+    var liveAspect = 16.0 / 9
+    var liveWidth = 1920
+    var liveIntensity = 1.0
+    var liveSoftware = false
+    var liveRevision = 0
+    var liveSequence = 0
+    var livePending = false
+    var livePatch: JSONValue?
+    var previewBusy = false
+    var previewQueued = false
+    /// A problem while an older picture is still shown.
+    var previewIssue: String?
+    /// Why there is no live picture.
+    var previewFallback: String?
+    var lookRevision = 0
+    var wantsPreview = false
+    var directionRevision = 0
+    var directing = false
+    var directorSummary: String?
+    /// The look and direction the preview was built from.
+    var appliedLook: StudioSettings = [:]
+    var appliedDirection: StudioSettings = [:]
+
     var duration: Double { track?.summary.duration ?? 0 }
     var timelineWindow: ClosedRange<Double> {
         let length = max(0.001, duration)
@@ -69,281 +104,206 @@ final class LinuxStudio {
         let first = min(max(0, timelineCentre - span / 2), length - span)
         return first...(first + span)
     }
-    var busy = false
-    var cancelling = false
-    var error: String?
     var ffmpeg: Bool { defaults["ffmpeg"]?.flag == true }
     var pending: Int { job?.review.reduce(0) { $0 + ($1?.remaining ?? 0) } ?? 0 }
-    var awaitingStatus = false
-    var locked: Bool { busy || awaitingStatus || job?.running == true }
+    var running: Bool { awaitingStatus || job?.running == true }
+    var locked: Bool { busy || running }
     var editable: Bool { jobID == nil }
-    var readyOutputs: [Int] {
+    var canPrepare: Bool { ffmpeg && !songs.isEmpty && editable && !busy && songs.allSatisfy { fileIssue($0) == nil } }
+
+    var exportIndices: [Int] {
         guard let job else { return [] }
-        return job.review.indices.filter { job.review[$0]?.state == "ready" }
+        return job.review.indices.filter { job.review[$0]?.state == (retryExports ? "failedRender" : "ready") }
     }
-    var failedOutputs: [Int] {
-        guard let job else { return [] }
-        return job.review.indices.filter { job.review[$0]?.state == "failedRender" }
-    }
-    var retryExports = false
-    var exportIndices: [Int] { retryExports ? failedOutputs : readyOutputs }
+    var exportCount: Int { exportIndices.filter { choices[$0] != "skip" }.count }
+    var hasConflicts: Bool { exportIndices.contains { needsChoice($0) && choices[$0] == nil } }
 
     static let audio = ["wav", "mp3", "m4a", "flac", "aiff", "aif", "ogg"]
     static let images = ["png", "jpg", "jpeg", "webp", "tif", "tiff"]
     static let lyrics = ["md", "txt", "rtf"]
+    /// Lists and limits that `api/defaults` describes, which are not settings.
+    private static let catalogue: Set<String> = [
+        "formats", "motionDefaults", "motionOptions", "engines", "separators", "facePlacements", "faceStyles", "faceExpressions",
+        "faceDials", "facePlacementRatios", "visorProfiles", "directorProfiles", "fonts", "ffmpeg", "ffmpegHint",
+        "automationPresets", "acousticPilotAvailable",
+    ]
 
-    init(application: UnsafeMutablePointer<GtkApplication>, audio: [String]) {
+    init(application: UnsafeMutablePointer<GtkApplication>, paths: [String]) {
         window = gtk_application_window_new(application)
-        body = vertical()
-        steps = horizontal()
-        footer = horizontal()
-        notice = textLabel("", wrap: true)
-        statsButton = gtk_button_new_with_label("Stats")!
-        let layout = vertical(10)
-        let toolbar = gtk_header_bar_new()!
-        gtk_header_bar_set_title_widget(gtkOpaque(toolbar), heading("Protoke", style: "title"))
-        gtk_header_bar_pack_end(gtkOpaque(toolbar), statsButton)
-        gtk_header_bar_pack_end(gtkOpaque(toolbar), button("Diagnostics…") { [weak self] in self?.showDiagnostics() })
-        onSignal(statsButton, "clicked") { [weak self] in
-            if let self, let api { StatsPanel(studio: self, api: api).present() }
-        }
-        gtk_window_set_titlebar(gtkTyped(window), toolbar)
-        gtk_window_set_title(gtkTyped(window), "Protoke")
-        gtk_window_set_default_size(gtkTyped(window), 990, 700)
-        gtk_window_set_child(gtkTyped(window), layout)
-        let scroll = gtk_scrolled_window_new()!
-        gtk_scrolled_window_set_policy(gtkOpaque(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC)
-        gtk_scrolled_window_set_child(gtkOpaque(scroll), body)
-        gtk_widget_set_vexpand(scroll, 1)
-        margin(steps, 12)
-        margin(body, 16)
-        margin(footer, 12)
-        gtk_widget_set_margin_start(notice, 16)
-        gtk_widget_set_margin_end(notice, 16)
-        gtk_widget_add_css_class(notice, "error")
-        append(layout, steps, gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), scroll, notice,
-               gtk_separator_new(GTK_ORIENTATION_HORIZONTAL), footer)
-        gtk_window_present(gtkTyped(window))
-        connect(audio)
+        stageView = PreviewStage(studio: self)
+        buildWindow()
+        refresh()
+        connect(paths)
     }
 
-    private func connect(_ audio: [String]) {
+    private func connect(_ paths: [String]) {
         run({
-            let env = ProcessInfo.processInfo.environment
-            let root = URL(fileURLWithPath: env["PROTOKE_BACKEND"] ?? FileManager.default.currentDirectoryPath,
-                           isDirectory: true)
-            guard FileManager.default.isReadableFile(atPath: root.appendingPathComponent("app.py").path) else {
-                throw StudioAPI.Failure.request("The render service was not found. Run linux/start.sh from the Protoke checkout.")
-            }
-            let candidates: [String]
-            if let python = env["PROTOKE_PYTHON"] { candidates = [python] }
-            else {
-                candidates = [root.appendingPathComponent(".venv/bin/python").path] +
-                    (env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin").split(separator: ":").map {
-                        String($0) + "/python3"
-                    }
-            }
-            guard let python = candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
-                throw StudioAPI.Failure.request("Install Python 3.10 or later, or set PROTOKE_PYTHON to your interpreter.")
-            }
-            let service = try await StudioService.launch(backend: root, python: URL(fileURLWithPath: python))
-            let defaults: StudioSettings = try await service.api.request("api/defaults")
-            let graphics: StudioSettings = try await service.api.request("api/render-capabilities")
-            return (service, defaults, graphics)
+            // A release keeps its description beside the program.
+            let folder = Bundle.main.executableURL?.deletingLastPathComponent()
+            let session = await StudioSession.open(executables: folder, resources: folder)
+            let defaults: StudioSettings = try await session.client.request("api/defaults")
+            let graphics: StudioSettings? = try? await session.client.request("api/render-capabilities")
+            let faces: FaceCatalogue? = try? await session.client.request("api/face/presets", [:])
+            let stats: Statistics? = try? await session.client.request("api/stats")
+            return (session, defaults, graphics ?? [:], faces?.presets ?? [], stats?.presets ?? [])
         }) { [weak self] result in
             guard let self else { return }
-            self.service = result.0
-            defaults = result.1
-            gpuCapabilities = result.2
-            for key in ["format", "font", "sizeMode", "engine", "waveform", "separateVocals",
-                        "accent", "active", "inactive", "lyricPalette", "partyEffect", "bpm", "extremeMode",
-                        "faceExpression", "facePlacement", "faceStyle", "faceColor", "faceColumns", "faceGlow",
-                        "faceScale", "faceMotion", "faceBlink", "faceVocals", "renderer", "automationPreset",
-                        "acousticQuality", "stemMode", "automationIntensity"] {
-                settings[key] = defaults[key]
-            }
+            (session, defaults, gpuCapabilities, facePresets, savedLooks) = result
+            session?.opened()
+            settings = defaults.filter { !Self.catalogue.contains($0.key) }
+            if let renderer = UserDefaults.standard.string(forKey: "renderBackend") { settings["renderer"] = .string(renderer) }
             settings["motionControls"] = defaults["motionDefaults"]
-            settings["reuseJson"] = .bool(true)
-            if !audio.isEmpty {
-                addAudio(audio.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path })
+            if var quiet = settings["motionControls"]?.fields {
+                quiet["lights"] = .bool(false)
+                settings["motionControls"] = .object(quiet)
             }
+            settings["reuseJson"] = .bool(true)
+            if !paths.isEmpty { addSongs(paths.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }) }
         }
     }
 
-    func applyLook(_ values: StudioSettings) {
-        guard editable, !locked else { return }
-        settings.removeValue(forKey: "automationRoutes")
-        settings.merge(values) { _, selected in selected }
-        if values["automationPreset"] != nil { restoreSongAutomation = false }
-        settings["extremeMode"] = .bool(false)
-        if !songs.isEmpty { stage = .look }
-        refresh()
+    /// The window is gone: ends what still runs.
+    func close() {
+        playback = nil
+        closeLivePreview()
+        session?.close()
     }
 
+    /// Runs one action at a time and shows what became of it.
     func run<Value>(_ operation: @escaping () async throws -> Value, next: @escaping (Value) -> Void) {
         guard !busy else { return }
         busy = true
         showError(nil)
-        refresh()
-        Task.detached { [weak self] in
+        updateHeader()
+        for pane in [lower, inspector] { sensitive(pane, false) }
+        quietly(operation) { [weak self] result in
+            guard let self else { return }
+            busy = false
+            switch result {
+            case .success(let value): next(value)
+            case .failure(let error):
+                cancelling = false
+                showError(error.localizedDescription)
+            }
+            refresh()
+        }
+    }
+
+    /// Runs beside whatever else is going on.
+    func quietly<Value>(_ operation: @escaping () async throws -> Value, next: @escaping (Result<Value, Error>) -> Void) {
+        Task.detached {
             let result: Result<Value, Error>
-            do { result = .success(try await operation()) }
-            catch { result = .failure(error) }
-            onGTK { [weak self] in
-                guard let self else { return }
-                self.busy = false
-                switch result {
-                case .success(let value): next(value)
-                case .failure(let error):
-                    self.cancelling = false
-                    self.showError(error.localizedDescription)
-                }
-                self.refresh()
-            }
+            do { result = .success(try await operation()) } catch { result = .failure(error) }
+            onGTK { next(result) }
         }
     }
 
-    func showError(_ message: String?) {
-        error = message
-        gtk_label_set_text(gtkOpaque(notice), message ?? "")
-        gtk_widget_set_visible(notice, message == nil ? 0 : 1)
+    // MARK: Songs
+
+    func chooseAudio() {
+        guard editable, !busy else { return }
+        pick(window, title: "Choose audio", multiple: true, extensions: Self.audio) { [weak self] in self?.addSongs($0) }
     }
 
-    func addAudio(_ paths: [String]) {
-        guard let api, !paths.isEmpty else { return }
-        run({ try await api.request("api/assets", ["files": .strings(paths)], as: Assets.self) }) { [weak self] assets in
-            self?.appendSongs(assets.items)
-        }
+    func chooseFolder() {
+        guard editable, !busy else { return }
+        pick(window, title: "Choose a folder or a saved project", folders: true) { [weak self] in self?.addSongs($0) }
     }
 
-    func addFolder(_ path: String) {
-        guard let api else { return }
+    /// Audio files, folders of them, and saved projects.
+    func addSongs(_ paths: [String]) {
+        guard api != nil, !paths.isEmpty else { return }
+        guard editable else { return showError("Start a new queue in Export before adding songs.") }
+        let known = imports
         run({
-            let response: StudioSettings = try await api.request("api/expand", ["path": .string(path), "kind": .string("audioFolder")])
-            let paths = response["paths"]?.array?.compactMap(\.text) ?? []
-            guard !paths.isEmpty else {
-                throw StudioAPI.Failure.request(response["error"]?.text ?? "No supported audio files.")
+            var imports = known
+            return (try imports.open(paths), imports)
+        }) { [weak self] (found: SongImport.Found, imports: SongImport) in
+            guard let self else { return }
+            self.imports = imports
+            switch found {
+            case .missing(let manifest, let missing): RelinkPanel(studio: self, manifest: manifest, missing: missing).present()
+            case .songs(let found):
+                var seen = Set(songs.map(\.id))
+                songs += found.filter { seen.insert($0.id).inserted }
+                stage = .media
             }
-            return try await api.request("api/assets", ["files": .strings(paths)], as: Assets.self)
-        }) { [weak self] assets in
-            self?.appendSongs(assets.items)
         }
     }
 
-    private func appendSongs(_ list: [Song]) {
-        var seen = Set(songs.map(\.id))
-        let usable = list.filter {
-            Self.audio.contains(URL(fileURLWithPath: $0.audio).pathExtension.lowercased()) &&
-                FileManager.default.isReadableFile(atPath: $0.audio)
-        }
-        songs.append(contentsOf: usable.filter { seen.insert($0.id).inserted })
-        if usable.isEmpty { showError("No readable audio files were selected.") }
+    func change(_ song: Song, _ edit: (inout Song) -> Void) {
+        if let index = songs.firstIndex(where: { $0.id == song.id }) { edit(&songs[index]) }
     }
 
-    func hasArtwork(_ song: Song) -> Bool {
-        guard let path = song.cover ?? settings["cover"]?.text else { return false }
-        return FileManager.default.isReadableFile(atPath: path)
+    func fileIssue(_ song: Song) -> String? {
+        let files = FileManager.default
+        if !files.isReadableFile(atPath: song.audio) { return "Audio file unavailable" }
+        if let art = song.cover ?? settings["cover"]?.text, !files.isReadableFile(atPath: art) { return "Artwork unavailable" }
+        if let lyrics = song.lyrics, !files.isReadableFile(atPath: lyrics) { return "Lyric sheet unavailable" }
+        return nil
     }
 
-    var previewSong: Song? { songs.first { $0.id == previewSongID } ?? songs.first }
-
-    var canAudition: Bool {
-        guard let song = previewSong else { return false }
-        return ffmpeg && editable && !busy && hasArtwork(song)
-            && FileManager.default.isReadableFile(atPath: song.audio)
-    }
-
-    func auditionLook(includeStrobe: Bool) {
-        guard let api, let song = previewSong, canAudition else { return }
-        guard let position = parseStudioTime(previewPosition) else {
-            showError("Enter a preview position in seconds or minutes:seconds.")
-            return
-        }
-        var command = settings
-        command["tracks"] = .array([song.input])
-        command["position"] = .number(position)
-        command["previewStrobe"] = .bool(includeStrobe)
-        let previous = lookPreviewID
-        run({
-            let result: JobID = try await api.request("api/studio/look-clip", command)
-            if let previous {
-                let _: StudioSettings? = try? await api.request("api/studio/discard", ["jobId": .string(previous)])
-            }
-            return result
-        }) { [weak self] result in
-            self?.lookPreviewID = result.jobId
-            self?.openURL(api.media(result.jobId, 0, "preview"))
-        }
-    }
+    // MARK: Workspaces
 
     func changeStage(_ stage: Stage) {
-        if self.stage == .sync, stage != .sync {
-            guard timeline?.readEntries() != false else { return }
+        guard self.stage != stage, !busy else { return }
+        if self.stage == .sync {
+            guard timeline?.readEntries() != false else { return updateHeader() }
             if commitTiming(then: stage) { return }
         }
         self.stage = stage
         refresh()
     }
 
-    @discardableResult
-    func commitTiming(then stage: Stage = .sync) -> Bool {
-        guard let command = editedWordCommand(), let api, let jobID, !busy else { return false }
-        run({
-            let updated: Track = try await api.request("api/studio/word", command)
-            let status: Job = try await api.request("api/status/\(jobID)")
-            return (updated, status)
-        }) { [weak self] updated, status in
-            guard let self else { return }
-            updateTrack(updated, preservingWaveform: true, centreSelection: false)
-            job = status
-            self.stage = stage
+    func applyLook(_ values: StudioSettings) {
+        guard !locked else { return }
+        settings.removeValue(forKey: "automationRoutes")
+        settings.merge(values) { _, selected in selected }
+        if values["automationPreset"] != nil { restoreSongAutomation = false }
+        settings["extremeMode"] = .bool(false)
+        if !songs.isEmpty { stage = .studio }
+        if track != nil {
+            if liveDirection != appliedDirection { redirect(regenerate: false) } else { schedulePreview() }
         }
-        return true
+        refresh()
     }
 
-    func prepare() {
-        guard let api, ffmpeg, !songs.isEmpty, songs.allSatisfy(hasArtwork) else { return }
+    // MARK: The queue's job
+
+    func prepare(recognise: Bool = true) {
+        guard let api, canPrepare else { return }
         var command = settings
         command["tracks"] = .array(songs.map(\.input))
         command["interruptible"] = .bool(true)
         command["visualOverride"] = .bool(!restoreSongAutomation)
-        command["recognise"] = .bool(!skipRecognition)
-        changeStage(.sync)
+        command["recognise"] = .bool(recognise)
         begin("prepare", command: command, api: api)
     }
 
-    private func begin(_ action: String, command: StudioSettings, api: StudioAPI) {
+    private func begin(_ action: String, command: StudioSettings, api: StudioClient) {
+        playback?.pause()
         run({ try await api.request("api/studio/\(action)", command, as: JobID.self) }) { [weak self] result in
             self?.jobID = result.jobId
             self?.awaitingStatus = true
-            self?.poll(result.jobId, follow: true)
+            self?.poll(result.jobId)
         }
     }
 
-    func poll(_ id: String, follow: Bool) {
+    func poll(_ id: String) {
         guard let api else { return }
         Task.detached { [weak self] in
-            while !Task.isCancelled {
+            while true {
                 do {
                     let status: Job = try await api.request("api/status/\(id)")
-                    onGTK { [weak self] in
-                        guard let self, self.jobID == id else { return }
-                        self.job = status
-                        self.awaitingStatus = false
-                        if !status.running {
-                            self.cancelling = false
-                            if follow { self.finished(status) }
-                        }
-                        self.refresh()
-                    }
-                    guard follow, status.running else { break }
+                    onGTK { [weak self] in self?.received(status, id) }
+                    guard status.running else { break }
                     try await Task.sleep(for: .milliseconds(350))
                 } catch {
                     onGTK { [weak self] in
-                        guard let self, self.jobID == id else { return }
-                        self.awaitingStatus = false
-                        self.showError(error.localizedDescription)
-                        self.refresh()
+                        guard let self, jobID == id else { return }
+                        awaitingStatus = false
+                        showError(error.localizedDescription)
+                        refresh()
                     }
                     break
                 }
@@ -351,84 +311,169 @@ final class LinuxStudio {
         }
     }
 
-    private func finished(_ status: Job) {
-        if status.status == "review",
-           let next = status.review.firstIndex(where: { ($0?.remaining ?? 0) > 0 }) {
-            openTrack(next)
+    private func received(_ status: Job, _ id: String) {
+        guard jobID == id else { return }
+        let started = job?.running != true
+        job = status
+        awaitingStatus = false
+        guard !status.running else { return started ? refresh() : updateHeader() }
+        cancelling = false
+        // Uncertain words go to Sync first; otherwise the song is ready for the creative stage.
+        if status.status == "review", let next = nextPending(after: -1) ?? status.review.firstIndex(where: { $0?.state == "ready" }) {
+            openTrack(next, reveal: pending > 0 ? .sync : .studio)
         } else {
-            stage = .review
+            stage = status.rendering == true || status.preparing != true ? .export : .media
         }
+        refresh()
+    }
+
+    func nextPending(after index: Int) -> Int? {
+        let pending = job?.review.indices.filter { (job?.review[$0]?.remaining ?? 0) > 0 } ?? []
+        return pending.first { $0 > index } ?? pending.first
     }
 
     func cancel() {
         guard let api, let jobID, !cancelling else { return }
         cancelling = true
-        run({ try await api.request("api/studio/cancel", ["jobId": .string(jobID)], as: JobID.self) }) { _ in }
+        updateHeader()
+        quietly({ try await api.request("api/studio/cancel", ["jobId": .string(jobID)], as: JobID.self) }) { [weak self] result in
+            if case .failure(let error) = result {
+                self?.cancelling = false
+                self?.showError(error.localizedDescription)
+            }
+        }
+    }
+
+    func retryPreparation(_ index: Int? = nil, cover: String? = nil) {
+        guard let api, let jobID else { return }
+        var command: StudioSettings = ["jobId": .string(jobID)]
+        if let index { command["track"] = .number(Double(index)) }
+        if let cover {
+            command["cover"] = .string(cover)
+            if let index, songs.indices.contains(index) { songs[index].cover = cover }
+        }
+        for key in ["engine", "mwCmd", "reuseJson"] { command[key] = settings[key] }
+        begin("retry-prepare", command: command, api: api)
     }
 
     func reset(keepSongs: Bool) {
-        guard let api, let jobID else { return }
-        run({ try await api.request("api/studio/discard", ["jobId": .string(jobID)], as: StudioSettings.self) }) { [weak self] _ in
+        guard let api, let jobID, !running else { return }
+        // A queue that is gone already must not hold the window.
+        run({ try? await api.request("api/studio/discard", ["jobId": .string(jobID)], as: StudioSettings.self) }) { [weak self] _ in
             guard let self else { return }
-            playback = nil
-            track = nil
-            timing = nil
-            savedTiming = nil
+            leaveTrack()
             job = nil
             self.jobID = nil
             choices = [:]
             retryExports = false
-            if !keepSongs { songs = [] }
-            stage = .files
+            if !keepSongs {
+                songs = []
+                restoreSongAutomation = true
+            }
+            stage = .media
         }
     }
 
-    func openTrack(_ index: Int) {
-        guard let api, let jobID else { return }
-        closeLivePreview()
+    private func leaveTrack() {
         playback = nil
+        closeLivePreview()
         track = nil
         timing = nil
         savedTiming = nil
-        stage = .sync
-        run({ try await api.request("api/studio/\(jobID)/\(index)/track", as: Track.self) }) { [weak self] track in
-            guard let self else { return }
-            self.trackIndex = index
-            cursor = 0
-            timelineCentre = 0
-            updateTrack(track)
-        }
+        previewIssue = nil
+        previewFallback = nil
+        directorSummary = nil
     }
 
-    func selectWord(_ index: Int) {
-        guard let api, let jobID, let track, track.canEditWords == true, track.words.indices.contains(index),
-              index != track.focus?.index, timeline?.readEntries() != false else { return }
-        let edit = editedWordCommand()
-        let command = trackCommand(jobID).merging(["word": .number(Double(index))]) { _, new in new }
+    // MARK: The open song
+
+    func trackCommand() -> StudioSettings? {
+        jobID.map { ["jobId": .string($0), "track": .number(Double(trackIndex))] }
+    }
+
+    /// Opens a prepared song with its own look. The song left behind keeps its edits.
+    func openTrack(_ index: Int, reveal: Stage = .sync) { afterDirection { [weak self] in self?.loadTrack(index, reveal: reveal) } }
+
+    private func loadTrack(_ index: Int, reveal: Stage) {
+        guard let api, let jobID, !busy, timeline?.readEntries() != false else { return }
+        let edit = editedWordCommand(), look = track == nil ? nil : trackCommand()?.merging(liveCommand()) { _, value in value }
+        playback?.pause()
         run({
-            if let edit {
-                let _: Track = try await api.request("api/studio/word", edit)
-            }
-            let selected: Track = try await api.request("api/studio/word-focus", command)
-            let status: Job? = if edit != nil { try await api.request("api/status/\(jobID)") } else { nil }
-            return (selected, status)
-        }) { [weak self] selected, status in
+            if let edit { let _: Track = try await api.request("api/studio/word", edit) }
+            if let look { let _: StudioSettings = try await api.request("api/studio/look", look) }
+            let track: Track = try await api.request("api/studio/\(jobID)/\(index)/track")
+            let status: Job = try await api.request("api/status/\(jobID)")
+            return (track, status)
+        }) { [weak self] track, status in
             guard let self else { return }
-            updateTrack(selected, preservingWaveform: true)
-            if let status { job = status }
+            leaveTrack()
+            job = status
+            trackIndex = index
+            liveIntensity = track.settings["automationIntensity"]?.number ?? 1
+            for key in WorkspaceRules.songKeys { settings[key] = track.settings[key] }
+            (appliedLook, appliedDirection) = (liveLook, liveDirection)
+            vocals = track.vocalPreview && vocals
+            (cursor, timelineCentre) = (0, 0)
+            updateTrack(track)
+            stage = reveal
+            replaceAudio()
+            refreshPreview()
         }
     }
 
-    private func updateTrack(_ updated: Track, preservingWaveform: Bool = false, centreSelection: Bool = true) {
+    func updateTrack(_ updated: Track, preservingWaveform: Bool = false, centreSelection: Bool = true) {
         var updated = updated
         if preservingWaveform { updated.visuals = track?.visuals }
         track = updated
         timing = updated.focus.map(TimingDraft.init)
         savedTiming = timing
         if centreSelection, let timing {
+            playback?.pause()
             cursor = timing.start
+            playback?.seek(to: cursor)
             timelineCentre = timing.end - timing.start <= timelineSpan ? (timing.start + timing.end) / 2 : timing.start
         }
+    }
+
+    /// One request that answers with the changed song. Words edited before it are saved first.
+    func change(_ route: String, _ values: StudioSettings, centre: Bool = false, next: (() -> Void)? = nil) {
+        guard let api, let jobID, var command = trackCommand(), timeline?.readEntries() != false else { return }
+        let edit = route == "word" ? nil : editedWordCommand()
+        command.merge(values) { _, value in value }
+        let request = command
+        run({
+            if let edit { let _: Track = try await api.request("api/studio/word", edit) }
+            let changed: Track = try await api.request("api/studio/\(route)", request)
+            let status: Job = try await api.request("api/status/\(jobID)")
+            return (changed, status)
+        }) { [weak self] changed, status in
+            self?.updateTrack(changed, preservingWaveform: true, centreSelection: centre)
+            self?.job = status
+            next?()
+            self?.refreshPreview()
+        }
+    }
+
+    @discardableResult
+    func commitTiming(then stage: Stage = .sync) -> Bool {
+        guard let command = editedWordCommand(), !busy else { return false }
+        change("word", command) { [weak self] in self?.stage = stage }
+        return true
+    }
+
+    func selectWord(_ index: Int) {
+        guard let track, track.canEditWords == true, track.words.indices.contains(index), index != track.focus?.index else { return }
+        change("word-focus", ["word": .number(Double(index))], centre: true)
+    }
+
+    func saveWord(untimed: Bool) {
+        guard untimed || timeline?.readEntries() != false, let command = wordCommand(untimed: untimed) else { return }
+        change("word", command, centre: true)
+    }
+
+    func setPresentation(_ mode: String) {
+        change(track?.acousticPilot?.status == "ready" ? "pilot-presentation" : "presentation",
+               ["mode": .string(mode), "word": track?.focus.map { .number(Double($0.index)) } ?? .null])
     }
 
     private func editedWordCommand() -> StudioSettings? {
@@ -438,8 +483,7 @@ final class LinuxStudio {
     }
 
     private func wordCommand(untimed: Bool) -> StudioSettings? {
-        guard let jobID, let focus = track?.focus, let timing, untimed || timing.canSave else { return nil }
-        var command = trackCommand(jobID)
+        guard var command = trackCommand(), let focus = track?.focus, let timing, untimed || timing.canSave else { return nil }
         command["word"] = .number(Double(focus.index))
         command["leaveUntimed"] = .bool(untimed)
         command["revisit"] = .bool(true)
@@ -448,61 +492,34 @@ final class LinuxStudio {
         return command
     }
 
-    func saveWord(untimed: Bool) {
-        guard let api, let jobID, untimed || timeline?.readEntries() != false,
-              let command = wordCommand(untimed: untimed) else { return }
-        run({
-            let saved: Track = try await api.request("api/studio/word", command)
-            let status: Job = try await api.request("api/status/\(jobID)")
-            return (saved, status)
-        }) { [weak self] saved in
-            self?.updateTrack(saved.0, preservingWaveform: true)
-            self?.job = saved.1
-        }
-    }
+    // MARK: Export
 
-    func previewWord() {
-        guard let api, let jobID, timeline?.readEntries() != false else { return }
-        var command = trackCommand(jobID)
-        command["position"] = .number(min(cursor, max(0, duration - 0.001)))
-        if let focus = track?.focus, let timing, timing.canSave {
-            command["word"] = .number(Double(focus.index))
-            command["revisit"] = .bool(true)
-            command["start"] = .number(timing.start)
-            command["end"] = .number(timing.end)
-        }
-        run({ try await api.request("api/studio/clip", command, as: StudioSettings.self) }) { [weak self] _ in
-            self?.openURL(api.media(jobID, self?.trackIndex ?? 0, "preview", version: UUID().uuidString))
-        }
-    }
-
-    func openURL(_ url: URL) {
+    func openURL(_ url: URL?) {
+        guard let url else { return showError("The file is no longer available.") }
         gtk_show_uri(gtkTyped(window), url.absoluteString, UInt32(GDK_CURRENT_TIME))
     }
 
     func needsChoice(_ index: Int) -> Bool {
         guard let destination = job?.review[index]?.output else { return false }
         let files = FileManager.default
-        return files.fileExists(atPath: destination) ||
-            (try? files.destinationOfSymbolicLink(atPath: destination)) != nil
+        return files.fileExists(atPath: destination) || (try? files.destinationOfSymbolicLink(atPath: destination)) != nil
     }
 
-    func export() {
-        guard let api, let jobID, !exportIndices.isEmpty,
-              exportIndices.allSatisfy({ !needsChoice($0) || choices[$0] != nil }) else { return }
+    func export() { afterDirection { [weak self] in self?.beginExport() } }
+
+    private func beginExport() {
+        guard let api, let jobID, !exportIndices.isEmpty, !hasConflicts, !busy else { return }
         let output = Dictionary(uniqueKeysWithValues: exportIndices.compactMap { index in
             choices[index].map { (String(index), JSONValue.string($0)) }
         })
-        begin("render", command: ["jobId": .string(jobID), "protectOutputs": .bool(true),
-                                  "outputs": .object(output), "retryFailed": .bool(retryExports)], api: api)
-    }
-
-    func retryPreparation() {
-        guard let api, let jobID else { return }
-        begin("retry-prepare", command: ["jobId": .string(jobID)], api: api)
-    }
-
-    private func trackCommand(_ jobID: String) -> StudioSettings {
-        ["jobId": .string(jobID), "track": .number(Double(trackIndex))]
+        var command: StudioSettings = ["jobId": .string(jobID), "protectOutputs": .bool(true), "outputs": .object(output),
+                                       "retryFailed": .bool(retryExports), "renderer": settings["renderer"] ?? .string("automatic")]
+        // The look on screen, whether or not its preview has been drawn.
+        if track != nil {
+            command.merge(liveCommand()) { _, value in value }
+            command["track"] = .number(Double(trackIndex))
+        }
+        retryExports = false
+        begin("render", command: command, api: api)
     }
 }

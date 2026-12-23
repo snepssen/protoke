@@ -4,10 +4,9 @@ import ProtokeCore
 
 extension LinuxStudio {
     func changeMusicPreset() {
-        guard let api, let jobID, let presets = defaults["automationPresets"]?.array?.compactMap(\.text),
+        guard let api, let command = trackCommand(), let presets = defaults["automationPresets"]?.array?.compactMap(\.text),
               !presets.isEmpty else { return }
-        let command = trackCommandForMusic(jobID)
-        withoutPlaybackReset({
+        run({
             try await api.request("api/studio/automation-state", command, as: StudioSettings.self)
         }) { [weak self] result in
             guard let self else { return }
@@ -15,26 +14,19 @@ extension LinuxStudio {
             let selector = menu(presets.map { ($0, $0.capitalized) }, selected: choice) { choice = $0 }
             showDialog(window, title: "Music Preset", content: field("Preset", selector), actions: ["Apply"], defaultResponse: 0) { [weak self] _ in
                 let request = command.merging(["preset": JSONValue.string(choice)]) { _, new in new }
-                self?.withoutPlaybackReset({
+                self?.run({
                     try await api.request("api/studio/automation-switch", request, as: StudioSettings.self)
-                }) { [weak self] _ in
-                    guard let self, liveRenderer != nil else { return }
-                    closeLivePreview()
-                    timeline?.updateLiveControls()
-                    toggleLivePreview()
+                }) { [weak self] result in
+                    if let settings = result["settings"]?.fields { self?.settings.merge(settings) { _, value in value } }
+                    self?.refreshPreview()
                 }
             }
         }
     }
 
-    private func trackCommandForMusic(_ jobID: String) -> StudioSettings {
-        ["jobId": .string(jobID), "track": .number(Double(trackIndex))]
-    }
-
     func editModulation() {
-        guard let api, let jobID, track?.summary.acousticSources?.isEmpty == false else { return }
-        let command = trackCommandForMusic(jobID)
-        withoutPlaybackReset({
+        guard let api, let command = trackCommand(), track?.summary.acousticSources?.isEmpty == false else { return }
+        run({
             let settings: StudioSettings = try await api.request("api/studio/automation-state", command)
             let routes: [StudioSettings]
             if let custom = settings["automationRoutes"]?.array {
@@ -52,7 +44,7 @@ extension LinuxStudio {
     }
 
     private func routeDialog(_ initial: [StudioSettings], intensity: Double,
-                             command: StudioSettings, api: StudioAPI) {
+                             command: StudioSettings, api: StudioClient) {
         let form = vertical(9)
         let strength = gtk_spin_button_new_with_range(-8, 8, 0.005)!
         let overall = gtk_spin_button_new_with_range(0, 1.5, 0.05)!
@@ -89,7 +81,7 @@ extension LinuxStudio {
             payload["automationIntensity"] = .number(gtk_spin_button_get_value(gtkOpaque(overall)))
             let endpoint = action == 1 ? "automation-save" : "automation"
             let request = payload
-            self.withoutPlaybackReset({ try await api.request("api/studio/\(endpoint)", request, as: StudioSettings.self) }) { [weak self] result in
+            self.run({ try await api.request("api/studio/\(endpoint)", request, as: StudioSettings.self) }) { [weak self] result in
                 guard let self else { return }
                 if let missing = result["patch"]?.fields?["unavailable"]?.array?.compactMap(\.text), !missing.isEmpty {
                     showError("Unavailable routes: \(missing.joined(separator: ", "))")
@@ -97,7 +89,6 @@ extension LinuxStudio {
                 guard liveRenderer != nil else { return }
                 livePatch = result["patch"]?.fields.map(JSONValue.object)
                 liveIntensity = request["automationIntensity"]?.number ?? 1
-                timeline?.updateLiveControls()
                 requestLiveFrame(supersede: true)
             }
         }

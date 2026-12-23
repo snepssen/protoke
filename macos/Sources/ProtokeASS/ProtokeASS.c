@@ -22,6 +22,10 @@ static void *load_module(const char *path) {
 #include <stdarg.h>
 #include <string.h>
 
+#ifndef PT_ASS_BITMAP_CACHE_MB
+#define PT_ASS_BITMAP_CACHE_MB 32
+#endif
+
 struct PTASS {
     void *module, *library, *renderer, *track;
     void (*library_done)(void *);
@@ -59,6 +63,11 @@ static PTASS *open_ass(const char *library, const char *path, const uint8_t *scr
     ass->renderer = renderer_init(ass->library);
     if (!ass->renderer) goto fail;
     frame_size(ass->renderer, width, height);
+    // libass's default caches (about 128 MB of bitmaps plus 64 MB of
+    // composites per renderer) fill during a full song of blurred face
+    // outlines; cap them. Rendering is unchanged, only reuse is bounded.
+    void (*cache_limits)(void *, int, int) = symbol(ass->module, "ass_set_cache_limits");
+    if (cache_limits) cache_limits(ass->renderer, 0, PT_ASS_BITMAP_CACHE_MB);
     fonts(ass->renderer, NULL, "Helvetica", 1, NULL, 1);
     if (font && font_length <= INT32_MAX) {
         void (*add_font)(void *, const char *, const char *, int) = symbol(ass->module, "ass_add_font");

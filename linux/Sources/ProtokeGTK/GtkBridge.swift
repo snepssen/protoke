@@ -67,6 +67,108 @@ func clearBox(_ parent: Widget) {
     while let child = gtk_widget_get_first_child(parent) { gtk_box_remove(gtkTyped(parent), child) }
 }
 
+func add(_ parent: Widget, _ children: [Widget]) {
+    for child in children { gtk_box_append(gtkTyped(parent), child) }
+}
+
+func sensitive(_ widget: Widget, _ enabled: Bool) { gtk_widget_set_sensitive(widget, enabled ? 1 : 0) }
+func visible(_ widget: Widget, _ shown: Bool) { gtk_widget_set_visible(widget, shown ? 1 : 0) }
+func hint(_ widget: Widget, _ text: String) -> Widget { gtk_widget_set_tooltip_text(widget, text); return widget }
+
+/// A quiet explanatory line.
+func note(_ text: String, warning: Bool = false) -> Widget {
+    let label = textLabel(text, wrap: true)
+    gtk_label_set_width_chars(gtkOpaque(label), 24)
+    gtk_label_set_max_width_chars(gtkOpaque(label), 40)
+    gtk_widget_add_css_class(label, "caption")
+    gtk_widget_add_css_class(label, warning ? "warning" : "dim-label")
+    return label
+}
+
+func spinner() -> Widget {
+    let widget = gtk_spinner_new()!
+    gtk_widget_set_halign(widget, GTK_ALIGN_START)
+    gtk_spinner_start(gtkOpaque(widget))
+    return widget
+}
+
+func iconButton(_ icon: String, _ label: String, action: @escaping () -> Void) -> Widget {
+    let widget = gtk_button_new_from_icon_name(icon)!
+    name(widget, label)
+    onSignal(widget, "clicked", action)
+    return widget
+}
+
+/// What a screen reader says, and the tooltip.
+func name(_ widget: Widget, _ label: String) {
+    gtk_widget_set_tooltip_text(widget, label)
+    var property = GTK_ACCESSIBLE_PROPERTY_LABEL
+    var value = GValue()
+    g_value_init(&value, GType(16 << 2)) // G_TYPE_STRING
+    g_value_set_string(&value, label)
+    gtk_accessible_update_property_value(OpaquePointer(widget), 1, &property, &value)
+    g_value_unset(&value)
+}
+
+/// One choice out of a few, side by side.
+func segmented(_ choices: [(key: String, title: String)], selected: String, change: @escaping (String) -> Void) -> Widget {
+    let row = horizontal(0)
+    gtk_widget_add_css_class(row, "linked")
+    var first: Widget?
+    for choice in choices {
+        let control = gtk_toggle_button_new_with_label(choice.title)!
+        if let first { gtk_toggle_button_set_group(gtkTyped(control), gtkTyped(first)) } else { first = control }
+        gtk_toggle_button_set_active(gtkTyped(control), choice.key == selected ? 1 : 0)
+        onSignal(control, "toggled") {
+            if gtk_toggle_button_get_active(gtkTyped(control)) != 0 { onGTK { change(choice.key) } }
+        }
+        append(row, control)
+    }
+    return row
+}
+
+/// A titled group of controls, with an explanation below it.
+func section(_ title: String, _ widgets: [Widget], footer: String? = nil) -> Widget {
+    let group = vertical(8)
+    if !title.isEmpty { append(group, heading(title, style: "heading")) }
+    add(group, widgets)
+    if let footer { append(group, note(footer)) }
+    gtk_widget_set_margin_bottom(group, 10)
+    return group
+}
+
+func disclosure(_ title: String, _ widgets: [Widget], open: Bool = false, change: ((Bool) -> Void)? = nil) -> Widget {
+    let expander = gtk_expander_new(title)!
+    let content = vertical(8)
+    gtk_widget_set_margin_top(content, 6)
+    add(content, widgets)
+    gtk_expander_set_child(gtkOpaque(expander), content)
+    gtk_expander_set_expanded(gtkOpaque(expander), open ? 1 : 0)
+    if let change { onSignal(expander, "activate") { onGTK { change(gtk_expander_get_expanded(gtkOpaque(expander)) != 0) } } }
+    return expander
+}
+
+/// A header button whose popover lists actions.
+func menuButton(_ icon: String, _ label: String, _ actions: [(title: String, run: () -> Void)]) -> Widget {
+    let control = gtk_menu_button_new()!
+    gtk_menu_button_set_icon_name(gtkOpaque(control), icon)
+    name(control, label)
+    let popover = gtk_popover_new()!
+    let list = vertical(2)
+    for action in actions {
+        let item = button(action.title) {
+            gtk_popover_popdown(gtkTyped(popover))
+            action.run()
+        }
+        gtk_widget_add_css_class(item, "flat")
+        if let label = gtk_button_get_child(gtkTyped(item)) { gtk_widget_set_halign(label, GTK_ALIGN_START) }
+        append(list, item)
+    }
+    gtk_popover_set_child(gtkTyped(popover), list)
+    gtk_menu_button_set_popover(gtkOpaque(control), popover)
+    return control
+}
+
 func margin(_ widget: Widget, _ size: Int32) {
     gtk_widget_set_margin_top(widget, size)
     gtk_widget_set_margin_bottom(widget, size)
@@ -86,6 +188,7 @@ func textLabel(_ value: String, wrap: Bool = false) -> Widget {
     if wrap {
         gtk_label_set_wrap(gtkOpaque(label), 1)
         gtk_label_set_wrap_mode(gtkOpaque(label), PANGO_WRAP_WORD_CHAR)
+        gtk_label_set_max_width_chars(gtkOpaque(label), 40)
     }
     return label
 }

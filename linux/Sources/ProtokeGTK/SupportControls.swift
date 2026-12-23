@@ -5,7 +5,7 @@ import ProtokeCore
 extension LinuxStudio {
     func showDiagnostics(fixture: Bool = false) {
         guard let api else { return }
-        withoutPlaybackReset({
+        run({
             try await api.request(fixture ? "api/diagnostics/fixture" : "api/diagnostics",
                                   fixture ? [:] : nil, as: StudioSettings.self)
         }) { [weak self] report in
@@ -13,7 +13,7 @@ extension LinuxStudio {
         }
     }
 
-    private func presentDiagnostics(_ report: StudioSettings, api: StudioAPI) {
+    private func presentDiagnostics(_ report: StudioSettings, api: StudioClient) {
         guard let snapshot = report["snapshot"] else { return }
         let content = vertical(9)
         let description = textLabel("Review the local report before sharing. The bundle contains both views and a blank reproduction form.", wrap: true)
@@ -40,37 +40,50 @@ extension LinuxStudio {
                 gdk_clipboard_set_text(clipboard, report["summary"]?.text ?? "")
             } else if action == 1 {
                 supportPath(title: "Save Diagnostic Bundle", proposed: "Protoke Diagnostics.zip") { [weak self] destination in
-                    self?.withoutPlaybackReset({
+                    self?.run({
                         try await api.request("api/diagnostics/save", ["snapshot": snapshot, "path": .string(destination)],
                                               as: StudioSettings.self)
-                    }) { [weak self] _ in self?.showError("Diagnostic bundle saved.") }
+                    }) { [weak self] _ in self?.showError("Diagnostic bundle saved.", isProblem: false) }
                 }
             } else if action == 2 { showDiagnostics(fixture: true) }
             else if action == 3 {
-                withoutPlaybackReset({
+                run({
                     try await api.request("api/diagnostics/recover", [:], as: StudioSettings.self)
-                }) { [weak self] response in self?.addAudio(response["paths"]?.array?.compactMap(\.text) ?? []) }
+                }) { [weak self] response in self?.addSongs(response["paths"]?.array?.compactMap(\.text) ?? []) }
             }
         }
     }
 
-    func savePortableProject() {
-        guard let api, let jobID, track != nil else { return }
-        let index = trackIndex
-        supportPath(title: "Save Portable Project", proposed: "Protoke Project") { [weak self] destination in
-            self?.withoutPlaybackReset({
-                try await api.request("api/studio/project-save",
-                    ["jobId": .string(jobID), "track": .number(Double(index)), "destination": .string(destination)],
-                    as: StudioSettings.self)
-            }) { [weak self] _ in self?.showError("Portable project saved. Use Add Folder to reopen it.") }
+    func savePortableProject() { afterDirection { [weak self] in self?.chooseProject() } }
+
+    private func chooseProject() {
+        guard let api, var command = trackCommand(), track != nil, !locked, timeline?.readEntries() != false else { return }
+        if commitTiming(then: stage) { return showError("The word you were timing is saved. Save the project again to include it.", isProblem: false) }
+        // The project keeps the look on screen, drawn or not.
+        command.merge(liveCommand()) { _, value in value }
+        var embed = true, evidence = false
+        let options = vertical(4)
+        append(options, toggle("Include copies of the master, artwork and stems", true) { embed = $0 },
+               hint(toggle("Include available acoustic analysis evidence", false) { evidence = $0 }, "Adds the saved acoustic timing analysis. It may contain lyrics and timings."))
+        supportPath(title: "Save Portable Project", proposed: "Protoke Project", options: options) { [weak self] destination in
+            command["destination"] = .string(destination)
+            command["referenceMedia"] = .bool(!embed)
+            command["includeEvidence"] = .bool(evidence)
+            let request = command
+            self?.run({ try await api.request("api/studio/project-save", request, as: StudioSettings.self) }) { [weak self] _ in
+                self?.showError("Project saved to \(destination)", isProblem: false)
+            }
         }
     }
 
-    private func supportPath(title: String, proposed: String, save: @escaping (String) -> Void) {
+    private func supportPath(title: String, proposed: String, options: Widget? = nil, save: @escaping (String) -> Void) {
         pick(window, title: "Choose the destination folder", folders: true) { [weak self] paths in
             guard let self, let folder = paths.first else { return }
             let name = entry(proposed)
-            showDialog(window, title: title, content: field("Name", name), actions: ["Save"], defaultResponse: 0) { _ in
+            let content = vertical(8)
+            append(content, field("Name", name))
+            if let options { append(content, options) }
+            showDialog(window, title: title, content: content, actions: ["Save"], defaultResponse: 0) { _ in
                 let filename = value(name).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !filename.isEmpty, filename != ".", filename != "..", !filename.contains("/") else { return }
                 save(URL(fileURLWithPath: folder, isDirectory: true).appendingPathComponent(filename).path)

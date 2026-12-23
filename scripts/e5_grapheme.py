@@ -18,6 +18,7 @@ Subcommands:
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import sys
 import time
@@ -28,13 +29,14 @@ from scipy.signal import resample_poly
 
 # research-only packages (transformers, safetensors) live outside the app environment; appended so the
 # app's numpy/torch take precedence
-sys.path.append("/Volumes/Claude-Development/Research/Protoke/pylib")
+ROOT = Path(os.environ.get("PROTOKE_RESEARCH_ROOT", Path.cwd()))
+sys.path.append(str(ROOT / "pylib"))
 
-MODELS = Path("/Volumes/Claude-Development/Research/Protoke/models")
+MODELS = ROOT / "models"
 MUSIC = MODELS / "redbaty_ytm-lyrics-aligner/5a75dac46091289a9040ac88fca5cf288ea85699"
 MUSIC_SRC = MODELS / "mrfakename_w2v-bert-2.0-music-lyrics-ctc/1be91455793f86de803ac0707303a0998e423ce1"
 SPEECH = MODELS / "facebook_wav2vec2-base-960h/22aad52d435eb6dbaf354bdad9b0da84ce7d6156"
-DERIVED = Path("/Volumes/Claude-Development/Research/Protoke/derived")
+DERIVED = ROOT / "derived"
 RATE = 16000
 HOP = 320  # 20 ms frames for both models
 WIN, CTX = 30.0, 2.0

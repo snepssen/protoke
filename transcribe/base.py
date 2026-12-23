@@ -15,6 +15,14 @@ class EngineUnavailable(RuntimeError):
     """Raised when an engine is asked to work but its runtime is missing."""
 
 
+class EngineFailed(RuntimeError):
+    """The engine started on this recording and could not finish it."""
+
+
+#: Said by an engine that can run but has no weights.
+NOT_INSTALLED = "Its speech model is not installed. Set it up in Settings."
+
+
 class TranscriptionEngine:
     """Subclasses fill in the metadata and implement ``transcribe``.
 
@@ -30,6 +38,8 @@ class TranscriptionEngine:
     install_hint = ""
     #: lower sorts earlier when resolving the automatic choice
     priority = 100
+    #: set when the app's own tool failed and the Python package did the work
+    fell_back = False
 
     @classmethod
     def availability(cls):
@@ -45,7 +55,8 @@ class TranscriptionEngine:
             "detail": cls.detail,
             "available": available,
             "reason": "" if available else reason,
-            "installHint": cls.install_hint,
+            # A package is no help to an engine that only lacks its model.
+            "installHint": "" if reason == NOT_INSTALLED else cls.install_hint,
         }
 
     def transcribe(self, audio_path, progress=None):

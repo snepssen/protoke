@@ -1,0 +1,280 @@
+{
+ "schema": "protoke.timing-reconciliation/1",
+ "tolerance": 0.1,
+ "matchedWords": {
+  "e12/01": [
+   142,
+   142
+  ],
+  "e13/01": [
+   142,
+   142
+  ],
+  "e12/02": [
+   163,
+   163
+  ],
+  "e13/02": [
+   163,
+   163
+  ],
+  "e12/03": [
+   174,
+   174
+  ],
+  "e13/03": [
+   174,
+   174
+  ],
+  "e12/04": [
+   310,
+   310
+  ],
+  "e13/04": [
+   310,
+   310
+  ],
+  "e12/05": [
+   191,
+   191
+  ],
+  "e13/05": [
+   191,
+   191
+  ],
+  "e12/06": [
+   182,
+   182
+  ],
+  "e13/06": [
+   182,
+   182
+  ],
+  "e12/07": [
+   264,
+   264
+  ],
+  "e13/07": [
+   264,
+   264
+  ],
+  "e12/08": [
+   190,
+   190
+  ],
+  "e13/08": [
+   190,
+   190
+  ]
+ },
+ "systems": {
+  "speech recogniser + music model (published)": {
+   "development": {
+    "fixes100": 399,
+    "fixes200": 195,
+    "missing": 102,
+    "references": 1064,
+    "recovered": {
+     "start": 0,
+     "end": 0
+    },
+    "damaged": {
+     "start": 0,
+     "end": 0
+    }
+   },
+   "evaluation": {
+    "fixes100": 242,
+    "fixes200": 90,
+    "missing": 32,
+    "references": 662,
+    "recovered": {
+     "start": 0,
+     "end": 0
+    },
+    "damaged": {
+     "start": 0,
+     "end": 0
+    }
+   },
+   "comparedWith": "speech recogniser + music model (published)"
+  },
+  "e12 (published)": {
+   "development": {
+    "fixes100": 368,
+    "fixes200": 184,
+    "missing": 102,
+    "references": 1064,
+    "recovered": {
+     "start": 5,
+     "end": 49
+    },
+    "damaged": {
+     "start": 1,
+     "end": 20
+    }
+   },
+   "evaluation": {
+    "fixes100": 200,
+    "fixes200": 83,
+    "missing": 32,
+    "references": 662,
+    "recovered": {
+     "start": 6,
+     "end": 59
+    },
+    "damaged": {
+     "start": 3,
+     "end": 9
+    }
+   },
+   "comparedWith": "speech recogniser + music model (published)"
+  },
+  "e13 (published)": {
+   "development": {
+    "fixes100": 360,
+    "fixes200": 192,
+    "missing": 102,
+    "references": 1064,
+    "recovered": {
+     "start": 18,
+     "end": 34
+    },
+    "damaged": {
+     "start": 2,
+     "end": 1
+    }
+   },
+   "evaluation": {
+    "fixes100": 203,
+    "fixes200": 87,
+    "missing": 32,
+    "references": 662,
+    "recovered": {
+     "start": 19,
+     "end": 37
+    },
+    "damaged": {
+     "start": 6,
+     "end": 1
+    }
+   },
+   "comparedWith": "speech recogniser + music model (published)"
+  },
+  "speech recogniser + music model (displayed)": {
+   "development": {
+    "fixes100": 358,
+    "fixes200": 180,
+    "missing": 102,
+    "references": 1064,
+    "recovered": {
+     "start": 0,
+     "end": 0
+    },
+    "damaged": {
+     "start": 0,
+     "end": 0
+    }
+   },
+   "evaluation": {
+    "fixes100": 210,
+    "fixes200": 85,
+    "missing": 32,
+    "references": 662,
+    "recovered": {
+     "start": 0,
+     "end": 0
+    },
+    "damaged": {
+     "start": 0,
+     "end": 0
+    }
+   },
+   "comparedWith": "speech recogniser + music model (displayed)"
+  },
+  "e12 (displayed)": {
+   "development": {
+    "fixes100": 342,
+    "fixes200": 176,
+    "missing": 102,
+    "references": 1064,
+    "recovered": {
+     "start": 5,
+     "end": 32
+    },
+    "damaged": {
+     "start": 1,
+     "end": 18
+    }
+   },
+   "evaluation": {
+    "fixes100": 193,
+    "fixes200": 81,
+    "missing": 33,
+    "references": 662,
+    "recovered": {
+     "start": 6,
+     "end": 32
+    },
+    "damaged": {
+     "start": 4,
+     "end": 10
+    }
+   },
+   "comparedWith": "speech recogniser + music model (displayed)"
+  },
+  "e13 (displayed)": {
+   "development": {
+    "fixes100": 336,
+    "fixes200": 180,
+    "missing": 102,
+    "references": 1064,
+    "recovered": {
+     "start": 18,
+     "end": 16
+    },
+    "damaged": {
+     "start": 2,
+     "end": 1
+    }
+   },
+   "evaluation": {
+    "fixes100": 186,
+    "fixes200": 84,
+    "missing": 32,
+    "references": 662,
+    "recovered": {
+     "start": 19,
+     "end": 20
+    },
+    "damaged": {
+     "start": 6,
+     "end": 1
+    }
+   },
+   "comparedWith": "speech recogniser + music model (displayed)"
+  },
+  "displaying instead of publishing": {
+   "development": {
+    "start": {
+     "recovered": 0,
+     "damaged": 0
+    },
+    "end": {
+     "recovered": 46,
+     "damaged": 1
+    }
+   },
+   "evaluation": {
+    "start": {
+     "recovered": 0,
+     "damaged": 0
+    },
+    "end": {
+     "recovered": 35,
+     "damaged": 0
+    }
+   }
+  }
+ }
+}

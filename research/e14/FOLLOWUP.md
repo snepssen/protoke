@@ -1,0 +1,7 @@
+# E14 retrospective follow-up
+
+The fixed-floor variants discarded too many valid E13 pairs. Preserve their outputs. With the same folds and features, test a pairing prior that credits existing E13 links and admits a change when the learned score compensates for that prior. Also test selective release recovery on this prior. Add no more than one selected release or start per local search, and keep ambiguity visible. Estimate prospective ranking and release recovery gains with fresh recordings in a later study. This comparison shares the inspected E14 cohort.
+
+For the pairing prior add .16 to the score of existing greedy links, subtract .02 from other learned links and leave pairs optional. For release recovery, search fixed spectral release peaks and the strongest local multi-resolution release peaks near the next learned onset. Require a release score of .30 to displace an existing complete link and .22 for an open start, before a small next-attack proximity bonus. Search at most two alternatives per start. Require spacing of 12 ms from an existing learned release. Offer one possible missing attack per unassigned learned release and use the fixed .45 pairing threshold. Preserve all accepted release times, including signed contact/overlap. The existence of a nearby following attack cannot create a release by itself.
+
+Reuse E13 class votes and compare them separately with the enhanced acoustic model on the revised candidates. The enhanced model must beat the conditional family baseline before it is considered a replacement.

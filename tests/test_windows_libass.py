@@ -1,0 +1,45 @@
+"""The libraries of a Windows file are read from the file itself, on any system."""
+import struct
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+import windows_libass  # noqa: E402
+
+
+def library(ordinary, delayed):
+    """A minimal 64-bit file with one section at address 0x1000 that holds both import tables."""
+    text, body = b"", bytearray(20 * (len(ordinary) + 1) + 32 * (len(delayed) + 1))
+    second = 20 * (len(ordinary) + 1)
+    for i, name in enumerate(ordinary + delayed):
+        at = 0x1000 + len(body) + len(text)
+        struct.pack_into("<I", body, 20 * i + 12 if i < len(ordinary) else second + 32 * (i - len(ordinary)) + 4, at)
+        text += name.encode() + b"\0"
+    body = bytes(body) + text
+    optional = bytearray(240)
+    struct.pack_into("<H", optional, 0, 0x20B)
+    struct.pack_into("<I", optional, 112 + 8, 0x1000)
+    struct.pack_into("<I", optional, 112 + 8 * 13, 0x1000 + second)
+    head = b"MZ".ljust(0x3C, b"\0") + struct.pack("<I", 64) + b"PE\0\0" + struct.pack("<HHIIIHH", 0x8664, 1, 0, 0, 0, 240, 0) + optional
+    head += b".rdata\0\0" + struct.pack("<4I", len(body), 0x1000, len(body), 512) + bytes(16)
+    return head.ljust(512, b"\0") + body
+
+
+class WindowsLibraries(unittest.TestCase):
+    def test_ordinary_and_delayed_imports_are_listed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "a.dll"
+            path.write_bytes(library(["libfreetype-6.dll", "KERNEL32.dll"], ["DWrite.dll"]))
+            self.assertEqual(windows_libass.imports(path), ["libfreetype-6.dll", "KERNEL32.dll", "DWrite.dll"])
+            path.write_bytes(library(["one.dll"], []))
+            self.assertEqual(windows_libass.imports(path), ["one.dll"])
+            path.write_bytes(b"not a library" * 20)
+            with self.assertRaises(ValueError):
+                windows_libass.imports(path)
+
+
+if __name__ == "__main__":
+    unittest.main()

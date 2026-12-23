@@ -6,6 +6,7 @@ using Protoke.Engine;
 
 namespace Protoke.Windows;
 
+/// <summary>The song's wave and words, with the word being timed.</summary>
 public sealed class TimingCanvas : FrameworkElement
 {
     private const double Ruler = 22;
@@ -19,83 +20,53 @@ public sealed class TimingCanvas : FrameworkElement
     private static readonly Pen PlayheadPen = new(Brushes.White, 1);
     private static readonly Pen AnchorPen = new(Accent, 1);
     private static readonly Typeface Typeface = new("Segoe UI");
-    private StudioTrack? track;
-    private WordTiming? draft;
-    private double span = 6;
-    private double center;
+    private readonly Studio studio;
     private Drag? drag;
 
-    public double Position { get; private set; }
-    public event Action<int>? WordSelected;
-    public event Action<double>? SeekRequested;
-    public event Action<WordTiming>? TimingChanged;
-    public event Action? DragStarting;
+    /// <summary>The word was dragged.</summary>
+    public event Action? Edited;
+
+    public TimingCanvas(Studio studio)
+    {
+        this.studio = studio;
+        Height = 146;
+        ClipToBounds = true;
+        ToolTip = "Drag the selected word or its edges. Click a word to select it.";
+    }
 
     private enum Part { Start, End, Body }
     private sealed record Drag(Part Part, double Origin, WordTiming Timing);
 
-    private double Duration => track?.Summary.Duration ?? 0;
-    private double Length => Math.Min(span, Math.Max(0.001, Duration));
-    private double Left => Math.Clamp(center - Length / 2, 0, Math.Max(0, Duration - Length));
+    private StudioTrack? Song => studio.Track;
+    private WordTiming? Draft => studio.Timing;
+    private double Duration => studio.Duration;
+    private double Length => Math.Min(studio.TimelineSpan, Math.Max(0.001, Duration));
+    private double Left => Math.Clamp(studio.TimelineCentre - Length / 2, 0, Math.Max(0, Duration - Length));
     private double X(double time) => (time - Left) * ActualWidth / Length;
     private double Time(double x) => Left + x * Length / Math.Max(1, ActualWidth);
-
-    public void SetTrack(StudioTrack? value, bool reset)
-    {
-        var focusChanged = reset || track?.Focus?.Index != value?.Focus?.Index;
-        track = value;
-        draft = track?.Focus is { } focus ? new WordTiming(focus.Start, focus.End) : null;
-        if (focusChanged)
-            center = draft is { } word ? (word.End - word.Start <= Length ? (word.Start + word.End) / 2 : word.Start) : 0;
-        InvalidateVisual();
-    }
-
-    public void SetSpan(double seconds)
-    {
-        span = seconds;
-        InvalidateVisual();
-    }
-
-    public void SetCursor(double seconds)
-    {
-        Position = seconds;
-        InvalidateVisual();
-    }
-
-    public void SetDraft(WordTiming timing)
-    {
-        draft = timing;
-        InvalidateVisual();
-    }
-
-    public void CenterOn(double seconds)
-    {
-        center = seconds;
-        InvalidateVisual();
-    }
 
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
         var area = new Rect(RenderSize);
         dc.DrawRectangle(BackgroundPaint, null, area);
-        if (track is null || RenderSize.Width <= 0 || RenderSize.Height <= WordLane)
+        if (Song is null || RenderSize.Width <= 0 || RenderSize.Height <= WordLane)
             return;
 
         dc.PushClip(new RectangleGeometry(area));
-        if (draft is { } timing)
+        if (Draft is { } timing)
             dc.DrawRectangle(SelectedShade, null, new Rect(X(timing.Start), Ruler, Math.Max(0, X(timing.End) - X(timing.Start)), WordLane - Ruler));
 
         DrawRuler(dc);
         DrawWave(dc);
-        for (var index = 0; index < track.Words.Length; index++)
+        for (var index = 0; index < Song.Words.Length; index++)
         {
-            var word = track.Words[index];
-            if (index != track.Focus?.Index && word.End >= Left && word.Start <= Left + Length)
+            var word = Song.Words[index];
+            if (index != Song.Focus?.Index && word.End >= Left && word.Start <= Left + Length)
                 DrawWord(dc, word.Text, word.Start, word.End, false);
         }
 
-        if (draft is { } selected && track.Focus is { } focus)
+        if (Draft is { } selected && Song.Focus is { } focus)
         {
             foreach (var time in new[] { selected.Start, selected.End })
             {
@@ -106,7 +77,7 @@ public sealed class TimingCanvas : FrameworkElement
             DrawWord(dc, focus.Text, selected.Start, selected.End, true);
         }
 
-        dc.DrawLine(PlayheadPen, new Point(X(Position), 0), new Point(X(Position), ActualHeight));
+        dc.DrawLine(PlayheadPen, new Point(X(studio.Cursor), 0), new Point(X(studio.Cursor), ActualHeight));
         dc.Pop();
     }
 
@@ -125,7 +96,7 @@ public sealed class TimingCanvas : FrameworkElement
 
     private void DrawWave(DrawingContext dc)
     {
-        if (track?.Visuals is not { } visual)
+        if (Song?.Visuals is not { } visual)
             return;
         var wave = visual.VocalWave ?? visual.Wave;
         if (wave.Length == 0)
@@ -166,10 +137,10 @@ public sealed class TimingCanvas : FrameworkElement
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
-        if (track == null)
+        if (Song == null)
             return;
         var point = e.GetPosition(this);
-        if (draft is { } timing && track.Focus is { } focus && focus.High - focus.Low >= WordTiming.Minimum &&
+        if (Draft is { } timing && Song.Focus is { } focus && focus.High - focus.Low >= WordTiming.Minimum &&
             point.Y >= Ruler)
         {
             var start = X(timing.Start);
@@ -187,32 +158,32 @@ public sealed class TimingCanvas : FrameworkElement
             if (part is { } active)
             {
                 drag = new Drag(active, Time(point.X), timing);
-                DragStarting?.Invoke();
+                studio.Playback?.Pause();
                 CaptureMouse();
                 e.Handled = true;
                 return;
             }
         }
 
-        if (point.Y >= WordLane && track.CanEditWords == true)
+        if (point.Y >= WordLane && Song.CanEditWords == true)
         {
-            for (var index = 0; index < track.Words.Length; index++)
+            for (var index = 0; index < Song.Words.Length; index++)
             {
-                var word = track.Words[index];
-                if (index != track.Focus?.Index && point.X >= X(word.Start) && point.X <= Math.Max(X(word.Start) + 2, X(word.End)))
+                var word = Song.Words[index];
+                if (index != Song.Focus?.Index && point.X >= X(word.Start) && point.X <= Math.Max(X(word.Start) + 2, X(word.End)))
                 {
-                    WordSelected?.Invoke(index);
+                    _ = studio.SelectWordAsync(index);
                     return;
                 }
             }
         }
-        SeekRequested?.Invoke(Math.Clamp(Time(point.X), 0, Duration));
+        studio.Scrub(Time(point.X));
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (drag is not { } active || track?.Focus is not { } focus || e.LeftButton != MouseButtonState.Pressed)
+        if (drag is not { } active || Song?.Focus is not { } focus || e.LeftButton != MouseButtonState.Pressed)
             return;
         var time = Time(e.GetPosition(this).X);
         var original = active.Timing;
@@ -224,8 +195,8 @@ public sealed class TimingCanvas : FrameworkElement
             Part.End => original with { End = Math.Clamp(time, Math.Min(focus.High, original.Start + WordTiming.Minimum), focus.High) },
             _ => new WordTiming(start, Math.Min(focus.High, start + length))
         };
-        draft = moved;
-        TimingChanged?.Invoke(moved);
+        studio.MoveWord(moved);
+        Edited?.Invoke();
         InvalidateVisual();
     }
 

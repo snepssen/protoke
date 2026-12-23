@@ -1,0 +1,68 @@
+{
+ "variant": "geometry",
+ "cuts": {
+  "full": [
+   0.0,
+   0.025
+  ],
+  "geometry": [
+   -0.1,
+   0.0
+  ],
+  "noCharacters": [
+   0.0,
+   0.0
+  ]
+ },
+ "initial": {
+  "class": 0.575,
+  "phone": 0.5
+ },
+ "manifest": {
+  "source": {
+   "protocol.md": "a1c0375e79bc32366bbf6552ea1cf37551b3bc94fe180759debeb832f8e41c7c",
+   "joint.py": "07499754d2f400fac08fc4bf7e17a860637d2068acb8b2e0a582abc15d444b5e",
+   "initials.py": "76f270181bf549e6a836c914423dbec9b0820ab4407038b91f2a635698491109",
+   "recurrence.py": "a69f75433da90e7eb5fbd327cb25144ba8d53b90eba1a08e486e06a5ea492ed2",
+   "experiment.py": "480fc369854ed670fc23c686d2314b3edb157e8a127d87ac30111690530c7c42",
+   "freeze.py": "02263f60fd3ff748d72879e1a976be57ed25d3037b830f8218447302219df9ff"
+  },
+  "inputs": {
+   "benchmarks/2026-12-17-e12/runs.json": "92d1b7c471fa8c6a27a53aae832a57b37e19d99471d6e330063d71e7ed105749",
+   "benchmarks/2026-12-17-e12/benchmark.json": "3aca99b911a6266fc2ceee60248b6cf841decd18b5b274f57046f042a8eb5e7f",
+   "runs/e8/native/native_word_timeline.json": "c3279634e48ffb08d14f048de9d33ae9d6e38c953f046e05d897385d93f16eec",
+   "runs/e12/01.npz": "9592bb15aebff0c77304bf7d7eb011254945d80662727de4a9328a986e346b6b",
+   "benchmarks/2026-12-17-e12/01-decisions.json": "9628c04bca12422a7602caa867463e78ca728dc10f81d7986207de40a43bc29c",
+   "runs/e5b/grapheme/01-lead-music-fp16.npz": "994aaec2b83cb8e84fc9137ac9d2696cf695d89d34f5c12c6de7ab7ec4118654",
+   "corpora/annotation-e3/01-maybe-one-more/maybe-one-more-135s.annotations.json": "007e707a9e67b2db3681e9fd44f09e7430c1d13c9a9b905ce51648fa6ac1fe1d",
+   "runs/e12/02.npz": "bcf6aaae9933643b1a251f2c8e692d11e47d5016eb12f4eab735fb7ca65977d7",
+   "benchmarks/2026-12-17-e12/02-decisions.json": "ddf4cd249dd1931301fb0687d3a6815a5d657b3c1910ef286db226020f5ee200",
+   "runs/e5b/grapheme/02-lead-music-fp16.npz": "3b1daca1a8546074724e1388db011d53e57cc4dae42430240ee968651a3b5082",
+   "corpora/annotation-e3/02-o-come--save-me/o-come--save-me-200s.annotations.json": "183504ed9fd11aa04f4b24bbe03f7105c550a008b1a78bea1a0fba0bf2c30877",
+   "runs/e12/03.npz": "fbb7855a0ed886af911c3032b56b90069428524e68a15b10f9eb436e0b847060",
+   "benchmarks/2026-12-17-e12/03-decisions.json": "2b17e51b907d6e53dbdd8019a77053a3a2b6651cbefd8d2e5e27c2cbfd14fdd5",
+   "runs/e5b/grapheme/03-lead-music-fp16.npz": "7eade4e297ca1b418333cd6ab65accdca1577fb0dd18c3e953d80e5116c7ae59",
+   "corpora/annotation-e3/03-now-or-later/now-or-later-140s.annotations.json": "670e5cf9d094b92334319a8020d980f211ae09f31f514de1ec347cc27c8215b2",
+   "runs/e12/04.npz": "5f66cecb2d88960a8c24b5f6c79a13d4a141f333d758d75078ba249ac4a1e7c4",
+   "benchmarks/2026-12-17-e12/04-decisions.json": "2f827f0760bbe055921ebfd067e6702694bbcb4195c91be5d2a614bd8343aedb",
+   "runs/e5b/grapheme/04-lead-music-fp16.npz": "e8dca7367c1c208730c56fd4bc3a9b65fdf6513fb76e60210246cea1cd042867",
+   "corpora/annotation-e3/04-unlucky/unlucky-55s.annotations.json": "6b6018bb316ed18b7f941dbbba97f6b7ea24235be8400e70492e74123d4660a4",
+   "runs/e12/05.npz": "d63d686ef9a9855ab287c4bd6f5cf8ccf37377ff3c216e678c163adf60ec825b",
+   "benchmarks/2026-12-17-e12/05-decisions.json": "fad69dba8444ac19541e692b32ca66d579ba82801cf8efac36a1e5acdee29275",
+   "runs/e5b/grapheme/05-lead-music-fp16.npz": "aa88cde95351a193055eb4b772ad5fc43035e35cd758377c8ffbe9acbb844332",
+   "corpora/annotation-e3/05-verdict-garbage/verdict-garbage-270s.annotations.json": "f44c7a9e651b67a7cbc107fcb495f325371a664286d1e609def52f2ad72a6c86",
+   "runs/e12/06.npz": "0acdc7c0a8d8c9a17083a0629fb3f733a6021d8a750869a012e4a31fb844cf19",
+   "benchmarks/2026-12-17-e12/06-decisions.json": "49a2707af8c913dddb6802c481a83fec9189ece812d45e8dbdf692d93fad67f2",
+   "runs/e5b/grapheme/06-lead-music-fp16.npz": "6cf31fe1d17b8124179322f59b418a425ff75fa575e1613ba50232322b17aad4",
+   "corpora/annotation-e3/06-not-later-now/not-later-now-220s.annotations.json": "a145d8fe6938ebe55728869835dd0b45dee17388addab3c6cad3fe78b0a77c86",
+   "runs/e12/07.npz": "93dc85ae981aa58807de136ea4c3451c89cd98c6e7864f276535208b18ed45fd",
+   "benchmarks/2026-12-17-e12/07-decisions.json": "a034da09483fde265df45cf091bf6228d5e56dc4258f9cf5b1c9f08bc35d4ed4",
+   "runs/e5b/grapheme/07-lead-music-fp16.npz": "02ef6db7fadcd8db9e90c4647fccace9521f6cd9f0e2da81ba70c86f21b4efa7",
+   "corpora/annotation-e3/07-single-file/single-file-30s.annotations.json": "1a613a2621352dcb5618b718ab6f362627b97867ceb7341275229cc4e3d8c5f8",
+   "runs/e12/08.npz": "a2cde3292b84a4944442e6f43ae1f8df65222d1f08050fae5e52c6bc38f3fc76",
+   "benchmarks/2026-12-17-e12/08-decisions.json": "de3e4ede302b8e109e58ff097d2529cc0d327fd37b8c6dd3fa1cd7889f861263",
+   "runs/e5b/grapheme/08-lead-music-fp16.npz": "ca6a192d6b2ab37c80f0ade3a0b97d9f4131986886021b0328a5e684df2d24ac",
+   "corpora/annotation-e3/08-the-courtesy-forecast/the-courtesy-forecast-135s.annotations.json": "045019b3de22502879156f6307e9b766fc2c1a321455ae743f9335a42c8eedf7"
+  }
+ }
+}

@@ -1,55 +1,50 @@
 # Protoke on Windows
 
-The native Windows studio uses WPF and starts the same Python and FFmpeg
-render engine as the other Protoke studios. It builds from source for x64
-and ARM64. The native interface is awaiting hands-on Windows testing.
+The Windows studio is a WPF window over the same native core as the Mac and
+Linux studios. It starts `protoke.exe`, which recognises, times, composes and
+exports. Neither uses Python. On GitHub's Windows machines the engine passes its
+tests, and the window's workspace code opens, edits, previews, saves, relinks and
+exports a project with software graphics. **Nobody has used the window by hand
+yet, and it has not run on a physical graphics card.** Recognition has not been
+tried on Windows.
 
 ## Start the studio
 
-Install the .NET 10 SDK, Python 3.10 or later, and FFmpeg with libass support.
-[.NET 10 SDK download](https://dotnet.microsoft.com/download/dotnet/10.0)
+Install [Swift 6.2](https://www.swift.org/install/windows/), Rust 1.91 and
+the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), plus
+FFmpeg with libass support. eSpeak NG is optional, for sounds inside words.
 
-Run `.\setup.bat` from the checkout if you need to install Protoke's render
-dependencies and transcription engine. An existing timed transcript can
-take the place of transcription.
+For recognition, fetch the pinned ONNX Runtime once and name it:
 
 ```bat
+for /f "delims=" %L in ('python scripts\fetch_runtime.py windows-x64 onnx') do set PROTOKE_ONNX_LIBRARY=%L
 .\windows\start.bat
 ```
 
-The launcher prefers `.venv\Scripts\python.exe` when available. Set
-`PROTOKE_PYTHON` to an interpreter path to override it. You can pass audio
-paths to the launcher. The root `start.bat` still opens the local web studio.
+The preview and the native renderer need libass as a library of its own, which an
+FFmpeg for Windows does not offer. A package brings it. From a checkout, install
+[MSYS2](https://www.msys2.org) with `mingw-w64-ucrt-x86_64-libass` and add its
+`ucrt64\bin` folder to PATH.
 
-## Native workflow
+Python is only needed for that download script. The root `start.bat` still
+opens the local web studio, which does use Python.
 
-1. **Files** adds individual songs or a folder, matches companion files, and
-   lets you choose artwork, lyrics, a destination, and the face per song.
-2. **Look** sets format, font, lyric size, seasonal or custom colours, and
-   randomised active lines. In **Motion & Light**, choose one effect or
-   curate the Shuffle list. Tune speed and strength for frame motion, edge
-   lighting, and hue shifts independently, and select the equaliser layout
-   and tempo. Use **Audition Effects** for a short proof. Extreme Strobe is
-   opt-in, with a strobe-free audition available. In **Face & Audio**,
-   **Edit Face…** previews the overlay on your artwork. Choose a solid or
-   LED style, adjust placement, colour, glow, size, motion and blink timing,
-   or fine-tune the eyes, mouth and contours in **Advanced Shape**. Save
-   custom expressions to reuse them. **Process Queue** prepares the tracks
-   using the selected look and transcription options.
-3. **Sync** lets you drag or trim word boxes on a waveform, or type the
-   start and end times. Selecting another word saves the edit and keeps the
-   zoom. Audition at 0.5× or 1× and open a short render proof in your media
-   player.
-4. **Review & Export** shows each destination and lets you resolve existing
-   files before rendering. Stop a job, retry failures, or resume unfinished
-   work from the queue.
+## Workflow
 
-## Render statistics and presets
+The composition preview stays in place in every workspace.
 
-Open **Stats** at the top of the studio to see your most-used effects and
-looks from completed exports. **Selected effects** counts your choices,
-including Shuffle. **Effects in exports** counts the effects that actually
-appeared. Use **Save Preset…** on a popular look to keep its palette, Motion
-& Light controls, face styling and other render settings. **Apply** loads
-the look into an editable queue. Use the **Face** toggle in Files to enable
-the overlay per song and opt into Extreme Strobe separately.
+1. **Media** adds songs, folders and saved projects, and pairs artwork,
+   lyrics and stems. **Prepare** recognises and analyses them.
+2. **Sync** corrects words on the waveform or by typing times. Changing the
+   selection does not save a word; **Save Timing** does, and so do saving,
+   exporting and changing workspace or song.
+3. **Studio** holds the look, Auto Director, character and effects.
+4. **Export** chooses the renderer, settles existing files and shows progress.
+
+**Settings** has model downloads, diagnostics, and statistics with presets.
+
+## Check the workspace without its window
+
+`dotnet run --project windows\Protoke.Check -- PROTOKE_TOOL PROJECT_FOLDER WORK_FOLDER`
+opens a copy of a project, edits, saves, relinks and exports it.
+

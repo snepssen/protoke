@@ -24,7 +24,9 @@ The acoustic path indexes short gain-normalised energy shapes every 4 ms and ver
 Select a compatible Core ML model and manifest, or build the optional ONNX CPU backend and select a local copy of the pinned IPA ONNX file and vocabulary. The ONNX path checks both SHA-256 digests, uses the same window and cache architecture as Core ML, and works offline once the local assets and runtime are present. Files stay where you selected them. Clear the model field to remove the selection. The app does not download the model or install it into a model library. The pinned IPA network is a speech-trained research model. Production singing parity remains open. [ONNX Runtime Objective-C and Swift API](https://onnxruntime.ai/docs/api/objectivec/index.html) · [Pinned IPA model export](https://huggingface.co/onnx-community/wav2vec2-lv-60-espeak-cv-ft-ONNX/tree/0c57084ff1713c6ab2edd62ff710176c705f2a27)
 
 ```sh
-PROTOKE_ONNX_PACKAGE="$LOCAL_ORT_SWIFT_PACKAGE" macos/build.sh
+macos/onnxruntime-library.sh "$ORT_XCFRAMEWORK" libonnxruntime.dylib
+export PROTOKE_ONNX_LIBRARY="$PWD/libonnxruntime.dylib"
+macos/build.sh
 protokealign infer --audio vocals.wav --model model_quantized.onnx --onnx-vocab vocab.json \
   --cache posterior-cache --output evidence.json
 protokealign align --mode hybrid --displacement graded --repeat-search acoustic \

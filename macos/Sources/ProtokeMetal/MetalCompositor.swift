@@ -164,13 +164,14 @@ public struct CompositorMetrics: Codable {
     public var layerUploadsBytes = 0
     public var peakFrameUploadBytes = 0
     public var visorUploadsBytes = 0
+    public var visorGeometryBytes = 0
     public var assetAndAtlasBytes = 0
 }
 
 /// A single submission at a time gives preview and export the same reusable textures.
 public final class MetalCompositor {
     private enum Source {
-        case image(any MTLTexture), ass(ASSLayer), solid, particles
+        case image(any MTLTexture), ass(ASSLayer), curved(CurvedVisor), solid, particles
     }
 
     public let device: any MTLDevice
@@ -178,6 +179,7 @@ public final class MetalCompositor {
     public private(set) var metrics = CompositorMetrics()
     private let queue: any MTLCommandQueue
     private let pipeline: any MTLRenderPipelineState
+    private let visorPipeline: (any MTLRenderPipelineState)?
     private let layers: [Source]
     private var signals: [String: Composition.Signal]
     private var automationRoutes: [String: [Composition.Route]]?
@@ -197,7 +199,10 @@ public final class MetalCompositor {
 
     public static func libassPath() -> String? {
         let custom = ProcessInfo.processInfo.environment["PROTOKE_LIBASS"]
-        return [custom, "/opt/homebrew/opt/libass/lib/libass.9.dylib",
+        // The app and its tools share one folder, beside the libraries of an app built with its own.
+        let own = Bundle.main.executableURL?.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Frameworks/Media/libass.9.dylib").path
+        return [custom, own, "/opt/homebrew/opt/libass/lib/libass.9.dylib",
                 "/usr/local/opt/libass/lib/libass.9.dylib"].compactMap { $0 }
             .first { FileManager.default.isReadableFile(atPath: $0) }
     }
@@ -211,7 +216,8 @@ public final class MetalCompositor {
         self.queue = queue
         self.composition = composition
         signals = composition.signalIndex
-        let library = try device.makeLibrary(source: Self.shader, options: nil)
+        let hasCurved = composition.layers.contains { $0.kind == .visor && $0.asset?.hasSuffix(CurvedVisor.pathSuffix) == true }
+        let library = try device.makeLibrary(source: hasCurved ? Self.shader+"\n"+Self.visorShader : Self.shader, options: nil)
         let descriptor = MTLRenderPipelineDescriptor()
         descriptor.vertexFunction = library.makeFunction(name: "makeQuad")
         descriptor.fragmentFunction = library.makeFunction(name: "paintQuad")
@@ -223,6 +229,12 @@ public final class MetalCompositor {
         attachment.sourceAlphaBlendFactor = .one
         attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
         pipeline = try device.makeRenderPipelineState(descriptor: descriptor)
+        if hasCurved {
+            descriptor.fragmentFunction = library.makeFunction(name:"paintVisor")
+            visorPipeline = try device.makeRenderPipelineState(descriptor:descriptor)
+        } else {
+            visorPipeline = nil
+        }
         let pixel = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .r8Unorm, width: 1, height: 1, mipmapped: false)
         pixel.storageMode = .shared
         guard let blank = device.makeTexture(descriptor: pixel) else {
@@ -255,6 +267,8 @@ public final class MetalCompositor {
                 }
                 textures[path] = texture
                 sources.append(.image(texture))
+            case .visor where layer.asset?.hasSuffix(CurvedVisor.pathSuffix) == true:
+                sources.append(.curved(try CurvedVisor(file:asset(layer.asset!),device:device)))
             case .text, .visor, .waveform:
                 guard let ass = Self.libassPath() else {
                     throw RenderFailure.unavailable("Native text and visor rendering require the local libass runtime.")
@@ -268,7 +282,11 @@ public final class MetalCompositor {
         }
         layers = sources
         artworkBytes = textures.values.reduce(0) { $0 + $1.allocatedSize }
-        metrics.assetAndAtlasBytes = artworkBytes
+        metrics.visorGeometryBytes = layers.reduce(0) { total, source in
+            if case .curved(let visor) = source { return total+visor.nativeBytes }
+            return total
+        }
+        metrics.assetAndAtlasBytes = artworkBytes + metrics.visorGeometryBytes
     }
 
     public func render(time: Int64, into target: any MTLTexture, drawable: (any MTLDrawable)? = nil, intensity: Double? = nil) throws {
@@ -282,7 +300,8 @@ public final class MetalCompositor {
         metrics.coverageSeconds += ProcessInfo.processInfo.systemUptime - started
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
-        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1)
+        let visorOnly = layers.count == 1 && visorPipeline != nil
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, visorOnly ? 0 : 1)
         pass.colorAttachments[0].loadAction = .clear
         pass.colorAttachments[0].storeAction = .store
         guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
@@ -302,6 +321,19 @@ public final class MetalCompositor {
                         && layer.color == nil && (routes(for: layer)?.isEmpty ?? true) ? track.quads : transformCoverage(track.quads, layer: layer, time: time, intensity: level)
                     draw(items, texture: atlas, mode: 1, time: t, width: width, encoder: encoder)
                 }
+            case .curved(let visor):
+                let pose = visor.pose(time:time,width:target.width,height:target.height)
+                let appearance = quad(layer,time:time,intensity:level)
+                var light = pose.light
+                var geometry = Quad(rect:pose.rect,color:pose.color*appearance.color)
+                var globals = SIMD4(width/Float(target.height),t,0,width)
+                encoder.setRenderPipelineState(visorPipeline!)
+                encoder.setVertexBytes(&geometry,length:MemoryLayout<Quad>.stride,index:0)
+                encoder.setVertexBytes(&globals,length:MemoryLayout.size(ofValue:globals),index:1)
+                encoder.setFragmentBytes(&light,length:MemoryLayout<CurvedVisor.Light>.stride,index:2)
+                encoder.setFragmentBuffer(visor.masks,offset:0,index:3)
+                encoder.drawPrimitives(type:.triangleStrip,vertexStart:0,vertexCount:4)
+                encoder.setRenderPipelineState(pipeline)
             case .solid:
                 draw([quad(layer, time: time, intensity: level)], texture: blank, mode: 2, time: t, width: width, encoder: encoder)
             case .particles:
@@ -327,7 +359,7 @@ public final class MetalCompositor {
         metrics.layerUploadsBytes = upload
         metrics.visorUploadsBytes = visorUpload
         metrics.peakFrameUploadBytes = max(metrics.peakFrameUploadBytes, upload - previous)
-        metrics.assetAndAtlasBytes = layers.reduce(artworkBytes) { bytes, source in
+        metrics.assetAndAtlasBytes = layers.reduce(artworkBytes + metrics.visorGeometryBytes) { bytes, source in
             if case .ass(let track) = source { bytes + (track.atlas?.allocatedSize ?? 0) } else { bytes }
         }
     }
