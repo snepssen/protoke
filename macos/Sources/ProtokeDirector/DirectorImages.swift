@@ -142,7 +142,15 @@ public enum DirectorImages {
                     return clip(1 - square(u / Float(2 * size)) - square(v / Float(size))) * 0.8
                 }
             })
-        case "waves": shade = brightest((0..<5).map { k in { x, y in line(y - 0.25 + Float(Double(k) * 0.09) - 0.03 * sinf(x * Float(5 + k) + s + Float(k)), 0.006) } })
+        case "waves":
+            shade = brightest((0..<5).map { k in
+                let lower = Float(Double(k) * 0.09), often = Float(5 + k), later = Float(k)
+                return { x, y in
+                    let phase: Float = x * often + s + later
+                    let distance: Float = y - 0.25 + lower - 0.03 * sinf(phase)
+                    return line(distance, 0.006)
+                }
+            })
         case "shards":
             shade = brightest((0..<9).map { _ in
                 let angle = rng.uniform(0, 6.3), shift = Float(rng.uniform(-0.4, 0.4)), length = Float(rng.uniform(0.1, 0.5))

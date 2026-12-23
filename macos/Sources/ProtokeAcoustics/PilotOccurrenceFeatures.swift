@@ -51,8 +51,12 @@ struct PilotOccurrenceFeatures {
 
     static func dct(_ rows: [[Float]], coefficients: Int) -> [[Float]] {
         let width = rows[0].count
-        let kernel = (1...coefficients).map { k in
-            (0..<width).map { i in Float(sqrt(2/Double(width)) * cos(.pi * (Double(i)+0.5) * Double(k) / Double(width))) }
+        // The same operations in the same order, in steps: Xcode 26 gives up on them in one expression.
+        let kernel: [[Float]] = (1...coefficients).map { (k: Int) -> [Float] in
+            (0..<width).map { (i: Int) -> Float in
+                let angle: Double = Double.pi * (Double(i)+0.5) * Double(k) / Double(width)
+                return Float(sqrt(2/Double(width)) * cos(angle))
+            }
         }
         return rows.map { x in kernel.map { w in zip(x,w).reduce(0) { $0+$1.0*$1.1 } } }
     }

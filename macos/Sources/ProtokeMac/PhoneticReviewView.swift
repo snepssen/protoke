@@ -585,10 +585,8 @@ struct PhoneticReviewView: View {
     private func approvalToggle(_ title: String, word: TimingEnhancement.Word, onset: Bool, rate: Int) -> some View {
         let edge = onset ? word.onset : word.offset
         let before = onset ? word.baseline?.span?.start : word.baseline?.span?.end
-        let delta = edge.flatMap { edge in before.map {
-            Int((Double(edge.sample - $0) * 1000 / Double(rate)).rounded())
-        }
-        } ?? 0
+        var delta = 0
+        if let edge, let before { delta = Int((Double(edge.sample - before) * 1000 / Double(rate)).rounded()) }
         let detail = edge?.provenance == .spectralRefinement ? "spectral" : "phonetic"
         return Toggle("Approve \(title.lowercased()) · \(delta > 0 ? "+" : "")\(delta) ms · \(detail)", isOn: Binding(get: {
             onset ? approvals[word.id]?.onset == true : approvals[word.id]?.offset == true

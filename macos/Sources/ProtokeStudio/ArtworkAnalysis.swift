@@ -106,11 +106,19 @@ struct ArtworkAnalysis {
         // Light and rest.
         let light = Planes.make(size.count) { Self.luminance(Double(colours[0][$0]), Double(colours[1][$0]), Double(colours[2][$0])) }
         let total = max(1e-8, pairwiseSum(light))
-        result["light"] = [.float(pyRound(pairwiseSum(Planes.make(size.count) { light[$0] * (Double($0 % w) / Double(w) - 0.5) }) / total, 3)),
-                           .float(pyRound(pairwiseSum(Planes.make(size.count) { light[$0] * (Double($0 / w) / Double(h) - 0.5) }) / total, 3))]
+        let across = pairwiseSum(Planes.make(size.count) { (i: Int) -> Double in
+            let place: Double = Double(i % w) / Double(w)
+            return light[i] * (place - 0.5)
+        })
+        let down = pairwiseSum(Planes.make(size.count) { (i: Int) -> Double in
+            let place: Double = Double(i / w) / Double(h)
+            return light[i] * (place - 0.5)
+        })
+        result["light"] = [.float(pyRound(across / total, 3)), .float(pyRound(down / total, 3))]
         let rough = Planes.blur(Self.detail(light, size), 8, size), near = mask.map { Planes.blur($0, 16, size) }
         let busy = near.map { near in Planes.make(size.count) { rough[$0] + Double(near[$0]) } } ?? rough
-        let bands = [(0, 1.0 / 3), (1.0 / 3, 2.0 / 3), (2.0 / 3, 1)].map { mean(busy[Int(Double(h) * $0.0) * w..<Int(Double(h) * $0.1) * w]) }
+        let thirds: [(Double, Double)] = [(0, 1.0 / 3), (1.0 / 3, 2.0 / 3), (2.0 / 3, 1)]
+        let bands = thirds.map { (top: Double, bottom: Double) in mean(busy[Int(Double(h) * top) * w..<Int(Double(h) * bottom) * w]) }
         result["quietBand"] = .str(["upper", "center", "lower"][bands.indices.reduce(0) { bands[$1] < bands[$0] ? $1 : $0 }])
 
         let isReliable = method == "Vision foreground instance mask" && cover >= 0.03 && cover <= 0.75
