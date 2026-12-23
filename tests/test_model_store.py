@@ -230,7 +230,7 @@ class SharedCacheTests(unittest.TestCase):
                 for name in {"XDG_CACHE_HOME", "HF_HOME", "HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"} - set(environment):
                     os.environ.pop(name, None)
                 self.assertEqual(os.path.normpath(platform_support.hub_cache()), os.path.normpath(expected))
-                self.assertTrue(str(ipa_model.folders()[-1]).startswith(platform_support.hub_cache()))
+                self.assertTrue(str(ipa_model.folders()[-1]).startswith(os.path.normpath(platform_support.hub_cache())))
 
 
 class FolderTests(unittest.TestCase):

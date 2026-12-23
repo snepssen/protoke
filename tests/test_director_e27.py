@@ -79,11 +79,11 @@ class CompositionTests(unittest.TestCase):
                 # Final short page may have a different position. Every
                 # simultaneous interval still respects the selected budget.
                 cues={}
-                for row in out.read_text().splitlines():
+                for row in out.read_text(encoding="utf-8").splitlines():
                     if row.startswith("Dialogue:"):
                         _,a,b,*_=row.split(",")
                         cues[a,b]=cues.get((a,b),0)+1
                 self.assertEqual(max(cues.values()),count)
                 self.assertGreaterEqual(len(positions),count)
-                self.assertIn("e\u0301",out.read_text())
+                self.assertIn("e\u0301",out.read_text(encoding="utf-8"))
         self.assertEqual(words,before)
