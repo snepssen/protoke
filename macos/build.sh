@@ -119,6 +119,8 @@ plutil -insert NSHighResolutionCapable -bool YES "$plist"
 plutil -insert NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$plist"
 # The Intel linker leaves programs unsigned. A signed one, such as the qualified helper, stays byte for byte.
 for program in "$contents"/MacOS/*; do
+    # Signing the main program signs the app around it, which comes last.
+    [[ "$program" == */ProtokeMac ]] && continue
     codesign --display "$program" 2>/dev/null || codesign --force --sign - "$program"
 done
 codesign --force --sign - "$staging/Protoke.app"
