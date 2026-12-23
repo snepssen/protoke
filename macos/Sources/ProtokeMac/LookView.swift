@@ -252,7 +252,7 @@ struct StudioInspector: View {
                 }
             } else {
                 Picker("Preset", selection: Binding(get: { studio.settings["automationPreset"]?.text ?? "off" },
-                                                    set: studio.selectAutomation)) {
+                                                    set: { studio.selectAutomation($0) })) {
                     ForEach(automationPresets, id: \.0) { key, name in Text(name).tag(key) }
                 }
                 Toggle("Restore saved song automation", isOn: Binding(
