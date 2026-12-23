@@ -197,6 +197,8 @@ jobs:
           cp "$(cygpath -u "$(swift build --package-path macos -c release --show-bin-path)")/protoke.exe" "$PROTOKE_PORTABLE_BINARY" "$tools/"
           cp "$PROTOKE_LIBASS_FOLDER"/*.dll "$tools/"
           python scripts/serve_check.py "$tools/protoke.exe"
+          # The song it makes needs NumPy, which the short run has not installed yet.
+          python -m pip install --quiet --only-binary=:all: --require-hashes -r release/requirements-ci.lock
           python scripts/check_portable_studio.py --author "$RUNNER_TEMP/protoke-portable-project"
           PROTOKE_GPU_SOFTWARE=1 dotnet run --project windows/Protoke.Check -c Release -- "$tools/protoke.exe" \
             "$RUNNER_TEMP/protoke-portable-project" "$RUNNER_TEMP/protoke-workspace"
