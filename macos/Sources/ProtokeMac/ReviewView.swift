@@ -335,7 +335,7 @@ struct EngineSettings: View {
                 Text("Downloaded parts are kept and reused offline. A download that stops continues where it was.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            if let work {
+            if let work, work["nativeOnly"]?.flag != true || work["parts"]?.fields?.isEmpty == false {
                 StudioCard(title: "How this session ran") {
                     if work["nativeOnly"]?.flag != true {
                         Text(work["serviceRunning"]?.flag == true ? "The Python service named in PROTOKE_BACKEND is running."
@@ -517,10 +517,10 @@ struct EngineSettings: View {
         await studio.report {
             let found: StudioSettings = try await api.request("api/analysis-capabilities")
             analysis = [("music", "Music-aware timing"), ("phonemes", "Sounds inside words"), ("pilot", "Acoustic pilot"), ("sounds", "Experimental sound timing")].compactMap { key, title in
-                found[key]?.text.map {
-                    // The pilot's models cannot be downloaded, so there is nothing for the person to set up.
-                    AnalysisStage(stage: key, title: title, status: key == "pilot" && $0 == "model-absent" ? "not-included" : $0)
-                }
+                guard let status = found[key]?.text else { return nil }
+                // Releases leave the pilot out, and its models cannot be downloaded: nothing to set up, so nothing to show.
+                if key == "pilot", ["model-absent", "runtime-absent"].contains(status) { return nil }
+                return AnalysisStage(stage: key, title: title, status: status)
             }
         }
     }

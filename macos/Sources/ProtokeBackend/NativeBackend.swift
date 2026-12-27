@@ -268,10 +268,17 @@ public final class NativeBackend: StudioBackend {
         let install = ["macos": "With Homebrew: brew install ffmpeg-full", "linux": "Install ffmpeg with your package manager. On Ubuntu: sudo apt install ffmpeg"]
         let hint: [(String, OrderedJSON)] = environment.nativeOnly ? install[StudioEnvironment.system].map { [("ffmpegHint", .string("Protoke needs FFmpeg with subtitle support. " + $0))] } ?? [] : []
         let own = (system?.fields ?? []).filter { hint.isEmpty || $0.0 != "ffmpegHint" } + hint
-        return .object((catalogue["defaults"]?.fields ?? []) + (catalogue["options"]?.fields ?? []) + own + [
-            ("faceExpressions", await faces.catalogue()), ("engines", .array(await engines())), ("separators", .array(separators())),
-            ("acousticPilotAvailable", .bool(pilot != nil)), ("ffmpeg", .bool(await reports.findFFmpeg() != nil)),
-        ] + soundTiming())
+        // Built up in steps: as one expression it is too much for the compiler on Linux.
+        var fields: [(String, OrderedJSON)] = catalogue["defaults"]?.fields ?? []
+        fields += catalogue["options"]?.fields ?? []
+        fields += own
+        fields.append(("faceExpressions", await faces.catalogue()))
+        fields.append(("engines", .array(await engines())))
+        fields.append(("separators", .array(separators())))
+        fields.append(("acousticPilotAvailable", .bool(pilot != nil)))
+        fields.append(("ffmpeg", .bool(await reports.findFFmpeg() != nil)))
+        fields += soundTiming()
+        return .object(fields)
     }
 
     private var pilot: URL? { environment.tool("PROTOKE_E23_CLI") }

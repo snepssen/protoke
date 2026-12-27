@@ -1,3 +1,4 @@
+#if os(macOS)
 import Foundation
 import Testing
 @testable import ProtokeAcoustics
@@ -20,3 +21,4 @@ import Testing
         try write("[-10,10,30]", feature: 23); #expect(throws: (any Error).self) { try PilotSyllables.load(file, ownership: "abc") }
     }
 }
+#endif
