@@ -9,6 +9,8 @@ from html.parser import HTMLParser
 import json
 from pathlib import Path
 import re
+import subprocess
+import sys
 import unittest
 
 
@@ -52,6 +54,11 @@ class SiteTests(unittest.TestCase):
         cls.html = SITE.read_text(encoding="utf-8")
         cls.parser = SiteParser()
         cls.parser.feed(cls.html)
+
+    def test_the_page_is_what_its_sources_build(self):
+        # An edit made in index.html alone disappears at the next build.
+        built = subprocess.run([sys.executable, str(DOCS / "build.py"), "--check"], capture_output=True, text=True)
+        self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
 
     def test_ids_are_unique_and_fragments_resolve(self):
         self.assertEqual(len(self.parser.ids), len(set(self.parser.ids)))

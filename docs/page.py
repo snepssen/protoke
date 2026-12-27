@@ -66,7 +66,7 @@ PAGE = {
         "id": "install",
         "jump": "Install",
         "eyebrow": "Get it",
-        "heading": "Build Protoke for your desktop",
+        "heading": "Install Protoke",
         "body": "install.html",
     },
     {"folds": True},

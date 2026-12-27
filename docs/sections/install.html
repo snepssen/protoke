@@ -1,6 +1,17 @@
-  <p class="lede">For now, Protoke is built from source. The desktop studios do not need Python. You need Swift 6 and FFmpeg with libass, plus GTK 4.4, GStreamer and Rust on Linux, or Rust and the .NET 10 SDK on Windows.</p>
+  <p class="lede">One line on macOS and Linux, a ZIP on Windows. The desktop studios need no Python, and the Mac app brings everything but the speech models.</p>
 
-  <p>Packages will appear under <a href="https://github.com/snepssen/protoke/releases">GitHub Releases</a>. The <a href="https://github.com/snepssen/protoke/blob/main/docs/build-and-release.md">build guide</a> lists what each system needs.</p>
+  <div class="install">
+    <div class="cmd">
+      <div class="cmdhead"><span class="os">macOS 14 or later · Linux x86-64 (preview)</span><button class="copy" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/snepssen/protoke/main/install.sh | sh">Copy</button></div>
+      <pre><code>curl -fsSL https://raw.githubusercontent.com/snepssen/protoke/main/install.sh | sh</code></pre>
+    </div>
+  </div>
+
+  <p><a href="https://github.com/snepssen/protoke/blob/main/install.sh">The script</a> downloads the newest release, checks it against the published checksums and puts Protoke in place. It never asks for a password. Protoke is signed ad hoc and not notarised by Apple yet, so on a Mac the script also removes the download mark that would stop it from opening.</p>
+  <p><strong>Windows (preview):</strong> download the ZIP from <a href="https://github.com/snepssen/protoke/releases">GitHub Releases</a>, extract all of it and run <code>Run-Protoke.cmd</code>. It is not signed, so Windows may warn you. It needs FFmpeg: <code>winget install Gyan.FFmpeg</code>.</p>
+
+  <h3>Or build it from source</h3>
+  <p>You need Swift 6 and FFmpeg with libass, plus GTK 4.4, GStreamer and Rust on Linux, or Rust and the .NET 10 SDK on Windows. The <a href="https://github.com/snepssen/protoke/blob/main/docs/build-and-release.md">build guide</a> has the details.</p>
 
   <div class="install">
     <div class="cmd">
@@ -32,7 +43,7 @@ cd protoke
     <tbody>
       <tr><td>Parakeet</td><td>Writes down the words. On Apple silicon it runs on the graphics chip through MLX, elsewhere through ONNX Runtime</td><td><span class="pill found">Needed without timed lyrics</span></td></tr>
       <tr><td>Music lyrics</td><td>Places words more precisely in singing, and finds sounds that are not words</td><td><span class="pill pub">Optional</span></td></tr>
-      <tr><td>Phonemes</td><td>Highlights the sounds inside a word. Also needs eSpeak NG</td><td><span class="pill pub">Optional</span></td></tr>
+      <tr><td>Phonemes</td><td>Highlights the sounds inside a word. Also needs eSpeak NG, which the Mac app brings</td><td><span class="pill pub">Optional</span></td></tr>
       <tr><td>Vocal separation</td><td>Lifts the voice out of the mix. Your own stems work too</td><td><span class="pill pub">Optional</span></td></tr>
     </tbody>
   </table>
