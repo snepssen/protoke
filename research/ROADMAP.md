@@ -63,7 +63,8 @@ The contract stays fixed throughout: the Python service's HTTP API stays valid w
 10. **Done, E35 increments 1 to 4.** Linux prepares, edits and exports songs without Python, in the E28 workspace. Increment 5 wrote the Windows core and connection, increment 6 the E28 workspace in WPF, increment 7 ran them on GitHub's Windows machines. **Next:** people trying it on their own computers. See [the handover](e35/HANDOVER.md).
 11. **Done, E49.** The display rules of sound timing. Its learned judgement of cuts is ported but not used.
 12. **Done, E50.** Sound timing passed on one unseen singer and is an optional model installed from Settings, not published. Further acoustic research belongs to Acoustic Core.
-13. **Done on this Mac, E51.** Release engineering: own media tools for macOS 14, version 2.0.0, signing prepared, other languages kept whole (report). **Next:** hosted builds, a Developer ID, and publishing, each with the owner's yes ([RELEASE-2.0.md](RELEASE-2.0.md)).
+13. **Done on this Mac, E51.** Release engineering: own media tools for macOS 14, version 2.0.0, signing prepared, other languages kept whole (report).
+14. **Done, E52.** The hosted release candidate: archives for all four systems built on GitHub, an installer, Windows licences settled. **Next:** the `v2.0.0` release ([RELEASE-2.0.md](RELEASE-2.0.md)).
 
 **What E34 must keep.** A native orchestrator replaces `app.prepare_item`, so it takes over these rules:
 - Each song keeps its own look. The look on screen goes with every preview, export, save and song change.
