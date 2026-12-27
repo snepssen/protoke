@@ -46,6 +46,12 @@ class WindowsLibraries(unittest.TestCase):
         self.assertEqual(parts["gettext-runtime"]["licence"], "LGPL-2.1-or-later")
         self.assertEqual(windows_libass.source_names(parts), ["mingw-w64-gettext-0.26-2.src.tar.zst"])
 
+    def test_an_unnamed_licence_must_have_been_read(self):
+        record = "%NAME%\nmingw-w64-ucrt-x86_64-{0}\n\n%VERSION%\n1-1\n\n%BASE%\nmingw-w64-{0}\n\n%LICENSE%\ncustom\n"
+        self.assertEqual(windows_libass.described(record.format("bzip2"))["licence"], "bzip2-1.0.6")
+        with self.assertRaises(SystemExit):
+            windows_libass.described(record.format("something-new"))
+
 
 if __name__ == "__main__":
     unittest.main()

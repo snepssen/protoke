@@ -29,7 +29,7 @@ permissions:
 jobs:
   platform:
     name: ${{ matrix.target }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -107,7 +107,7 @@ jobs:
           key: media-tools-${{ matrix.target }}-${{ hashFiles('scripts/media_tools.py') }}
       - name: FFmpeg, libass and eSpeak NG for the Mac app
         if: runner.os == 'macOS' && inputs.comprehensive
-        timeout-minutes: 20
+        timeout-minutes: 45   # 19 minutes on GitHub's Intel Macs, 7 on Apple silicon
         run: |
           if [[ ! -f "$RUNNER_TEMP/media-tools/media-tools.json" ]]; then
             [[ "$(uname -m)" == arm64 ]] || brew install nasm

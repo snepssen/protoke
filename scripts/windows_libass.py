@@ -56,6 +56,10 @@ def imports(path):
     return found
 
 
+#: What MSYS2 calls only "custom". Each text was read; all three allow passing the files on with it.
+CUSTOM = {"mingw-w64-bzip2": "bzip2-1.0.6", "mingw-w64-fontconfig": "HPND", "mingw-w64-libpng": "libpng-2.0"}
+
+
 def described(text):
     """What pacman's record of an installed package says: its name, version, base and licences."""
     fields = {}
@@ -64,7 +68,12 @@ def described(text):
         fields[name.strip("%").lower()] = lines
     # MSYS2 marks standard names with a prefix.
     licence = " AND ".join(line.removeprefix("spdx:") for line in fields.get("license", []))
-    return {"name": fields["name"][0], "version": fields["version"][0], "base": fields.get("base", fields["name"])[0], "licence": licence}
+    base = fields.get("base", fields["name"])[0]
+    if not licence or licence.startswith("custom"):
+        if base not in CUSTOM:
+            raise SystemExit(f"Read the licence of {base} and name it in CUSTOM.")
+        licence = CUSTOM[base]
+    return {"name": fields["name"][0], "version": fields["version"][0], "base": base, "licence": licence}
 
 
 def source_names(parts):

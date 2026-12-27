@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 
 MINIMUM = "14.0"
 SYSTEM = ("/usr/lib/", "/System/Library/")
@@ -138,6 +139,14 @@ esac
         if ended.returncode:
             raise SystemExit(f"{name} did not build:\n" + "\n".join((self.work / f"{name}.log").read_text(errors="replace").splitlines()[-25:]))
 
+    @staticmethod
+    def part(work):
+        """One part, and a line when it is done: a hosted build that stops says where."""
+        started = time.monotonic()
+        made = work()
+        print(f"{work.__name__}: {time.monotonic() - started:.0f} s", flush=True)
+        return made
+
     def make(self, name, *targets):
         self.run(name, "make", f"-j{os.cpu_count()}", *(targets or ()))
 
@@ -232,10 +241,10 @@ def build(options):
     with contextlib.nullcontext(options.work) if options.work else tempfile.TemporaryDirectory() as work:
         made = Build(sources, Path(work).resolve(), options.arch)
         with ThreadPoolExecutor(3) as pool:
-            speech = pool.submit(made.espeak)
-            list(pool.map(lambda part: part(), (made.freetype, made.fribidi, made.harfbuzz, made.x264)))
-            made.libass()
-            made.ffmpeg()
+            speech = pool.submit(made.part, made.espeak)
+            list(pool.map(made.part, (made.freetype, made.fribidi, made.harfbuzz, made.x264)))
+            made.part(made.libass)
+            made.part(made.ffmpeg)
             espeak, voices = speech.result()
         programs, shared, notices = target / "Helpers", target / "Frameworks/Media", target / "Licenses/Media"
         programs.mkdir()
