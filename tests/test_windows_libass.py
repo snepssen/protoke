@@ -49,8 +49,8 @@ class WindowsLibraries(unittest.TestCase):
     def test_an_unnamed_licence_must_have_been_read(self):
         record = "%NAME%\nmingw-w64-ucrt-x86_64-{0}\n\n%VERSION%\n1-1\n\n%BASE%\nmingw-w64-{0}\n\n%LICENSE%\ncustom\n"
         self.assertEqual(windows_libass.described(record.format("bzip2"))["licence"], "bzip2-1.0.6")
-        with self.assertRaises(SystemExit):
-            windows_libass.described(record.format("something-new"))
+        # Without a name the build stops at a part it copies. Others it never looks at.
+        self.assertEqual(windows_libass.described(record.format("something-new"))["licence"], "")
 
 
 if __name__ == "__main__":

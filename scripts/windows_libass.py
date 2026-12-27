@@ -69,10 +69,8 @@ def described(text):
     # MSYS2 marks standard names with a prefix.
     licence = " AND ".join(line.removeprefix("spdx:") for line in fields.get("license", []))
     base = fields.get("base", fields["name"])[0]
-    if not licence or licence.startswith("custom"):
-        if base not in CUSTOM:
-            raise SystemExit(f"Read the licence of {base} and name it in CUSTOM.")
-        licence = CUSTOM[base]
+    if licence.startswith("custom"):
+        licence = CUSTOM.get(base, "")          # an unread one stops the build, if the part is copied at all
     return {"name": fields["name"][0], "version": fields["version"][0], "base": base, "licence": licence}
 
 
@@ -120,7 +118,7 @@ def main():
         part = owner[-2].removeprefix(PACKAGE)
         parts[part] = {key: records[part][key] for key in ("version", "licence", "base")}
         if parts[part]["version"] != owner[-1] or not parts[part]["licence"]:
-            raise SystemExit(f"MSYS2's record of {part} is not clear.")
+            raise SystemExit(f"MSYS2's record of {part} is not clear, or its licence must be read and named in CUSTOM.")
     missing = []
     for part in sorted(parts):
         texts = [p for p in (licences / part).rglob("*") if p.is_file()] if (licences / part).is_dir() else []
