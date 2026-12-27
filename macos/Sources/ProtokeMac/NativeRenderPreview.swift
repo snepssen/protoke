@@ -79,6 +79,7 @@ struct PreviewStage: View {
                 let composition = proof.compositor.composition
                 MetalSurface(proof: proof, studio: studio)
                     .aspectRatio(Double(composition.width) / Double(composition.height), contentMode: .fit)
+                    .overlay { FocusHandles(studio: studio) }
                     .accessibilityLabel("Composition preview")
                     .accessibilityValue(composition.activeCue(at: Int64(studio.cursor * 1_000_000))?.activeText ?? "")
             } else if studio.track != nil, let fallback = studio.proofFallback {
@@ -93,7 +94,7 @@ struct PreviewStage: View {
                 .padding(30)
                 .frame(maxWidth: 440)
             } else if !studio.songs.isEmpty {
-                CompositionPreview(studio: studio) { Color.clear }
+                CompositionPreview(studio: studio) { FocusHandles(studio: studio) }
                     .overlay(alignment: .topLeading) {
                         Text(studio.job?.running == true ? "Preparing · the rendered composition appears when it finishes"
                              : "Layout sketch · the rendered composition appears after preparation")

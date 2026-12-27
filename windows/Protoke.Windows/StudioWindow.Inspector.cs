@@ -46,6 +46,7 @@ public sealed partial class StudioWindow
         (string, string)[] modes = [("auto", "Automatic"), ("artwork", "Artwork"), ("protogen", "Protogen"), ("hybrid", "Hybrid")];
         var fonts = studio.Defaults.Texts("fonts");
         var font = settings.Text("font") ?? "";
+        var focus = FocusPlacement.IsOn(settings);
         if (font.Length > 0 && !fonts.Contains(font)) fonts = [font, .. fonts];
         var custom = new TextBox { Text = font };
         custom.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) studio.Set("font", custom.Text.Trim(), rebuild: true); };
@@ -61,19 +62,21 @@ public sealed partial class StudioWindow
             ], footer),
             Ui.Section("Lyrics",
             [
-                Ui.Field("Visible lines", Ui.Choice([("1", "One"), ("2", "Two"), ("3", "Three"), ("4", "Four"), ("5", "Five")], $"{settings.Number("lineCount") ?? 2:0}", lines => studio.Set("lineCount", int.Parse(lines)))),
+                Pick("Display", "lyricDisplay", [("lines", "Lines"), ("focus", "Fixed Focus")], rebuild: true),
+                focus ? null : Ui.Field("Visible lines", Ui.Choice([("1", "One"), ("2", "Two"), ("3", "Three"), ("4", "Four"), ("5", "Five")], $"{settings.Number("lineCount") ?? 2:0}", lines => studio.Set("lineCount", int.Parse(lines)))),
                 Pick("Typeface", "font", fonts.Select(name => (name, name))),
-                Pick("Size", "sizeMode", [("big", "Large"), ("default", "Standard"), ("dense", "Compact")]),
-                Pick("Position", "lyricPosition", [("lower", "Lower third"), ("center", "Centre")]),
+                focus ? null : Pick("Size", "sizeMode", [("big", "Large"), ("default", "Standard"), ("dense", "Compact")]),
+                focus ? null : Pick("Position", "lyricPosition", [("lower", "Lower third"), ("center", "Centre")]),
+                .. focus ? FocusControls() : [],
                 studio.Track is { } track ? Highlighting(track) : null,
                 Swatch("Highlight colour", "accent"),
                 Directed ? Ui.Note("Auto Director chooses the lyric colours to suit the artwork. Turn it off in Direction to set your own.") : null,
                 Group("More lyric options",
                     Ui.Enable(Ui.Field("Colour theme", Ui.Choice(studio.Rules.Palettes.Select(name => (name, Ui.Title(name))), settings.Text("lyricPalette") ?? "custom", name => _ = studio.SelectPaletteAsync(name))), !Directed),
-                    Swatch("Active line", "active"), Swatch("Inactive lines", "inactive"),
-                    Ui.Enable(Ui.Toggle("Vary the active line colour", settings.List("activeColors").Length > 0, on => _ = studio.VaryColoursAsync(on)), !Directed),
-                    Pick("Spacing", "spacing", [("tight", "Tight"), ("normal", "Normal"), ("wide", "Wide")]),
-                    Flag("Smart size", "smartSize"), Ui.Hint(Ui.Field("Custom typeface", custom), "Type a name and press Enter"))
+                    Swatch(focus ? "Lingering text" : "Active line", "active"), Swatch(focus ? "Upcoming text" : "Inactive lines", "inactive"),
+                    Ui.Enable(Ui.Toggle(focus ? "Vary the highlight by line" : "Vary the active line colour", settings.List("activeColors").Length > 0, on => _ = studio.VaryColoursAsync(on)), !Directed),
+                    focus ? null : Pick("Spacing", "spacing", [("tight", "Tight"), ("normal", "Normal"), ("wide", "Wide")]),
+                    focus ? null : Flag("Smart size", "smartSize"), Ui.Hint(Ui.Field("Custom typeface", custom), "Type a name and press Enter"))
             ])
         ];
         if (studio.SavedLooks is { Length: > 0 } looks)
@@ -86,6 +89,38 @@ public sealed partial class StudioWindow
             ]));
         }
         return [.. sections];
+    }
+
+    /// <summary>The controls of Fixed Focus: where the active text stands and what is shown beside it.</summary>
+    private UIElement?[] FocusControls()
+    {
+        List<UIElement?> controls =
+        [
+            Ui.Hint(Amount("Size", "focusSize", .12, .04, .4), "One size for the whole song."),
+            Ui.Hint(Amount("Box width", "focusWidth", .44, .1, .95), "The space kept for the active text. Upcoming text starts after it, whatever the word."),
+            Ui.Note("The longest word has to fit its box. A wider box allows larger text."),
+            Pick("Alignment", "focusAlign", [("left", "Left"), ("center", "Centre"), ("right", "Right")]),
+            Amount("Horizontal", "focusX", .3, .05, .95), Amount("Vertical", "focusY", .74, .05, .95),
+            Ui.Note("You can also drag the text in the preview."),
+            Ui.Named(Ui.Button("Reset", () =>
+            {
+                foreach (var (key, value) in FocusPlacement.Standard) studio.Set(key, value);
+                Refresh();
+            }), "Reset lyric position"),
+            Ui.Hint(Ui.Range("Linger", studio.Settings.Number("focusLinger") ?? 0, 0, 2, value => $"{value:0.0} s", value => studio.Set("focusLinger", value)),
+                "How long text stays after its sound ends. The next text always starts on time."),
+            Pick("Upcoming text", "focusAhead", [("none", "None"), ("segments", "Segments"), ("words", "Words")], rebuild: true)
+        ];
+        if (FocusPlacement.ShowsUpcoming(studio.Settings))
+            controls.AddRange(
+            [
+                Ui.Field("How many", Ui.Choice(Enumerable.Range(1, 5).Select(count => ($"{count}", $"{count}")), $"{studio.Settings.Number("focusCount") ?? 3:0}", count => studio.Set("focusCount", int.Parse(count)))),
+                Pick("Position", "focusNextPlace", [("right", "Right of the active text"), ("below", "Below the active text")]),
+                Pick("Arrangement", "focusFlow", [("horizontal", "Row"), ("vertical", "Stack")]),
+                Group("Upcoming text style", Amount("Size", "focusNextSize", .42, .2, .9), Amount("Opacity", "focusOpacity", .7, .1, 1), Amount("Spacing", "focusSpacing", .3, 0, 1.5),
+                    Amount("Across", "focusNextX", 0, -.9, .9), Amount("Down", "focusNextY", 0, -.9, .9))
+            ]);
+        return [.. controls];
     }
 
     // Direction

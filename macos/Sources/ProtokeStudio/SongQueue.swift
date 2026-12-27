@@ -468,7 +468,8 @@ public actor SongQueue {
                 let compiled = Automation.compile(evidence, step, changed)
                 patch = .dict(PyDict([("signals", .list(compiled.signals)), ("unavailable", .list(compiled.unavailable)),
                                       ("routes", .dict(PyDict(compiled.routes.keys.sorted().map { layer in
-                                          (layer, .list(compiled.routes[layer]!.stablySorted { $0.number("priority", 0) < $1.number("priority", 0) }.map(PyValue.dict)))
+                                          let routes = compiled.routes[layer]!.stablySorted { $0.number("priority", 0) < $1.number("priority", 0) }.map(PyValue.dict)
+                                          return (layer, .list(layer == "text" && FixedFocus.isOn(changed) ? FixedFocus.hold(routes) : routes))
                                       })))]))
             }
             if action == "automation-preset" { try await services.savePreset(body["name"]?.string, .dict(changed)) }

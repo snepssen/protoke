@@ -80,6 +80,12 @@ async Task Check()
 
     var before = frame;
     Step("Another line count is drawn", await Redrawn(studio, () => { studio.Set("lineCount", studio.Settings.Number("lineCount") == 1 ? 2 : 1); return Task.CompletedTask; }));
+    Step("Fixed Focus is drawn", await Redrawn(studio, () => { studio.Set("lyricDisplay", "focus"); return Task.CompletedTask; }));
+    var from = new Settings(studio.Settings);
+    var taken = FocusPlacement.At(.3, .74, from);
+    Step("Its text can be dragged", taken == FocusPlacement.Handle.Active && FocusPlacement.At(.7, .74, from) == FocusPlacement.Handle.Next
+        && await Redrawn(studio, () => { foreach (var (key, value) in FocusPlacement.Moved(taken, from, .1, -.245)) studio.Set(key, value); return Task.CompletedTask; })
+        && Math.Abs(studio.Settings.Number("focusX")!.Value - .4) < .0011 && studio.Settings.Number("focusY") == .5, $"{studio.Settings.Number("focusX")}, {studio.Settings.Number("focusY")}");
     Step("A palette is drawn", await Redrawn(studio, () => studio.SelectPaletteAsync("rave")) && studio.Settings.Text("accent") == "#40FFD7" && studio.Equaliser.Length == 5);
     Step("Seeking is drawn", await Redrawn(studio, () => { studio.Scrub(studio.Duration / 2, centre: true); return Task.CompletedTask; }) && !frame!.Pixels.AsSpan().SequenceEqual(before!.Pixels));
     studio.TogglePlayback();
@@ -140,7 +146,7 @@ async Task Check()
     await studio.PrepareAsync();
     var word = studio.Track?.Words[focus.Index];
     Step("The corrected word is kept", word is not null && Math.Abs(word.Start - edited.Start) < .0011 && Math.Abs(word.End - edited.End) < .0011, $"{word?.Start:0.000}–{word?.End:0.000} · {studio.Notice}");
-    var differs = new[] { "lineCount", "accent", "lyricPalette", "directorSeed", "directorAesthetic", "compositionMode", "faceDials", "faceExpression" }.Where(key => !studio.Settings.Same(key, kept.Find(key))).ToArray();
+    var differs = new[] { "lyricDisplay", "focusX", "focusY", "focusWidth", "focusNextPlace", "focusNextY", "lineCount", "accent", "lyricPalette", "directorSeed", "directorAesthetic", "compositionMode", "faceDials", "faceExpression" }.Where(key => !studio.Settings.Same(key, kept.Find(key))).ToArray();
     Step("The look and seed are kept", studio.Track is not null && differs.Length == 0, string.Join(", ", differs));
 
     var stopping = studio.ExportAsync();

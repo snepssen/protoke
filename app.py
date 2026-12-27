@@ -102,6 +102,10 @@ DEFAULTS = {
     "lineCount": 2,          # stable lyric lines visible together
     "lyricPosition": "lower",  # lower | center
     "lineGap": 1.2,
+    "lyricDisplay": "lines",  # lines | focus. Only the native composer draws Fixed Focus
+    "focusX": 0.3, "focusWidth": 0.44, "focusY": 0.74, "focusAlign": "center", "focusSize": 0.12,
+    "focusAhead": "words", "focusCount": 3, "focusFlow": "horizontal", "focusNextPlace": "right",
+    "focusNextX": 0.0, "focusNextY": 0.0, "focusNextSize": 0.42, "focusSpacing": 0.3, "focusOpacity": 0.7, "focusLinger": 0.0,
     "visualMode": "ambient",  # still | ambient | party
     "partyEffect": "shuffle",
     "lyricPalette": "custom",
@@ -160,9 +164,13 @@ DEFAULTS = {
 
 #: Settings the browser sends and the renderer understands. Kept in one place
 #: so a new control cannot be silently dropped between the two.
+FOCUS_KEYS = ("lyricDisplay", "focusX", "focusY", "focusAlign", "focusWidth", "focusSize", "focusAhead", "focusCount", "focusFlow", "focusNextPlace",
+              "focusNextX", "focusNextY", "focusNextSize", "focusSpacing", "focusOpacity", "focusLinger")
+FOCUS_RANGES = {"focusX": (.05, .95), "focusY": (.05, .95), "focusWidth": (.1, .95), "focusSize": (.04, .4), "focusNextX": (-.9, .9), "focusNextY": (-.9, .9),
+                "focusNextSize": (.2, .9), "focusSpacing": (0, 1.5), "focusOpacity": (.1, 1), "focusLinger": (0, 2)}
 SETTING_KEYS = (
     "accent", "active", "inactive", "activeColors", "font", "sizeMode", "smartSize",
-    "spacing", "lineCount", "lyricPosition", "lineGap", "visualMode",
+    "spacing", "lineCount", "lyricPosition", "lineGap", *FOCUS_KEYS, "visualMode",
     "lyricPalette", "partyEffect", "motionControls",
     "extremeMode", "waveform", "effectColors", "bpm", "mwCmd", "engine", "face", "faceColor",
     "facePlacement", "faceScale", "faceGlow", "faceMotion", "faceVocals", "faceSound",
@@ -183,7 +191,7 @@ APPEARANCE_KEYS = COMPOSITION_KEYS + ("lineCount","facePlacement","faceScale") +
 #: change reuses the recognised timing and cached evidence. Analysis settings
 #: (engine, separation, stems, format, BPM) and Extreme Strobe stay with
 #: preparation.
-LIVE_LOOK_KEYS = ("font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount",
+LIVE_LOOK_KEYS = FOCUS_KEYS + ("font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount",
                   "accent", "active", "inactive", "activeColors", "lyricPalette", "effectColors",
                   "waveform", "motionControls", "partyEffect", "faceStyle", "faceColumns", "faceColor",
                   "faceGlow", "faceMotion", "faceBlink", "faceDials", "faceExpression", "faceSound",
@@ -193,7 +201,7 @@ LIVE_LOOK_KEYS = ("font", "sizeMode", "smartSize", "spacing", "lyricPosition", "
 #: each one changed and compares bytes), so they are left out of the face
 #: track's cache identity. A change that also moves the director plan still
 #: rebuilds the face, because the plan is part of that identity.
-LYRIC_ONLY_KEYS = ("font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount",
+LYRIC_ONLY_KEYS = FOCUS_KEYS + ("font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount",
                    "active", "inactive", "activeColors", "lyricPalette", "effectColors",
                    "waveform", "motionControls", "partyEffect")
 AUTOMATION_KEYS = ("automationPreset", "automationIntensity", "automationRoutes",
@@ -260,6 +268,14 @@ def normalise_settings(settings):
             settings[key] = DEFAULTS[key]
     count = settings.get("lineCount")
     settings["lineCount"] = int(visual_automation.number(count,2,1,5))
+    for key, options in (("lyricDisplay", ("lines", "focus")), ("focusAlign", ("left", "center", "right")),
+                         ("focusAhead", ("none", "segments", "words")), ("focusFlow", ("horizontal", "vertical")),
+                         ("focusNextPlace", ("right", "below"))):
+        if settings.get(key) not in options:
+            settings[key] = DEFAULTS[key]
+    settings["focusCount"] = int(visual_automation.number(settings.get("focusCount"), 3, 1, 5))
+    for key, (low, high) in FOCUS_RANGES.items():
+        settings[key] = face_performance.number(settings.get(key), DEFAULTS[key], low, high)
     settings["faceScale"] = face_performance.number(settings.get("faceScale"),.62,.15,1.2)
     if not isinstance(settings.get("facePlacement"),str) or settings["facePlacement"] not in face_render.PLACEMENTS:
         settings["facePlacement"] = face_render.DEFAULT_PLACEMENT
@@ -1288,6 +1304,8 @@ def item_settings(item, settings, workspace=None):
         # retain their original framing until switched explicitly.
         if "compositionMode" not in project:
             settings["compositionMode"] = "legacy"
+        if "lyricDisplay" not in project:
+            settings["lyricDisplay"] = "lines"
     if (project or {}).get("director") and not settings.get("_visualOverride"):
         for key in DIRECTOR_KEYS:
             if key in project:

@@ -43,6 +43,22 @@ final class FrontendCheck {
             return true
         }),
         ("draw the new look", { [unowned self] in !$0.previewBusy && $0.liveLook == $0.appliedLook && $0.liveFrame?.pixels != previous }),
+        ("show Fixed Focus", { [unowned self] studio in
+            guard !studio.livePending, !studio.previewBusy, picture("look") else { return false }
+            previous = studio.liveFrame?.pixels
+            studio.set("lyricDisplay", .string("focus"), rebuild: true)
+            return true
+        }),
+        ("draw Fixed Focus", { [unowned self] in !$0.previewBusy && !$0.livePending && $0.liveLook == $0.appliedLook && $0.liveFrame?.pixels != previous }),
+        ("drag its text", { [unowned self] studio in
+            guard picture("focus") else { return false }
+            previous = studio.liveFrame?.pixels
+            return studio.stageView.checkDrag(0.1, -0.3) && abs((studio.settings["focusX"]?.number ?? 0) - 0.4) < 0.002 && abs((studio.settings["focusY"]?.number ?? 0) - 0.44) < 0.002
+        }),
+        ("draw it there", { [unowned self] in
+            !$0.previewBusy && !$0.livePending && $0.liveLook == $0.appliedLook && $0.liveFrame?.pixels != previous && picture("focus-moved")
+        }),
+        ("show lines again", { $0.set("lyricDisplay", .string("lines"), rebuild: true); return true }),
         ("turn on the director", { studio in
             guard !studio.previewBusy else { return false }
             studio.set("director", .bool(true), rebuild: true)

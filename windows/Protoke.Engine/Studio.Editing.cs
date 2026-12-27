@@ -262,6 +262,9 @@ public sealed partial class Studio
         if (rebuild) Changed?.Invoke();
     }
 
+    /// <summary>Shows settings again that were changed outside the controls.</summary>
+    public void Refreshed() => Changed?.Invoke();
+
     public void SetField(string setting, string key, object? value, bool rebuild = false)
     {
         var fields = Settings.Fields(setting) ?? [];

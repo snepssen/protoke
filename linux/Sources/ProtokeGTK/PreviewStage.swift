@@ -8,6 +8,11 @@ final class PreviewStage {
     private unowned let studio: LinuxStudio
     private let picture = gtk_picture_new()!
     private let sketch = gtk_drawing_area_new()!
+    /// Outlines that move Fixed Focus lyrics. They show under the pointer, in the Studio workspace only.
+    private let handles = gtk_drawing_area_new()!
+    private var sampled = (width: 0.0, height: 0.0, baseline: 0.0)
+    private var pointed = false
+    private var held: (handle: FocusPlacement.Handle, settings: StudioSettings)?
     private let message = vertical(10)
     private let caption = textLabel("")
     private let issue = textLabel("", wrap: true)
@@ -49,12 +54,26 @@ final class PreviewStage {
         gtk_widget_set_halign(loading, GTK_ALIGN_END)
         gtk_widget_set_valign(loading, GTK_ALIGN_START)
         margin(loading, 10)
-        for overlay in [sketch, message, caption, issue, loading] { gtk_overlay_add_overlay(gtkOpaque(stage), overlay) }
+        for overlay in [sketch, handles, message, caption, issue, loading] { gtk_overlay_add_overlay(gtkOpaque(stage), overlay) }
 
         let ref = Unmanaged.passUnretained(self).toOpaque()
         gtk_drawing_area_set_draw_func(gtkTyped(sketch), { _, cr, width, height, data in
             if let cr, let data { Unmanaged<PreviewStage>.fromOpaque(data).takeUnretainedValue().drawSketch(cr, Double(width), Double(height)) }
         }, ref, nil)
+
+        gtk_drawing_area_set_draw_func(gtkTyped(handles), { _, cr, width, height, data in
+            if let cr, let data { Unmanaged<PreviewStage>.fromOpaque(data).takeUnretainedValue().drawHandles(cr, Double(width), Double(height)) }
+        }, ref, nil)
+        let pointer = gtk_event_controller_motion_new()!
+        onDrag(pointer, "enter") { [weak self] _, _ in self?.point(true) }
+        onSignal(UnsafeMutablePointer<UInt8>(pointer), "leave") { [weak self] in self?.point(false) }
+        gtk_widget_add_controller(handles, pointer)
+        let gesture = gtk_gesture_drag_new()!
+        gtk_gesture_single_set_button(gesture, 1)
+        onDrag(gesture, "drag-begin") { [weak self] x, y in self?.beginDrag(x, y) }
+        onDrag(gesture, "drag-update") { [weak self] x, y in self?.moveDrag(x, y) }
+        onDrag(gesture, "drag-end") { [weak self] _, _ in self?.endDrag() }
+        gtk_widget_add_controller(handles, gesture)
 
         margin(transport, 6)
         gtk_scale_set_draw_value(gtkTyped(position), 0)
@@ -125,6 +144,9 @@ final class PreviewStage {
         gtk_label_set_text(gtkOpaque(caption), running ? "Preparing · the rendered composition appears when it finishes"
                            : "Layout sketch · the rendered composition appears after preparation")
         if state == "sketch" { gtk_widget_queue_draw(sketch) }
+        let placing = FocusPlacement.isOn(studio.settings) && studio.stage == .studio && !studio.focused && !running
+        visible(handles, placing && ["", "sketch"].contains(state))
+        gtk_widget_queue_draw(handles)
         if track == nil || studio.previewFallback != nil { gtk_picture_set_paintable(gtkOpaque(picture), nil) }
         guard state != shown else { return }
         shown = state
@@ -163,6 +185,74 @@ final class PreviewStage {
         g_object_unref(UnsafeMutableRawPointer(texture))
     }
 
+    // MARK: Placing Fixed Focus lyrics
+
+    /// The picture inside a widget of this size.
+    private func frame(_ width: Double, _ height: Double) -> (x: Double, y: Double, width: Double, height: Double) {
+        let ratio = studio.settings["format"]?.text == "portrait" ? 9.0 / 16 : 16.0 / 9
+        let w = min(width, height * ratio), h = w / ratio
+        return ((width - w) / 2, (height - h) / 2, w, h)
+    }
+
+    private var handleFrame: (x: Double, y: Double, width: Double, height: Double) {
+        frame(Double(gtk_widget_get_width(handles)), Double(gtk_widget_get_height(handles)))
+    }
+
+    private func point(_ inside: Bool) {
+        pointed = inside
+        gtk_widget_queue_draw(handles)
+    }
+
+    private func beginDrag(_ x: Double, _ y: Double) {
+        let area = handleFrame
+        guard area.width > 1 else { return }
+        let px = (x - area.x) / area.width, py = (y - area.y) / area.height
+        guard (0...1).contains(px), (0...1).contains(py) else { return }
+        held = (FocusPlacement.handle(at: px, py, studio.settings), studio.settings)
+        gtk_widget_queue_draw(handles)
+    }
+
+    private func moveDrag(_ x: Double, _ y: Double) {
+        guard let held, abs(x) + abs(y) >= 2 else { return }
+        let area = handleFrame
+        studio.place(FocusPlacement.moved(held.handle, from: held.settings, by: x / area.width, y / area.height))
+        gtk_widget_queue_draw(handles)
+    }
+
+    private func endDrag() {
+        guard held != nil else { return }
+        held = nil
+        studio.place([:], done: true)
+    }
+
+    private func drawHandles(_ cr: OpaquePointer, _ width: Double, _ height: Double) {
+        guard pointed || held != nil else { return }
+        let area = frame(width, height), settings = studio.settings
+        guard area.width > 1 else { return }
+        if held?.handle == .active {
+            let spot = FocusPlacement.spot(.active, settings)
+            cairo_set_source_rgba(cr, 1, 1, 1, 0.5)
+            if spot.x == 0.5 { cairo_rectangle(cr, area.x + area.width / 2, area.y, 1, area.height) }
+            if spot.y == 0.5 { cairo_rectangle(cr, area.x, area.y + area.height / 2, area.width, 1) }
+            cairo_fill(cr)
+        }
+        var shown: [FocusPlacement.Handle] = [.active]
+        if FocusPlacement.showsUpcoming(settings) { shown.append(.next) }
+        for handle in shown {
+            let box = FocusPlacement.box(handle, settings), on = held?.handle == handle
+            let x = area.x + box.x * area.width, y = area.y + box.y * area.height
+            // A dark line beneath keeps it visible on bright artwork.
+            for (line, shade, opacity) in [(on ? 4.0 : 3.0, 0.0, 0.5), (on ? 2.0 : 1.0, 1.0, on ? 1.0 : 0.75)] {
+                cairo_rectangle(cr, x, y, box.width * area.width, box.height * area.height)
+                cairo_set_line_width(cr, line)
+                cairo_set_source_rgba(cr, shade, shade, shade, opacity)
+                var dash = [4.0, 3.0]
+                cairo_set_dash(cr, &dash, handle == .next && shade == 1 ? 2 : 0, 0)
+                cairo_stroke(cr)
+            }
+        }
+    }
+
     /// The artwork and a sample line in the chosen colours, before there is anything to render.
     private func drawSketch(_ cr: OpaquePointer, _ width: Double, _ height: Double) {
         let settings = studio.settings, ratio = settings["format"]?.text == "portrait" ? 9.0 / 16 : 16.0 / 9
@@ -188,6 +278,13 @@ final class PreviewStage {
             cairo_paint_with_alpha(cr, 0.77)
             cairo_restore(cr)
         }
+        if FocusPlacement.isOn(settings) {
+            sample("Sing", .active, colour: settings["accent"]?.text ?? "#FFD400", opacity: 1, cr, w, h)
+            if FocusPlacement.showsUpcoming(settings) {
+                sample("with me", .next, colour: settings["inactive"]?.text ?? "#8A99A8", opacity: settings["focusOpacity"]?.number ?? 0.7, cr, w, h)
+            }
+            return
+        }
         guard let layout = gtk_widget_create_pango_layout(sketch, nil), let font = pango_font_description_new() else { return }
         let factor = ["big": 0.092, "dense": 0.052][settings["sizeMode"]?.text ?? ""] ?? 0.072
         pango_font_description_set_family(font, settings["font"]?.text ?? "Sans")
@@ -204,7 +301,45 @@ final class PreviewStage {
         g_object_unref(UnsafeMutableRawPointer(layout))
     }
 
+    /// One Fixed Focus text in the place it will have.
+    private func sample(_ text: String, _ handle: FocusPlacement.Handle, colour: String, opacity: Double, _ cr: OpaquePointer, _ w: Double, _ h: Double) {
+        guard let layout = gtk_widget_create_pango_layout(sketch, text), let font = pango_font_description_new() else { return }
+        let settings = studio.settings, spot = FocusPlacement.spot(handle, settings)
+        var size = settings["focusSize"]?.number ?? 0.12
+        if handle == .next { size *= settings["focusNextSize"]?.number ?? 0.42 }
+        pango_font_description_set_family(font, settings["font"]?.text ?? "Sans")
+        pango_font_description_set_weight(font, PANGO_WEIGHT_BOLD)
+        pango_font_description_set_absolute_size(font, max(6, min(w, h) * size) * Double(PANGO_SCALE))
+        pango_layout_set_font_description(layout, font)
+        var tw: Int32 = 0, th: Int32 = 0
+        pango_layout_get_pixel_size(layout, &tw, &th)
+        let side = settings["focusAlign"]?.text ?? ""
+        var left = ["left": 0.0, "right": Double(tw)][side] ?? Double(tw) / 2, top = spot.y * h - Double(th) / 2
+        if handle == .active { sampled = (Double(tw), Double(th), Double(pango_layout_get_baseline(layout)) / Double(PANGO_SCALE)) }
+        else if FocusPlacement.isBeside(settings) {
+            // From the left edge of its box, on the active text's line.
+            left = 0
+            top = spot.y * h - sampled.height / 2 + sampled.baseline - Double(pango_layout_get_baseline(layout)) / Double(PANGO_SCALE)
+        }
+        let hex = UInt32(colour.dropFirst(), radix: 16) ?? 0xFFFFFF
+        cairo_set_source_rgba(cr, Double(hex >> 16 & 255) / 255, Double(hex >> 8 & 255) / 255, Double(hex & 255) / 255, opacity)
+        cairo_move_to(cr, spot.x * w - left, top)
+        pango_cairo_show_layout(cr, layout)
+        pango_font_description_free(font)
+        g_object_unref(UnsafeMutableRawPointer(layout))
+    }
+
     #if PROTOKE_FRONTEND_CHECK
+    /// Drags the active text by a share of the picture, as the pointer does.
+    func checkDrag(_ dx: Double, _ dy: Double) -> Bool {
+        let area = handleFrame, spot = FocusPlacement.spot(.active, studio.settings)
+        guard gtk_widget_get_mapped(handles) != 0, area.width > 1 else { return false }
+        beginDrag(area.x + spot.x * area.width, area.y + spot.y * area.height)
+        moveDrag(dx * area.width, dy * area.height)
+        endDrag()
+        return true
+    }
+
     func checkSeek(_ value: Double) { gtk_range_set_value(gtkTyped(position), value) }
     #endif
 }

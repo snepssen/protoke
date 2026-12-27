@@ -5,8 +5,11 @@ import Foundation
 /// saved seed; neither ever reruns recognition, separation or acoustic
 /// analysis. Kept free of UI code so it can be tested and shared.
 public enum WorkspaceRules {
+    /// How lyrics are presented: as lines, or one unit at a time at a fixed place.
+    public static let focusKeys = ["lyricDisplay", "focusX", "focusY", "focusAlign", "focusWidth", "focusSize", "focusAhead", "focusCount", "focusFlow", "focusNextPlace",
+                                   "focusNextX", "focusNextY", "focusNextSize", "focusSpacing", "focusOpacity", "focusLinger"]
     /// Mirrors `LIVE_LOOK_KEYS` in app.py: redrawn without a new plan.
-    public static let liveLookKeys = ["font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount",
+    public static let liveLookKeys = focusKeys + ["font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount",
                                       "accent", "active", "inactive", "activeColors", "lyricPalette", "effectColors",
                                       "waveform", "motionControls", "partyEffect", "faceStyle", "faceColumns", "faceColor",
                                       "faceGlow", "faceMotion", "faceBlink", "faceDials", "faceExpression", "faceSound",

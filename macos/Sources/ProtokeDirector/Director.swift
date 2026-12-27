@@ -226,8 +226,9 @@ public enum Director {
     }
 
     /// `composition_layout(settings, art, words, width, height, has_artwork=...)`.
+    /// - band: the top and bottom of lyrics that have a fixed place, which only this app draws.
     public static func compositionLayout(_ settings: PyDict, artwork: PyValue, hasWords: Bool, width: Double,
-                                         height: Double, hasArtwork: Bool) -> PyDict {
+                                         height: Double, hasArtwork: Bool, band: (top: Double, bottom: Double)? = nil) -> PyDict {
         let mode = compositionMode(settings, hasArtwork: hasArtwork)
         let canvas: [PyValue] = [0.0, 0.0, 1.0, 1.0]
         let foreground = artwork.truthy ? artwork : .dict(PyDict())
@@ -254,9 +255,9 @@ public enum Director {
             }
         }
         let count = settings.get("lineCount", .int(2))
-        let budget = min(0.49, (width > height ? 0.095 : 0.063) * count.number! + 0.045)
-        let center = settings["lyricPosition"]?.string == "center"
-        let textTop = center ? 0.50 - budget / 2 : 0.936 - budget
+        let budget = band.map { $0.bottom - $0.top } ?? min(0.49, (width > height ? 0.095 : 0.063) * count.number! + 0.045)
+        let center = band == nil && settings["lyricPosition"]?.string == "center"
+        let textTop = band?.top ?? (center ? 0.50 - budget / 2 : 0.936 - budget)
         let caption: PyValue = hasWords ? .list([0.06, .float(textTop), 0.88, .float(budget)]) : .none
 
         var visor: PyValue = .none
@@ -269,7 +270,8 @@ public enum Director {
             var faceY = (["upper": 0.39, "center": 0.49, "lower": 0.62] as [String: Double])[location] ?? 0.39
             if hybrid { faceY = (["upper": 0.30, "center": 0.43, "lower": 0.56] as [String: Double])[location] ?? 0.30 }
             let vertical = min(width, height * 1.35) / height * s * 0.34
-            if !caption.isNone { faceY = center ? 0.23 : min(faceY, textTop - vertical - 0.025) }
+            // Lyrics placed by hand in the upper half leave the face where it was put.
+            if !caption.isNone, band == nil || textTop > 0.5 { faceY = center ? 0.23 : min(faceY, textTop - vertical - 0.025) }
             faceY = max(vertical + 0.018, faceY)
             var x = 0.5
             if hybrid {

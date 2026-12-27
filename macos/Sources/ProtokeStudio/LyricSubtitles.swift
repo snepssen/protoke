@@ -57,25 +57,48 @@ struct LyricSubtitles {
         return text.utf8.dropFirst().allSatisfy { (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0) }
     }
 
+    static func heading(_ format: VideoFormat, font: String, activeSize: Int, inactiveSize: Int, active: String, inactive: String) -> String {
+        var out = header
+        for (key, value) in [("WIDTH", "\(format.width)"), ("HEIGHT", "\(format.height)"), ("FONT", font), ("ASIZE", "\(activeSize)"), ("ISIZE", "\(inactiveSize)"),
+                             ("ACTIVE", active), ("INACTIVE", inactive), ("AOUT", "\(max(3, pyRoundInt(Double(activeSize) / 17)))"),
+                             ("IOUT", "\(max(2, pyRoundInt(Double(inactiveSize) / 17)))")] {
+            out = out.replacingOccurrences(of: "%\(key)%", with: value)
+        }
+        return out
+    }
+
+    /// The colours that may take turns, without the highlight's and the inactive one.
+    static func choices(_ colours: Colours) -> [String] {
+        var choices: [String] = []
+        for value in (colours.choices ?? []).prefix(12) where isColour(value) {
+            let ass = colour(value.string!)
+            if !choices.contains(ass) { choices.append(ass) }
+        }
+        return choices.filter { $0 != colour(colours.accent) && $0 != colour(colours.inactive) }
+    }
+
+    /// One colour for each line's words, never the same twice in a row. Nothing when colours do not vary.
+    static func varied(_ colours: Colours, lines: [[Int]], _ count: Int) -> [String?] {
+        var result = [String?](repeating: nil, count: count), previous: String?, random = PythonRandom(seed: colours.seed)
+        let choices = choices(colours)
+        guard !choices.isEmpty else { return result }
+        for line in lines {
+            let eligible = choices.filter { $0 != previous }, pool = eligible.isEmpty ? choices : eligible
+            previous = pool[random.randrange(pool.count)]
+            for word in line { result[word] = previous }
+        }
+        return result
+    }
+
     private struct Line { let words: [Word]; var start: Double { words.first!.start }; var end: Double { words.last!.end } }
 
     static func document(_ words: [Word], _ layout: LyricLayout, colours: Colours, font: String, format: VideoFormat, inactiveY: Int,
                          linesPerPage: Int, position: String, region: Region?, hold: Double = 0.35, lead: Double = 0.65) -> String {
         let perPage = max(1, min(linesPerPage, 5)), gap = layout.gap
         let accent = colour(colours.accent), active = colour(colours.active), inactive = colour(colours.inactive)
-        var choices: [String] = []
-        for value in (colours.choices ?? []).prefix(12) where isColour(value) {
-            let ass = colour(value.string!)
-            if !choices.contains(ass) { choices.append(ass) }
-        }
-        choices.removeAll { $0 == accent || $0 == inactive }
+        let choices = choices(colours)
 
-        var out = header
-        for (key, value) in [("WIDTH", "\(format.width)"), ("HEIGHT", "\(format.height)"), ("FONT", font), ("ASIZE", "\(layout.activeSize)"), ("ISIZE", "\(layout.inactiveSize)"),
-                             ("ACTIVE", active), ("INACTIVE", inactive), ("AOUT", "\(max(3, pyRoundInt(Double(layout.activeSize) / 17)))"),
-                             ("IOUT", "\(max(2, pyRoundInt(Double(layout.inactiveSize) / 17)))")] {
-            out = out.replacingOccurrences(of: "%\(key)%", with: value)
-        }
+        var out = heading(format, font: font, activeSize: layout.activeSize, inactiveSize: layout.inactiveSize, active: active, inactive: inactive)
         let height = Double(format.height)
         let centre = region.map { pyRoundInt(($0.x + $0.width / 2) * Double(format.width)) } ?? format.width / 2
         let lines = layout.lines.map { Line(words: $0.map { words[$0] }) }
@@ -168,6 +191,9 @@ extension PreparedState {
         var colours = LyricSubtitles.Colours(accent: colour("accent") ?? "#FFD400", active: colour("active") ?? "#FFFFFF", inactive: colour("inactive") ?? "#8A99A8",
                                              choices: settings["activeColors"]?.listValue, seed: colourSeed)
         if plan?["typography"]?.truthy == true { colours.choices = nil }
+        if FixedFocus.isOn(settings) {
+            return FixedFocus.document(timeline, .init(settings), colours: colours, font: settings["font"]?.string ?? "", format: format, pause: settings["lineGap"]?.number ?? 1.2)
+        }
         let layoutPlan = plan?["layout"]?.ifTruthy, region = Region(layoutPlan?["lyrics"])
         let karaoke = layoutPlan?["composition"]?.truthy == true
         let smart = layoutPlan != nil && !karaoke || settings["smartSize"]?.truthy == true

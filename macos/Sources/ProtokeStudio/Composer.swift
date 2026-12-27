@@ -92,6 +92,7 @@ public final class Composer {
         }
         let picture = direction == nil ? try fitted(artwork, format, folder) : artwork
         var recipe = try self.recipe(format, picture, lyrics, visor, equaliser, direction, analysis, frameRate)
+        if FixedFocus.isOn(settings) { FixedFocus.hold(&recipe) }
         if context.renderer?.isMetal == false { try readable(&recipe, in: folder) }
         if !shown.words.isEmpty { recipe["cues"] = .list(cues(shown.words)) }
         if audio { recipe["audio"] = .str(PythonPath.resolved(song.audio)) }
@@ -278,7 +279,21 @@ public final class Composer {
     private var pictures: [String: (stamp: Date?, identity: PyValue)] = [:]
 
     /// `app.direction_for`: the plan for this song and look. The one in use is kept while they are the same.
+    ///
+    /// How lyrics are shown is not the director's concern: Fixed Focus keeps the plan that lines have, to the scene.
+    /// Only an automatic face makes room for where the lyrics now stand.
     func direct(_ published: Timeline) throws -> Direction? {
+        let found = try directed(published)
+        guard let found, FixedFocus.isOn(song.settings), let layout = found.plan["layout"]?.dictValue, layout["visor"]?.truthy == true else { return found }
+        let format = try VideoFormat.named(song.settings.text("format"))
+        let placed = Director.compositionLayout(song.settings, artwork: found.artwork, hasWords: layout["lyrics"]?.truthy == true, width: Double(format.width), height: Double(format.height),
+                                                hasArtwork: hasArtwork, band: FixedFocus.Style(song.settings).band(format))
+        guard let before = layout["visor"]?.listValue, let after = placed["visor"]?.listValue, before.count == 3, after.count == 3 else { return found }
+        let plan = found.plan.with(("layout", .dict(layout.with(("visor", .list([before[0], after[1], before[2]]))))))
+        return Direction(plan: plan, structure: found.structure, artwork: found.artwork, acoustic: found.acoustic, cache: found.cache)
+    }
+
+    private func directed(_ published: Timeline) throws -> Direction? {
         let settings = song.settings, modern = settings.text("compositionMode", "legacy") != "legacy", animated = settings.flag("director")
         if !modern {
             if !animated { return nil }

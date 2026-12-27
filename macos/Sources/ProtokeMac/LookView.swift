@@ -67,6 +67,8 @@ struct StudioInspector: View {
 
     // MARK: Look: composition and lyrics
 
+    private var focused: Bool { FocusPlacement.isOn(studio.settings) }
+
     @ViewBuilder private var look: some View {
         Section {
             Picker("Composition", selection: studio.text("compositionMode", fallback: "auto")) {
@@ -86,12 +88,18 @@ struct StudioInspector: View {
             }
         } header: { Text("Composition") }
         Section {
-            Picker("Visible lines", selection: studio.integer("lineCount", fallback: 2)) {
-                Text("One").tag(1)
-                Text("Two").tag(2)
-                Text("Three").tag(3)
-                Text("Four").tag(4)
-                Text("Five").tag(5)
+            Picker("Display", selection: studio.text("lyricDisplay", fallback: "lines")) {
+                Text("Lines").tag("lines")
+                Text("Fixed Focus").tag("focus")
+            }
+            if !focused {
+                Picker("Visible lines", selection: studio.integer("lineCount", fallback: 2)) {
+                    Text("One").tag(1)
+                    Text("Two").tag(2)
+                    Text("Three").tag(3)
+                    Text("Four").tag(4)
+                    Text("Five").tag(5)
+                }
             }
             Picker("Typeface", selection: studio.text("font")) {
                 let fonts = studio.defaults["fonts"]?.array?.compactMap(\.text) ?? []
@@ -99,14 +107,16 @@ struct StudioInspector: View {
                 if !current.isEmpty && !fonts.contains(current) { Text(current).tag(current) }
                 ForEach(fonts, id: \.self) { Text($0).tag($0) }
             }
-            Picker("Size", selection: studio.text("sizeMode", fallback: "default")) {
-                Text("Large").tag("big")
-                Text("Standard").tag("default")
-                Text("Compact").tag("dense")
-            }
-            Picker("Position", selection: studio.text("lyricPosition", fallback: "lower")) {
-                Text("Lower third").tag("lower")
-                Text("Centre").tag("center")
+            if focused { FocusControls(studio: studio) } else {
+                Picker("Size", selection: studio.text("sizeMode", fallback: "default")) {
+                    Text("Large").tag("big")
+                    Text("Standard").tag("default")
+                    Text("Compact").tag("dense")
+                }
+                Picker("Position", selection: studio.text("lyricPosition", fallback: "lower")) {
+                    Text("Lower third").tag("lower")
+                    Text("Centre").tag("center")
+                }
             }
             if let track = studio.track { HighlightControl(studio: studio, track: track) }
             ColorPicker("Highlight colour", selection: studio.swatch("accent"), supportsOpacity: false).disabled(directed)
@@ -119,17 +129,19 @@ struct StudioInspector: View {
                                                           set: { studio.selectPalette($0) })) {
                     ForEach(StudioPalette.names, id: \.self) { Text($0.capitalized).tag($0) }
                 }.disabled(directed)
-                ColorPicker("Active line", selection: studio.swatch("active"), supportsOpacity: false).disabled(directed)
-                ColorPicker("Inactive lines", selection: studio.swatch("inactive"), supportsOpacity: false).disabled(directed)
-                Toggle("Vary the active line colour", isOn: Binding(
+                ColorPicker(focused ? "Lingering text" : "Active line", selection: studio.swatch("active"), supportsOpacity: false).disabled(directed)
+                ColorPicker(focused ? "Upcoming text" : "Inactive lines", selection: studio.swatch("inactive"), supportsOpacity: false).disabled(directed)
+                Toggle(focused ? "Vary the highlight by line" : "Vary the active line colour", isOn: Binding(
                     get: { !(studio.settings["activeColors"]?.array?.isEmpty ?? true) },
                     set: { studio.updateSwatches(random: $0) })).disabled(directed)
-                Picker("Spacing", selection: studio.text("spacing", fallback: "normal")) {
-                    Text("Tight").tag("tight")
-                    Text("Normal").tag("normal")
-                    Text("Wide").tag("wide")
+                if !focused {
+                    Picker("Spacing", selection: studio.text("spacing", fallback: "normal")) {
+                        Text("Tight").tag("tight")
+                        Text("Normal").tag("normal")
+                        Text("Wide").tag("wide")
+                    }
+                    Toggle("Smart size", isOn: studio.flag("smartSize"))
                 }
-                Toggle("Smart size", isOn: studio.flag("smartSize"))
                 TextField("Custom typeface", text: studio.text("font"))
             }
         } header: { Text("Lyrics") }
@@ -491,7 +503,10 @@ struct CompositionPreview<Overlay: View>: View {
                         .overlay(.black.opacity(0.23))
                 }
                 overlay
-                lyricSample(width: width, height: height)
+                Group {
+                    if FocusPlacement.isOn(studio.settings) { focusSample(width: width, height: height) } else { lyricSample(width: width, height: height) }
+                }
+                .allowsHitTesting(false)
             }
             .frame(width: width, height: height)
             .clipShape(RoundedRectangle(cornerRadius: 7))
@@ -517,6 +532,47 @@ struct CompositionPreview<Overlay: View>: View {
         .frame(height: height * 0.25)
         .frame(maxHeight: .infinity, alignment: centre ? .center : .bottom)
         .padding(.bottom, centre ? 0 : height * 0.065)
+        .shadow(color: .black, radius: 2)
+    }
+
+    /// Fixed Focus as it will be laid out, with the first words of the lyrics.
+    private func focusSample(width: CGFloat, height: CGFloat) -> some View {
+        let settings = studio.settings, words = sample.split(separator: " ").map(String.init), ahead = FocusPlacement.showsUpcoming(settings)
+        let size = min(width, height) * (settings["focusSize"]?.number ?? 0.12), small = size * (settings["focusNextSize"]?.number ?? 0.42)
+        let font = settings["font"]?.text ?? "Helvetica Neue", stacked = settings["focusFlow"]?.text == "vertical", above = FocusPlacement.spot(.next, settings).y < FocusPlacement.spot(.active, settings).y
+        let next = Array(words.dropFirst().prefix(Int(settings["focusCount"]?.number ?? 3)))
+        let align: Alignment = switch settings["focusAlign"]?.text { case "left": .leading; case "right": .trailing; default: .center }
+        func place(_ text: String, _ size: Double, _ colour: String, _ spot: (x: Double, y: Double), _ shift: Double = 0) -> some View {
+            // A frame twice as wide as the picture, its aligned edge on the anchor.
+            Text(text).font(.custom(font, size: size)).bold().foregroundStyle(Color(studioHex: colour)).fixedSize()
+                .frame(width: width * 2, alignment: align)
+                .position(x: width * spot.x + (align == .leading ? width : align == .trailing ? -width : 0), y: height * spot.y + shift)
+        }
+        /// In its box, on the active text's line: what is hidden is as tall as the active text.
+        func follow(_ text: String, _ shift: Double) -> some View {
+            let spot = FocusPlacement.spot(.next, settings)
+            return HStack(alignment: .firstTextBaseline, spacing: 0) {
+                Text(" ").font(.custom(font, size: size)).bold().fixedSize().frame(width: 0).hidden()
+                Text(text).font(.custom(font, size: small)).bold().foregroundStyle(Color(studioHex: settings["inactive"]?.text ?? "#8A99A8")).fixedSize()
+            }
+            .frame(width: width * 2, alignment: .leading)
+            .position(x: width * spot.x + width, y: height * spot.y + shift)
+        }
+        return ZStack {
+            if ahead, FocusPlacement.isBeside(settings) {
+                let step = small * (1.05 + (settings["focusSpacing"]?.number ?? 0.3)) * (above ? -1 : 1)
+                ForEach(Array((stacked ? next : [next.joined(separator: "  ")]).enumerated()), id: \.offset) { row, text in follow(text, Double(row) * step) }
+                    .opacity(settings["focusOpacity"]?.number ?? 0.7)
+            } else if ahead {
+                let step = small * (1.05 + (settings["focusSpacing"]?.number ?? 0.3)) * (above ? -1 : 1)
+                ForEach(Array((stacked ? next : [next.joined(separator: "  ")]).enumerated()), id: \.offset) { row, text in
+                    place(text, small, settings["inactive"]?.text ?? "#8A99A8", FocusPlacement.spot(.next, settings), Double(row) * step)
+                }
+                .opacity(settings["focusOpacity"]?.number ?? 0.7)
+            }
+            place(words.first ?? "Sing", size, settings["accent"]?.text ?? "#FFD400", FocusPlacement.spot(.active, settings))
+        }
+        .frame(width: width, height: height)
         .shadow(color: .black, radius: 2)
     }
 

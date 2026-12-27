@@ -91,11 +91,12 @@ class NativeRulesMirrorTests(unittest.TestCase):
         import re
         from pathlib import Path
         source = (Path(__file__).resolve().parents[1] / "macos/Sources/ProtokeCore/WorkspaceRules.swift").read_text()
-        body = re.search(rf"static let {name} = \[(.*?)\]", source, re.S).group(1)
+        body = re.search(rf"static let {name} = (?:focusKeys \+ )?\[(.*?)\]", source, re.S).group(1)
         return re.findall(r'"([^"]+)"', body)
 
     def test_live_and_visor_keys_match(self):
-        self.assertEqual(self.swift_list("liveLookKeys"), list(app.LIVE_LOOK_KEYS))
+        self.assertEqual(self.swift_list("focusKeys"), list(app.FOCUS_KEYS))
+        self.assertEqual(self.swift_list("focusKeys") + self.swift_list("liveLookKeys"), list(app.LIVE_LOOK_KEYS))
         self.assertEqual(self.swift_list("visorKeys"), list(app.VISOR_KEYS))
 
     def test_direction_keys_are_settings_and_never_live(self):

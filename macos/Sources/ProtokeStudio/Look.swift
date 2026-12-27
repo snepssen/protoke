@@ -55,13 +55,18 @@ public enum Look {
     static let director = ["director", "directorIntensity", "directorCreativity", "directorAesthetic", "directorSeed", "directorReducedMotion",
                            "directorGeneration", "directorProfile", "directorPitch", "directorArtwork", "directorReducedFlashing", "directorLocks"]
     static let visor = ["faceVisor", "visorPerformance", "visorSeed", "visorControls"]
-    static let live = ["font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount", "accent", "active", "inactive",
+    /// Fixed Focus (`FixedFocus`), and the choice between it and lines.
+    static let focus = ["lyricDisplay", "focusX", "focusY", "focusAlign", "focusWidth", "focusSize", "focusAhead", "focusCount", "focusFlow", "focusNextPlace",
+                        "focusNextX", "focusNextY", "focusNextSize", "focusSpacing", "focusOpacity", "focusLinger"]
+    static let focusRanges: [String: (Double, Double)] = ["focusX": (0.05, 0.95), "focusY": (0.05, 0.95), "focusWidth": (0.1, 0.95), "focusSize": (0.04, 0.4), "focusNextX": (-0.9, 0.9), "focusNextY": (-0.9, 0.9),
+                                                          "focusNextSize": (0.2, 0.9), "focusSpacing": (0, 1.5), "focusOpacity": (0.1, 1), "focusLinger": (0, 2)]
+    static let live = focus + ["font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount", "accent", "active", "inactive",
                        "activeColors", "lyricPalette", "effectColors", "waveform", "motionControls", "partyEffect", "faceStyle", "faceColumns",
                        "faceColor", "faceGlow", "faceMotion", "faceBlink", "faceDials", "faceExpression", "faceSound", "faceVocals", "facePlacement",
                        "faceScale"]
     /// Settings that only reach the lyrics or the background: the face is kept when one changes.
-    static let lyricsOnly: Set<String> = ["font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount", "active", "inactive",
-                                          "activeColors", "lyricPalette", "effectColors", "waveform", "motionControls", "partyEffect"]
+    static let lyricsOnly = Set(focus).union(["font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount", "active", "inactive",
+                                          "activeColors", "lyricPalette", "effectColors", "waveform", "motionControls", "partyEffect"])
     static let motions = ["bounce", "pulse", "bloom", "crest", "roll", "wave", "stretch"]
     static let effectLabels = ["shuffle": "Shuffle", "bounce": "Beat bounce", "pulse": "Centre pulse", "bloom": "Gradient bloom", "crest": "Outward crest",
                                "roll": "Slow roll", "wave": "Travelling wave", "stretch": "Edge stretch", "vhs": "VHS slip"]
@@ -121,6 +126,13 @@ public enum Look {
         choice("artworkFraming", ["auto", "cover", "fit"])
         choice("compositionSide", ["auto", "left", "right"])
         settings["lineCount"] = .int(Int(bounded(settings["lineCount"], 2, 1, 5).number!))
+        choice("lyricDisplay", ["lines", "focus"], "lines")
+        choice("focusAlign", ["left", "center", "right"], "center")
+        choice("focusAhead", ["none", "segments", "words"], "words")
+        choice("focusFlow", ["horizontal", "vertical"], "horizontal")
+        choice("focusNextPlace", ["right", "below"], "right")
+        settings["focusCount"] = .int(Int(bounded(settings["focusCount"], 3, 1, 5).number!))
+        for key in focus { if let range = focusRanges[key] { settings[key] = .float(fraction(settings[key], defaults[key]?.number ?? 0, range.0, range.1)) } }
         settings["faceScale"] = .float(fraction(settings["faceScale"], 0.62, 0.15, 1.2))
         choice("facePlacement", ["upper", "center", "lower"], "upper")
         if settings["compositionFace"]?.truth == nil { settings["compositionFace"] = PyValue.none }

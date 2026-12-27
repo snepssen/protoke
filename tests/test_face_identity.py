@@ -22,6 +22,8 @@ CHANGED = {
     "inactive": "#202020", "activeColors": ["#FF0000", "#00FF00"], "lyricPalette": "mono",
     "effectColors": ["#123456"], "waveform": "bars", "motionControls": {"lyrics": .2},
     "partyEffect": "sparkle",
+    "lyricDisplay": "focus", "focusX": .3, "focusY": .4, "focusAlign": "left", "focusSize": .2, "focusAhead": "segments",
+    "focusCount": 5, "focusFlow": "vertical", "focusNextPlace": "below", "focusWidth": .6, "focusNextX": .1, "focusNextY": -.2, "focusNextSize": .6, "focusSpacing": .8, "focusOpacity": .4, "focusLinger": .5,
 }
 
 

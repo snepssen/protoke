@@ -116,6 +116,8 @@ enum SongOpener {
         if let project, !project.isEmpty {
             // Older projects keep their framing until someone changes it.
             if !project.contains("compositionMode") { settings["compositionMode"] = "legacy" }
+            // They were saved with lines, whatever the song on screen before them uses.
+            if !project.contains("lyricDisplay") { settings["lyricDisplay"] = "lines" }
             if project.flag("director") {
                 for key in Look.director { if let value = project[key] { settings[key] = value } }
                 settings["directorGeneration"] = project["directorGeneration"] ?? "classic"

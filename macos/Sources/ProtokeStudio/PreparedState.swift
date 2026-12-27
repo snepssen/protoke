@@ -259,7 +259,9 @@ public final class PreparedState {
 
     static let settingKeys = [
         "accent", "active", "inactive", "activeColors", "font", "sizeMode", "smartSize",
-        "spacing", "lineCount", "lyricPosition", "lineGap", "visualMode", "lyricPalette", "partyEffect",
+        "spacing", "lineCount", "lyricPosition", "lineGap",
+        "lyricDisplay", "focusX", "focusY", "focusAlign", "focusWidth", "focusSize", "focusAhead", "focusCount", "focusFlow", "focusNextPlace",
+        "focusNextX", "focusNextY", "focusNextSize", "focusSpacing", "focusOpacity", "focusLinger", "visualMode", "lyricPalette", "partyEffect",
         "motionControls", "extremeMode", "waveform", "effectColors", "bpm", "mwCmd", "engine",
         "face", "faceColor", "facePlacement", "faceScale", "faceGlow", "faceMotion", "faceVocals",
         "faceSound", "faceStyle", "faceColumns", "faceBlink", "faceDials", "separateVocals", "separationQuality",

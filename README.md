@@ -484,6 +484,29 @@ The composition preview and its transport stay in place in every workspace.
 
 The browser studio follows the older Files, Look, Sync and Review stages.
 
+### Fixed Focus lyrics
+
+**Studio › Look › Display** has two ways to show lyrics. **Lines** shows whole
+lines with the sung word highlighted. **Fixed Focus** keeps the sung word in one
+place, so the eyes can rest there: each word replaces the last at the same spot.
+
+![Fixed Focus in the studio: the sung word stands in its own box, with the next three words smaller to its right](docs/img/studio-focus.png)
+
+- **Two boxes on one line.** The sung text has a box of its own, and the upcoming
+  text starts after it. Neither moves when words are longer or shorter. The longest
+  word of the song has to fit the first box, so a wider box allows larger text.
+- **Upcoming text** is off, or shows one to five segments or words, to the right or
+  below, in a row or a stack. It has its own size, opacity, spacing and colour.
+- **Place both** by dragging them in the preview, or with the sliders. Places are
+  shares of the picture, so they hold in every video size.
+- **Highlighting** works as in Lines: by word, syllable, sound or automatically.
+  Text shows only while it is sung. **Linger** keeps it a little longer and never
+  delays the next word.
+- **Effects** still light the text with the music. Those that would move it change
+  its glow instead.
+
+Songs saved before Fixed Focus open in Lines, as they were.
+
 ## Correct lyrics
 
 An optional `.rtf`, `.txt`, or `.md` sheet can replace transcription mistakes

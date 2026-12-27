@@ -45,6 +45,7 @@ extension LinuxStudio {
         if !font.isEmpty, !fonts.contains(font) { fonts.insert(font, at: 0) }
         let custom = entry(font)
         onSignal(custom, "activate") { [weak self] in self?.set("font", .string(value(custom)), rebuild: true) }
+        let focus = FocusPlacement.isOn(settings)
         let accent = field("Highlight colour", swatch("Highlight colour", "accent"))
         let colours = [
             field("Colour theme", menu(StudioPalette.names.map { ($0, $0.capitalized) }, selected: settings["lyricPalette"]?.text ?? "custom") { [weak self] name in
@@ -52,30 +53,39 @@ extension LinuxStudio {
                 StudioPalette.select(name, in: &settings)
                 recoloured()
             }),
-            field("Active line", swatch("Active line", "active")), field("Inactive lines", swatch("Inactive lines", "inactive")),
-            toggle("Vary the active line colour", settings["activeColors"]?.array?.isEmpty == false) { [weak self] on in
+            field(focus ? "Lingering text" : "Active line", swatch(focus ? "Lingering text" : "Active line", "active")),
+            field(focus ? "Upcoming text" : "Inactive lines", swatch(focus ? "Upcoming text" : "Inactive lines", "inactive")),
+            toggle(focus ? "Vary the highlight by line" : "Vary the active line colour", settings["activeColors"]?.array?.isEmpty == false) { [weak self] on in
                 guard let self else { return }
                 StudioPalette.updateSwatches(in: &settings, random: on)
                 recoloured()
             },
         ]
         for control in [accent] + colours { sensitive(control, !directed) }
-        var lyrics = [
-            field("Visible lines", menu([("1", "One"), ("2", "Two"), ("3", "Three"), ("4", "Four"), ("5", "Five")],
-                                        selected: String(Int(settings["lineCount"]?.number ?? 2))) { [weak self] lines in
+        var lyrics = [choice("Display", "lyricDisplay", [("lines", "Lines"), ("focus", "Fixed Focus")], rebuild: true)]
+        let typeface = choice("Typeface", "font", fonts.map { ($0, $0) })
+        if focus {
+            lyrics.append(typeface)
+            lyrics += focusControls()
+        } else {
+            lyrics.append(field("Visible lines", menu([("1", "One"), ("2", "Two"), ("3", "Three"), ("4", "Four"), ("5", "Five")],
+                                                      selected: String(Int(settings["lineCount"]?.number ?? 2))) { [weak self] lines in
                 self?.set("lineCount", Double(lines).map(JSONValue.number))
-            }),
-            choice("Typeface", "font", fonts.map { ($0, $0) }),
-            choice("Size", "sizeMode", [("big", "Large"), ("default", "Standard"), ("dense", "Compact")]),
-            choice("Position", "lyricPosition", [("lower", "Lower third"), ("center", "Centre")]),
-        ]
+            }))
+            lyrics.append(typeface)
+            lyrics.append(choice("Size", "sizeMode", [("big", "Large"), ("default", "Standard"), ("dense", "Compact")]))
+            lyrics.append(choice("Position", "lyricPosition", [("lower", "Lower third"), ("center", "Centre")]))
+        }
         if let track { lyrics.append(highlighting(track)) }
         lyrics.append(accent)
         if directed { lyrics.append(ProtokeGTK.note("Auto Director chooses the lyric colours to suit the artwork. Turn it off in Direction to set your own.")) }
-        lyrics.append(group("More lyric options", colours + [
-            choice("Spacing", "spacing", [("tight", "Tight"), ("normal", "Normal"), ("wide", "Wide")]),
-            flag("Smart size", "smartSize"), field("Custom typeface", custom),
-        ]))
+        var more = colours
+        if !focus {
+            more.append(choice("Spacing", "spacing", [("tight", "Tight"), ("normal", "Normal"), ("wide", "Wide")]))
+            more.append(flag("Smart size", "smartSize"))
+        }
+        more.append(field("Custom typeface", custom))
+        lyrics.append(group("More lyric options", more))
         var sections = [section("Composition", composition, footer: note), section("Lyrics", lyrics)]
         if !savedLooks.isEmpty {
             var chosen = 0
@@ -86,6 +96,43 @@ extension LinuxStudio {
             ]))
         }
         return sections
+    }
+
+    /// The controls of Fixed Focus: where the active text stands and what is shown beside it.
+    private func focusControls() -> [Widget] {
+        var controls = [
+            hint(amount("Size", "focusSize", 0.12, 0.04...0.4), "One size for the whole song."),
+            hint(amount("Box width", "focusWidth", 0.44, 0.1...0.95), "The space kept for the active text. Upcoming text starts after it, whatever the word."),
+            note("The longest word has to fit its box. A wider box allows larger text."),
+            choice("Alignment", "focusAlign", [("left", "Left"), ("center", "Centre"), ("right", "Right")]),
+            amount("Horizontal", "focusX", 0.3, 0.05...0.95),
+            amount("Vertical", "focusY", 0.74, 0.05...0.95),
+            note("You can also drag the text in the preview."),
+        ]
+        controls.append(button("Reset Position") { [weak self] in self?.place(FocusPlacement.standard, done: true) })
+        let linger = rangeField("Linger", value: settings["focusLinger"]?.number ?? 0, range: 0...2, format: { String(format: "%.1f s", $0) }) { [weak self] in
+            self?.set("focusLinger", .number($0))
+        }
+        controls.append(hint(linger, "How long text stays after its sound ends. The next text always starts on time."))
+        controls.append(choice("Upcoming text", "focusAhead", [("none", "None"), ("segments", "Segments"), ("words", "Words")], rebuild: true))
+        guard FocusPlacement.showsUpcoming(settings) else { return controls }
+        let counts = (1...5).map { (key: String($0), title: String($0)) }
+        controls.append(field("How many", menu(counts, selected: String(Int(settings["focusCount"]?.number ?? 3))) { [weak self] count in
+            self?.set("focusCount", Double(count).map(JSONValue.number))
+        }))
+        controls.append(choice("Position", "focusNextPlace", [("right", "Right of the active text"), ("below", "Below the active text")]))
+        controls.append(choice("Arrangement", "focusFlow", [("horizontal", "Row"), ("vertical", "Stack")]))
+        controls.append(group("Upcoming text style", [
+            amount("Size", "focusNextSize", 0.42, 0.2...0.9), amount("Opacity", "focusOpacity", 0.7, 0.1...1), amount("Spacing", "focusSpacing", 0.3, 0...1.5),
+            amount("Across", "focusNextX", 0, -0.9...0.9), amount("Down", "focusNextY", 0, -0.9...0.9),
+        ]))
+        return controls
+    }
+
+    /// Puts Fixed Focus lyrics somewhere else. The controls follow once that is done.
+    func place(_ places: StudioSettings, done: Bool = false) {
+        for (key, value) in places { set(key, value) }
+        if done { onGTK { [weak self] in self?.refresh() } }
     }
 
     private func swatch(_ label: String, _ key: String) -> Widget {
