@@ -11,6 +11,19 @@ public struct AcousticQualification: Sendable {
     public static let projection = "protoke.e24.native-projection/1"
     public static let policy = "E22-strict-additive"
 
+    /// Which weights the studio uses. The licensed profile holds only models trained on licensed or
+    /// synthesised voices. It is off unless `PROTOKE_ACOUSTIC_PROFILE=licensed`.
+    public enum Profile: String, Sendable {
+        case pilot, licensed
+        var folder: String { self == .pilot ? "acoustic-pilot-e24" : "acoustic-licensed-e36" }
+        var schema: String { self == .pilot ? AcousticQualification.schema : "protoke.e36.qualification/1" }
+        /// What the seal must say was checked.
+        var checks: [String] { self == .pilot ? ["archiveParity", "freshAudioParity"] : ["referenceParity"] }
+        var files: [String: String] {
+            ["spectral": "e9-e10.json", "ownership": "ownership.json"].merging(self == .pilot ? [:] : ["decision": "decision.json"]) { a, _ in a }
+        }
+    }
+
     public enum Status: Equatable, Sendable {
         case qualified(identities: [String: String], profiles: [OrderedJSON])
         /// Not ready, and why, in words a user can act on.
@@ -27,10 +40,16 @@ public struct AcousticQualification: Sendable {
         self.espeak = espeak
     }
 
+    /// The folder decides, so a pilot seal can never vouch for the licensed models or the other way round.
+    public var profile: Profile { models.lastPathComponent == Profile.licensed.folder ? .licensed : .pilot }
+
+    /// The occurrence thresholds that belong to the licensed models. The pilot keeps its built-in ones.
+    public var decision: URL? { profile == .licensed ? models.appendingPathComponent("decision.json") : nil }
+
     /// Where the studio looks: below `PROTOKE_E24_MODELS`, else below the user cache.
     public static func defaultModels(environment: [String: String] = ProcessInfo.processInfo.environment) -> URL {
         let named = environment["PROTOKE_E24_MODELS"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
-        return (named ?? userCache(environment: environment)).appendingPathComponent("acoustic-pilot-e24")
+        return (named ?? userCache(environment: environment)).appendingPathComponent((environment["PROTOKE_ACOUSTIC_PROFILE"].flatMap(Profile.init(rawValue:)) ?? .pilot).folder)
     }
 
     /// `platform_support.cache_dir()`.
@@ -51,14 +70,14 @@ public struct AcousticQualification: Sendable {
             return .unavailable("The native acoustic helper is not installed with this build.")
         }
         guard let espeak else { return .unavailable("eSpeak NG is not installed, so written lyrics cannot be turned into expected sounds.") }
-        let files = ["spectral": models.appendingPathComponent("e9-e10.json"), "ownership": models.appendingPathComponent("ownership.json")]
+        let files = profile.files.mapValues { models.appendingPathComponent($0) }
         guard files.values.allSatisfy({ TrackDiscovery.isFile($0.path) }) else {
             return .unavailable("The qualified acoustic models are not installed.")
         }
         guard let data = try? Data(contentsOf: models.appendingPathComponent("qualification.json")),
               let seal = try? OrderedJSON.parse(data),
-              seal["schema"]?.text == Self.schema, seal["projection"]?.text == Self.projection,
-              seal["policy"]?.text == Self.policy, seal["archiveParity"] == .bool(true), seal["freshAudioParity"] == .bool(true),
+              seal["schema"]?.text == profile.schema, seal["projection"]?.text == Self.projection,
+              seal["policy"]?.text == Self.policy, profile.checks.allSatisfy({ seal[$0] == .bool(true) }),
               let sealed = seal["identities"]?.fields else {
             return .unavailable("The acoustic qualification record is missing or from another release.")
         }

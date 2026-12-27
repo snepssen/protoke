@@ -139,4 +139,32 @@ struct ProjectUnitTests {
         let noModels = AcousticQualification(helper: shell, models: folder, espeak: shell).check()
         #expect(noModels == .unavailable("The qualified acoustic models are not installed."))
     }
+
+    /// The licensed profile is chosen by name, needs its own seal and always carries its own thresholds.
+    @Test(.enabled(if: !Paths.isWindows, "uses a shell script")) func theLicensedAcousticProfileIsOptInAndSealedApart() throws {
+        let root = try scratch(), shell = URL(fileURLWithPath: "/bin/sh")
+        let usual = AcousticQualification.defaultModels(environment: ["PROTOKE_E24_MODELS": root.path])
+        let chosen = AcousticQualification.defaultModels(environment: ["PROTOKE_E24_MODELS": root.path, "PROTOKE_ACOUSTIC_PROFILE": "licensed"])
+        #expect(usual.lastPathComponent == "acoustic-pilot-e24" && chosen.lastPathComponent == "acoustic-licensed-e36")
+        #expect(AcousticQualification.defaultModels(environment: ["PROTOKE_E24_MODELS": root.path, "PROTOKE_ACOUSTIC_PROFILE": "other"]) == usual)
+        for folder in [usual, chosen] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            for name in ["e9-e10.json", "ownership.json", "decision.json"] { try Data(name.utf8).write(to: folder.appendingPathComponent(name)) }
+        }
+        func seal(_ folder: URL, _ schema: String, _ names: [String: String], _ checks: String) throws {
+            let sums = try names.mapValues { try FileIdentity.sha256(of: folder.appendingPathComponent($0)) }.merging(["helper": FileIdentity.sha256(of: shell.resolvingSymlinksInPath()), "espeak": FileIdentity.sha256(of: shell.resolvingSymlinksInPath())]) { a, _ in a }
+            let identities = sums.map { "\"\($0.key)\":\"\($0.value)\"" }.joined(separator: ",")
+            try Data("{\"schema\":\"\(schema)\",\"projection\":\"protoke.e24.native-projection/1\",\"policy\":\"E22-strict-additive\",\(checks),\"identities\":{\(identities)},\"profiles\":[]}".utf8).write(to: folder.appendingPathComponent("qualification.json"))
+        }
+        func ready(_ folder: URL) -> Bool { if case .qualified = AcousticQualification(helper: shell, models: folder, espeak: shell).check() { true } else { false } }
+        let two = ["spectral": "e9-e10.json", "ownership": "ownership.json"], three = two.merging(["decision": "decision.json"]) { a, _ in a }
+        try seal(usual, "protoke.e24.qualification/1", two, "\"archiveParity\":true,\"freshAudioParity\":true")
+        try seal(chosen, "protoke.e36.qualification/1", three, "\"referenceParity\":true")
+        #expect(ready(usual) && ready(chosen))
+        #expect(AcousticQualification(helper: shell, models: usual, espeak: shell).decision == nil && AcousticQualification(helper: shell, models: chosen, espeak: shell).decision != nil)
+        try Data("changed".utf8).write(to: chosen.appendingPathComponent("decision.json"))
+        #expect(!ready(chosen))
+        try seal(chosen, "protoke.e24.qualification/1", three, "\"archiveParity\":true,\"freshAudioParity\":true")
+        #expect(!ready(chosen))
+    }
 }

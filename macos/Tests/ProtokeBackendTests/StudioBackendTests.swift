@@ -110,6 +110,14 @@ private final class Counter: @unchecked Sendable {
         #expect(!FileManager.default.fileExists(atPath: home.presets.path))
     }
 
+    /// Not published: no switch and no row, rather than one that cannot work.
+    @Test func soundTimingIsNotShownWhileItsModelCannotBeHad() async throws {
+        let backend = try Home().backend()
+        let defaults = try JSONDecoder().decode(StudioSettings.self, from: await backend.perform(.defaults, path: "", nil))
+        let status = try JSONDecoder().decode(StudioSettings.self, from: await backend.perform(.componentStatus, path: "", [:]))
+        #expect(defaults["wordSoundsAvailable"] == nil && status["soundTiming"] == nil)
+    }
+
     @Test func aSavedFaceKeepsItsNeighboursAndItsCrookedSmile() async throws {
         let home = try Home(), backend = home.backend()
         try FileManager.default.createDirectory(at: home.presets.deletingLastPathComponent(), withIntermediateDirectories: true)

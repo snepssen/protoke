@@ -188,6 +188,17 @@ struct MediaInspector: View {
                         }
                     }
                 }
+                if let available = studio.defaults["wordSoundsAvailable"]?.flag {
+                    Toggle(isOn: $studio.experimentalWordSounds) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Experimental sound timing")
+                            Text(studio.defaults["wordSoundsNeeds"]?.text
+                                 ?? "Highlights syllables and sounds inside words where they are heard clearly. Other words are highlighted whole, and word timing stays as it is.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .disabled(!available)
+                }
                 DisclosureGroup("Analysis options", isExpanded: $advanced) {
                     Picker("Stem sources", selection: studio.text("stemMode", fallback: "automatic")) {
                         Text("Automatic · supplied stems").tag("automatic")

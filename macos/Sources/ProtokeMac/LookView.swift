@@ -432,7 +432,10 @@ struct HighlightControl: View {
                 Text("Sound group").tag("sound")
                 Text("Automatic adaptive").tag("adaptive")
             }
-            if let count = pilot.observations {
+            if pilot.method == "word-sounds" {
+                Text("Experimental sound timing · \(pilot.observations ?? 0) changes inside words")
+                    .font(.caption).foregroundStyle(.secondary)
+            } else if let count = pilot.observations {
                 Text(pilot.protectedProjection == true
                      ? "Experimental pilot · \(count) acoustic occurrences · fresh sound-group timing"
                      : "Experimental pilot · \(count) acoustic occurrences · existing highlighting")

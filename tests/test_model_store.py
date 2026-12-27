@@ -29,7 +29,7 @@ class PinTests(unittest.TestCase):
         import subprocess
 
         listed = {row["id"]: row for row in json.loads(subprocess.check_output([BUNDLED, "models", "list"]))["models"]}
-        self.assertEqual(set(listed), {name for names in components.STORED.values() for name in names} | {"voice-separation"})
+        self.assertEqual(set(listed), {name for names in components.STORED.values() for name in names} | {"voice-separation", "word-sounds"})
         for module, name in ((ipa_model, "ipa"), (acoustic_performance, "music-lyrics")):
             row = listed[name]
             self.assertEqual((row["repository"], row["revision"]), (module.REPOSITORY, module.REVISION))

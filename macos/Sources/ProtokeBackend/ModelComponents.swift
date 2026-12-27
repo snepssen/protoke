@@ -6,7 +6,7 @@ import ProtokeProject
 /// `components.py`: the recognition parts Settings installs, checks and
 /// removes. The model store does the work in this process.
 actor ModelComponents {
-    enum Name: String, CaseIterable { case speech, speechBackup, acoustic, separation }
+    enum Name: String, CaseIterable { case speech, speechBackup, acoustic, separation, soundTiming }
 
     /// One setup or check. Progress arrives from the download's own thread.
     private final class Job: @unchecked Sendable {
@@ -44,6 +44,7 @@ actor ModelComponents {
         case .speechBackup: [ModelCatalogue.speechONNX]
         case .acoustic: [ModelCatalogue.phonemes, ModelCatalogue.musicLyrics]
         case .separation: [ModelCatalogue.separation]
+        case .soundTiming: [ModelCatalogue.wordSounds]
         }
     }
 
@@ -91,7 +92,7 @@ actor ModelComponents {
     nonisolated func canSetUp(_ name: Name) -> Bool {
         switch name {
         case .speech: (StudioEnvironment.isAppleSilicon ? hearing != nil : onnxLibrary != nil) && speechRuns.value != false
-        case .speechBackup, .acoustic: true
+        case .speechBackup, .acoustic, .soundTiming: true
         case .separation: onnxLibrary != nil
         }
     }
@@ -100,7 +101,31 @@ actor ModelComponents {
 
     func offered() async -> [Name] {
         let backup = StudioEnvironment.isAppleSilicon ? await onnxVersion() != nil : false
-        return Name.allCases.filter { $0 != .speechBackup || backup }
+        return Name.allCases.filter { $0 == .speechBackup ? backup : $0 != .soundTiming || offersSoundTiming }
+    }
+
+    /// Only the Mac app has the helper, and a model that is neither here nor to be had is not worth a row.
+    nonisolated var offersSoundTiming: Bool {
+        #if os(macOS)
+        let found = store.status(ModelCatalogue.wordSounds)
+        return store.isOffered(ModelCatalogue.wordSounds) || found.state != .absent || found.removable > 0
+        #else
+        return false
+        #endif
+    }
+
+    /// What still keeps experimental sound timing from running, in words for the person, or nil.
+    nonisolated func soundTimingNeeds() -> String? {
+        switch store.status(ModelCatalogue.wordSounds).state {
+        case .absent: return "Its model is not installed. Set it up in Settings."
+        case .damaged: return "Its model is damaged. Set it up again in Settings."
+        case .ready: break
+        }
+        guard environment.tool("PROTOKE_PHONETIC_CLI") != nil else { return "This build cannot time sounds." }
+        guard store.status(ModelCatalogue.phonemes).state == .ready, AcousticQualification.locate("espeak-ng", environment: environment.variables) != nil else {
+            return "It also needs Acoustic recognition. Set that up in Settings."
+        }
+        return nil
     }
 
     func status(_ name: Name) async -> OrderedJSON {
@@ -141,6 +166,10 @@ actor ModelComponents {
                     ("espeakInstallable", .bool(manager?.asksForRights == false)),
                     ("espeakCommand", .string(manager.map { ($0.command + ["espeak-ng"]).joined(separator: " ") } ?? "")),
                     ("revision", .string(ModelCatalogue.phonemes.revision)), ("modelFolder", .string(store.own(ModelCatalogue.phonemes).path))]
+        case .soundTiming:
+            let found = store.status(ModelCatalogue.wordSounds), needs = soundTimingNeeds()
+            return [("ready", .bool(needs == nil)), ("model", .bool(found.state == .ready)), ("needs", needs.map(OrderedJSON.string) ?? .null),
+                    ("version", .string(ModelCatalogue.wordSounds.revision)), ("modelFolder", .string(found.folder.path)), ("licence", .string(ModelCatalogue.wordSounds.licence))]
         case .separation:
             let runtime = await onnxVersion() != nil, found = store.status(ModelCatalogue.separation), model = found.state == .ready
             // Demucs, the quicker choice, is still made of Python packages.
@@ -247,6 +276,11 @@ actor ModelComponents {
                 try await install(ModelCatalogue.phonemes, job, "Downloading and verifying the 318 MB phoneme model")
             }
             try await installESpeak(job)
+        case .soundTiming:
+            // Small, and of use as soon as the rest is there, so it does not wait for it.
+            if await isWhole(ModelCatalogue.wordSounds) { job.log("Sound timing model already installed") } else {
+                try await install(ModelCatalogue.wordSounds, job, "Downloading and verifying the sound timing model")
+            }
         case .separation:
             guard await onnxVersion() != nil else { throw StudioAPI.Failure.request("This build cannot separate voices. Supplied stems and the full mix work without it.") }
             try await install(ModelCatalogue.separation, job, "Downloading and verifying the 67 MB separation model")
@@ -266,7 +300,7 @@ actor ModelComponents {
     }
 
     private static func size(_ bytes: Int64) -> String {
-        bytes >= 1_000_000_000 ? String(format: "%.2f GB", Double(bytes) / 1e9) : "\(bytes / 1_000_000) MB"
+        bytes >= 1_000_000_000 ? String(format: "%.2f GB", Double(bytes) / 1e9) : bytes >= 10_000_000 ? "\(bytes / 1_000_000) MB" : String(format: "%.1f MB", Double(bytes) / 1e6)
     }
 
     // MARK: eSpeak NG, which stays a program of its own

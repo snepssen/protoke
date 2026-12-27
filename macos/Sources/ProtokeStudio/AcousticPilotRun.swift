@@ -47,13 +47,14 @@ enum AcousticPilotRun {
             let request = folder + "/native-word-priors.json", target = folder + "/" + PreparedSong.ownership
             try payload.write(to: URL(fileURLWithPath: request))
             var arguments = [audio, target, "--weights", spectral, "--ownership", ownership, "--words", request, "--espeak", espeak]
+            if let decision = seal.decision { arguments += ["--decision", decision.path] }
             if let voice, ProjectManifest.realPath(voice) != ProjectManifest.realPath(audio) { arguments += ["--voice", voice] }
             _ = try await HelperProcess(URL(fileURLWithPath: helper), arguments, environment: tools.environment, timeout: 180).run()
             let result = readTable(target), evidence = result["analysis"], sum = PyValue.str(try FileIdentity.known(audio))
             guard var projection = result["projection"]?.dictValue, let rate = projection["masterRate"], let clock = rate.number, let found = projection["words"]?.listValue,
                   evidence?["audioIdentity"] == sum, evidence?["schema"] == "protoke.e23.native-spectral/1", projection["schema"]?.string == AcousticQualification.projection,
                   projection["source"] == "fresh-native", result["cacheHit"] == .bool(false), projection["policy"]?.string == AcousticQualification.policy, projection["audioSHA256"] == sum,
-                  projection["weightsSHA256"]?.string == identities["ownership"], projection["spectralWeightsSHA256"]?.string == identities["spectral"],
+                  projection["weightsSHA256"]?.string == identities["ownership"], projection["spectralWeightsSHA256"]?.string == identities["spectral"], projection["decisionSHA256"]?.string == identities["decision"],
                   evidence?["laneIdentity"]?.string == (try FileIdentity.known(voice ?? audio)), projection["wordInputSHA256"]?.string == FileIdentity.sha256(of: payload),
                   evidence?["rate"] == rate, let samples = projection["masterSamples"], evidence?["sampleCount"] == samples,
                   let lane = evidence?["lane"], let input = projection["inputRate"], let occurrences = projection["occurrenceCount"] else {

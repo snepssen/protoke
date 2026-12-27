@@ -69,6 +69,7 @@ public final class NativeBackend: StudioBackend {
         var context = StudioContext(defaults: (try? catalogue["defaults"].map { try PyValue($0) })??.dictValue ?? PyDict(), face: { _ in .none }, clean: { $0 }, motion: { _ in 1 },
                                     cache: environment.cache.path, ffmpeg: nil)
         context.pilotAvailable = environment.tool("PROTOKE_E23_CLI") != nil
+        context.wordSoundsAvailable = environment.wordSoundsModel != nil
         let service = [environment.python, environment.packages].compactMap { $0 }
         return SongQueue.isComplete(request, context, canRecognise: components.canRecognise,
                                     separation: (here: components.canSeparate, service: service.contains { $0.has("audio_separator") || $0.has("demucs") }))
@@ -135,6 +136,7 @@ public final class NativeBackend: StudioBackend {
             context: { [weak self] in
                 var context = await environment.songContext(catalogue: catalogue, faces: faces, reports: reports)
                 context.pilotAvailable = environment.tool("PROTOKE_E23_CLI") != nil
+                context.wordSoundsAvailable = environment.wordSoundsModel != nil
                 if let probe = await self?.rendering() {
                     let isMetal = probe["backend"]?.text == "metal"
                     if probe["ready"]?.flag != true { context.rendererProblem = probe["problem"]?.text ?? "The native renderer is unavailable." }
@@ -269,7 +271,7 @@ public final class NativeBackend: StudioBackend {
         return .object((catalogue["defaults"]?.fields ?? []) + (catalogue["options"]?.fields ?? []) + own + [
             ("faceExpressions", await faces.catalogue()), ("engines", .array(await engines())), ("separators", .array(separators())),
             ("acousticPilotAvailable", .bool(pilot != nil)), ("ffmpeg", .bool(await reports.findFFmpeg() != nil)),
-        ])
+        ] + soundTiming())
     }
 
     private var pilot: URL? { environment.tool("PROTOKE_E23_CLI") }
@@ -360,7 +362,8 @@ public final class NativeBackend: StudioBackend {
         let music = state == "ready" ? await components.modelState(ModelCatalogue.musicLyrics) : state
         let phonemes = state != "ready" ? state : environment.which("espeak-ng") == nil ? "runtime-absent" : await components.modelState(ModelCatalogue.phonemes)
         return .object([("onnxRuntime", version.map(OrderedJSON.string) ?? .null), ("qualifiedRuntime", runtime?["qualified"] ?? .null),
-                        ("music", .string(music)), ("phonemes", .string(phonemes)), ("pilot", .string(pilotState()))])
+                        ("music", .string(music)), ("phonemes", .string(phonemes)), ("pilot", .string(pilotState()))]
+                       + (environment.wordSoundsModel == nil ? [] : [("sounds", .string(phonemes))]))
     }
 
     /// `acoustic_pilot.capability()`.
@@ -383,6 +386,13 @@ public final class NativeBackend: StudioBackend {
         if let metal = environment.tool("PROTOKE_RENDER_CLI") { return await probe(metal, "metal") }
         if let portable = environment.tool("PROTOKE_PORTABLE_RENDER") { return await probe(portable, "webgpu") }
         return .object([("ready", .bool(false)), ("backend", .string("compatibility")), ("problem", .string("A native compositor is unavailable on this system."))])
+    }
+
+    /// The switch for experimental sound timing: absent, ready, or with what it still needs.
+    private func soundTiming() -> [(String, OrderedJSON)] {
+        guard components.offersSoundTiming else { return [] }
+        let needs = components.soundTimingNeeds()
+        return [("wordSoundsAvailable", .bool(needs == nil))] + (needs.map { [("wordSoundsNeeds", .string($0))] } ?? [])
     }
 
     // MARK: Components and caches
@@ -518,7 +528,7 @@ public final class NativeBackend: StudioBackend {
     private func application() -> OrderedJSON {
         let info = resources.flatMap { try? OrderedJSON.parse(Data(contentsOf: $0.appendingPathComponent("build-info.json"))) }
         let version = SupportSession.version(info?["version"]?.text), variant = SupportSession.tag(info?["variant"]), commit = info?["commit"]?.text ?? ""
-        return .object([("name", .string("Protoke")), ("version", version == .null ? .string("0.2.0") : version),
+        return .object([("name", .string("Protoke")), ("version", version == .null ? .string("2.0.0") : version),
                         ("variant", variant == .null ? .string("source") : variant),
                         ("commit", commit.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil ? .string(commit) : .null)])
     }

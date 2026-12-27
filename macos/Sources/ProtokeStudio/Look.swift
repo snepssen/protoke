@@ -40,6 +40,7 @@ public struct StudioContext: @unchecked Sendable {
     public var finder: String?
     /// Whether this installation has the qualified acoustic pilot.
     public var pilotAvailable = false
+    public var wordSoundsAvailable = false
 
     public init(defaults: PyDict, face: @escaping (String) -> PyValue, clean: @escaping (PyValue) -> PyValue, motion: @escaping (String) -> Double,
                 cache: String, ffmpeg: String?, rendererProblem: String? = nil) {

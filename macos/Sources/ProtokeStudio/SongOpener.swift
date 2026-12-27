@@ -159,8 +159,11 @@ enum SongOpener {
         catch let problem as PreparedState.Unsupported { throw again(problem.localizedDescription) }
         let before = song.sections["analysis"]!
         guard analysisKeys.allSatisfy({ (settings[$0] ?? PyValue.none) == (before[$0] ?? PyValue.none) }) else { throw again("What to analyse has changed since this project was prepared.") }
-        if request["experimentalAcousticPilot"] == .bool(true), context.pilotAvailable, song.section("acoustic", "pilot") == nil, !settings.flag("lyricFree") {
+        if request["experimentalAcousticPilot"] == .bool(true), context.pilotAvailable, song.section("acoustic", "pilot").map({ $0["method"]?.string == WordSoundsRun.method }) ?? true, !settings.flag("lyricFree") {
             throw again("This project was prepared without the acoustic pilot.")
+        }
+        if request["experimentalWordSounds"] == .bool(true), context.wordSoundsAvailable, song.section("acoustic", "pilot")?["method"]?.string != WordSoundsRun.method, !settings.flag("lyricFree") {
+            throw again("This project was prepared without experimental sound timing.")
         }
         return (song, settings, project)
     }

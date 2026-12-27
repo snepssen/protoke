@@ -13,6 +13,16 @@ The app validates an adjacent timed transcript or stem against the song clock. A
 
 On Apple silicon, compatible Parakeet MLX versions process long recordings in overlapping one-minute sections to bound memory use and keep word times on the original clock. [Parakeet MLX chunking](https://github.com/senstella/parakeet-mlx#python-api-quick-start)
 
+## Sound timing inside words (experimental, Mac)
+
+**Sound timing** highlights syllables and sounds inside a word where they are heard clearly. It is off by default and never moves a word: other words are highlighted whole, as before.
+
+1. In **Settings**, set up **Sound timing (experimental)**. It also needs **Acoustic recognition** and eSpeak NG; Settings and Media say what is missing. Its model is not published yet, so the row appears only in builds that have been given a source for it.
+2. In **Media**, under Analysis, turn on **Experimental sound timing**, then prepare the song.
+3. In **Sync**, choose under **Highlighting**: Word, Syllable, Sound group or Automatic adaptive.
+
+A word stays whole when its sounds are unclear, when a part would be too short to see, when you have timed it by hand, or when the song could not be analysed. Removing the model does not change songs you have saved. Pronunciations are read as English.
+
 ## Presentation
 
 In Sync, **Highlight** can follow the adaptive choice or use a fixed phrase, word, syllable or progressive mode. Adaptive mode selects readable phrases for dense bursts, supported syllables for ordinary singing and progressive graphemes for supported sustained sounds. Short or unsupported syllables fall back to word highlighting. The visor can use supported phones on their measured clock. Vocal activity can animate the visor in gaps without assigning extra lyric text.

@@ -183,6 +183,18 @@ def read_projection(path, audio_identity, rate, source_samples):
     return data
 
 
+SOUND_TIMING = "protoke.word-sounds.projection/2"
+
+
+def kept(parts, end, rate, mode):
+    """Sound timing's parts in a word that now ends sooner. A last part too short to see joins the one before it."""
+    parts, least = list(parts), 4 / 60 if mode == "adaptive" else .034
+    while len(parts) > 1 and (end - parts[-1]["startSample"]) / rate < least:
+        last = parts.pop()
+        parts[-1] = dict(parts[-1], text=parts[-1]["text"] + last["text"], endSample=last["endSample"])
+    return parts if len(parts) > 1 else []
+
+
 def shown(projection, words, display):
     """The projection for the words as displayed.
 
@@ -192,7 +204,7 @@ def shown(projection, words, display):
     """
     if not projection or words is display:
         return projection
-    rate = projection["masterRate"]
+    rate, timed = projection["masterRate"], projection.get("schema") == SOUND_TIMING
     changed = {}
     for word, visible in zip(words, display):
         if visible is not word:
@@ -208,7 +220,7 @@ def shown(projection, words, display):
         if start != entry["startSample"] or visible.get("timing_reliable", True) is not True:
             continue
         modes = {mode: [dict(part, endSample=min(part["endSample"], end)) for part in parts]
-                 for mode, parts in entry["presentation"].items()
+                 for mode, parts in ((mode, kept(parts, end, rate, mode) if timed else parts) for mode, parts in entry["presentation"].items())
                  if parts and all(part["startSample"] < end for part in parts)}
         entries.append(dict(entry, endSample=end, presentation=modes))
     return dict(projection, words=entries)
@@ -267,7 +279,8 @@ def project(words, lines, snapshot, mode):
             continue
         # Resolve at the local word. A weak spelling mapping leaves the ordinary
         # word or an already approved syllable path in place for this word only.
-        order = ("adaptive","sound","syllable") if mode == "adaptive" else (
+        settled = snapshot.get("schema") == SOUND_TIMING  # its adaptive choice is final
+        order = ("adaptive",) if mode == "adaptive" and settled else ("adaptive","sound","syllable") if mode == "adaptive" else (
                  ("sound","syllable") if mode == "sound" else ("syllable",))
         for candidate in order:
             spans = modes.get(candidate)

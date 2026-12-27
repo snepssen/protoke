@@ -5,7 +5,7 @@ import ProtokeDirector
 /// report of a stage counts. Details never hold paths, lyrics or raw errors.
 struct StageRecords {
     static let titles = [("vocals", "Vocal source"), ("recognition", "Speech recognition"), ("music", "Music-aware timing and vocal events"),
-                         ("phonemes", "Sounds inside words"), ("pilot", "Experimental acoustic pilot")]
+                         ("phonemes", "Sounds inside words"), ("pilot", "Experimental acoustic pilot"), ("sounds", "Experimental sound timing")]
     private var records: [String: PyDict] = [:]
 
     mutating func report(_ stage: String, _ status: String, _ detail: String = "", _ facts: [(String, PyValue)] = []) {

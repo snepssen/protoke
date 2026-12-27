@@ -32,9 +32,12 @@ public struct PinnedModel: Sendable, Identifiable, Equatable {
     public let address: String?
     /// Also used from `models` itself, where Protoke's Python packages keep theirs.
     public let isShared: Bool
+    /// For a model that has no public address yet: an environment variable naming an
+    /// https or local address that holds its files.
+    public let staging: String?
 
     public init(id: String, title: String, repository: String, revision: String, licence: String,
-                override: String? = nil, address: String? = nil, isShared: Bool = false, files: [File]) {
+                override: String? = nil, address: String? = nil, isShared: Bool = false, staging: String? = nil, files: [File]) {
         self.id = id
         self.title = title
         self.repository = repository
@@ -44,6 +47,7 @@ public struct PinnedModel: Sendable, Identifiable, Equatable {
         self.files = files
         self.address = address
         self.isShared = isShared
+        self.staging = staging
     }
 
     public var bytes: Int64 { files.reduce(0) { $0 + $1.size } }
@@ -81,13 +85,27 @@ public enum ModelCatalogue {
             .init("aligner-int8.onnx", 587_455_736, "5bb8ae0e6ce301e366514c2210912d5454fd4e8433c76084d3932a1f1e481c20"),
         ])
 
-    /// Nobody has published a licence for these weights, so Protoke only ever downloads them when asked.
+    /// Ultimate Vocal Remover's developers let other apps use their models if they are credited (their README, read
+    /// 27 December 2026), but their catalogue states no licence for this one. So it is credited, only ever
+    /// downloaded from them when asked, and never passed on.
     public static let separation = PinnedModel(
         id: "voice-separation", title: "separation model", repository: "TRvlvr/model_repo",
-        revision: "all_public_uvr_models", licence: "None published", override: "PROTOKE_SEPARATION_MODEL_DIR",
+        revision: "all_public_uvr_models", licence: "Use with credit, no licence stated", override: "PROTOKE_SEPARATION_MODEL_DIR",
         address: "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models", isShared: true, files: [
             .init("UVR-MDX-NET-Inst_HQ_3.onnx", 66_759_214, "317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc"),
         ])
 
-    public static let all = [speechMLX, speechONNX, phonemes, musicLyrics, separation]
+    /// Experimental timing inside words. Not published yet, so it installs only from an address someone names.
+    /// Made by `research/e50/package50.py`; the credits travel with the weights.
+    public static let wordSounds = PinnedModel(
+        id: "word-sounds", title: "sound timing model", repository: "word-sounds",
+        revision: "1.0.0", licence: "MIT, with credits", override: "PROTOKE_WORD_SOUNDS_DIR", staging: "PROTOKE_WORD_SOUNDS_SOURCE", files: [
+            .init("word-sounds.json", 831_817, "b64f6fb56738497ed3312554f076452e201e72d9219debe9b049d7e45bd3ec5e"),
+            .init("manifest.json", 2_888, "c77a2f377aa15c8fff8278ada1d59fab45b45d757c581e24d851fb0ffe06bdd4"),
+            .init("NOTICE.txt", 1_346, "0cd082d521f8f6fec86c416b7d6a44f59c3a20806b014aae75ebffe189d0d522"),
+            .init("CC-BY-4.0.txt", 18_650, "7e7170e3cebf88a9f60c7b8421418323c09304da1af4d5e90f4da1dc1c8a2661"),
+            .init("CC0-1.0.txt", 7_048, "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"),
+        ])
+
+    public static let all = [speechMLX, speechONNX, phonemes, musicLyrics, separation, wordSounds]
 }

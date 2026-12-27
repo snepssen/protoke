@@ -89,7 +89,9 @@ final class StudioModel {
         didSet { if playing { player.rate = playbackRate } }
     }
     var vocals = false
-    var experimentalAcousticPilot = false
+    // Two experimental ways to the same highlighting: choosing one lets go of the other.
+    var experimentalAcousticPilot = false { didSet { if experimentalAcousticPilot { experimentalWordSounds = false } } }
+    var experimentalWordSounds = false { didSet { if experimentalWordSounds { experimentalAcousticPilot = false } } }
     var playing = false
     var player = AVPlayer()
     var proof: AVPlayer?
@@ -291,7 +293,7 @@ final class StudioModel {
         guard let api else { return }
         await report {
             let fresh: StudioSettings = try await api.request("api/defaults")
-            defaults["engines"] = fresh["engines"]
+            for key in ["engines", "wordSoundsAvailable", "wordSoundsNeeds"] { defaults[key] = fresh[key] }
         }
     }
 
@@ -407,6 +409,9 @@ final class StudioModel {
             command["recognise"] = .bool(recognise)
             if recognise && experimentalAcousticPilot && defaults["acousticPilotAvailable"]?.flag == true {
                 command["experimentalAcousticPilot"] = .bool(true)
+            }
+            if recognise && experimentalWordSounds && defaults["wordSoundsAvailable"]?.flag == true {
+                command["experimentalWordSounds"] = .bool(true)
             }
             let response: JobID = try await api.request("api/studio/prepare", command)
             batchID = response.jobId

@@ -66,13 +66,20 @@ def locked(w):
     return w.get("manual") or w.get("manualUntimed") or w.get("timingStatus",w.get("status")) in LOCKS
 
 
+def mouth_parts(projection, entry):
+    """The finest division of a word: the mouth follows every sound that was found, also where the lyrics are not divided that far."""
+    shown = entry["presentation"]
+    finest = "sound" if projection.get("schema") == "protoke.word-sounds.projection/2" else "adaptive"
+    return shown.get(finest, shown.get("adaptive",[]))
+
+
 def articulation(words, projection=None):
     """Reuse lyric and measured-phone visemes, selecting only nearby qualified cuts."""
     observed = {}
     if projection:
         rate = projection["masterRate"]
         for entry in projection["words"]:
-            cuts = [p["startSample"]/rate for p in entry["presentation"].get("adaptive",[])[1:]]
+            cuts = [p["startSample"]/rate for p in mouth_parts(projection,entry)[1:]]
             observed[(entry["text"],entry["startSample"],entry["endSample"])] = cuts
     result = []
     for word in words:

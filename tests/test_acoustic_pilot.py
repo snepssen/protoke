@@ -91,6 +91,17 @@ class AcousticPilotTests(unittest.TestCase):
         self.assertFalse(face.get("karaokeUnits"))
         self.assertEqual((face["start"], face["end"]), (2.0, 2.3))
 
+    def test_sound_timing_joins_a_last_part_that_became_too_short(self):
+        self.snapshot["schema"] = acoustic_pilot.SOUND_TIMING
+        short = lambda end: self.shown(dict(text="it", start=end, end=2.7))[0].get("karaokeUnits") or []
+        self.assertEqual([p["active"] for p in short(2.4)], ["f", "a", "ce"])                    # 50 ms can be seen
+        self.assertEqual([p["active"] for p in short(2.37)], ["f", "ace"])                       # 20 ms cannot
+        self.assertAlmostEqual(short(2.37)[-1]["end"], 2.37)
+        parts = self.snapshot["words"][0]["presentation"]["sound"]
+        rate = self.snapshot["masterRate"]
+        self.assertEqual([p["text"] for p in acoustic_pilot.kept(parts, round(2.4 * rate), rate, "adaptive")], ["f", "ace"])       # and 50 ms cannot be read
+        self.assertEqual(acoustic_pilot.kept(parts, round(2.01 * rate), rate, "sound"), [])      # nothing left to divide
+
     def test_a_counter_line_keeps_its_own_evidence(self):
         self.snapshot["words"].append({"text": "hey", "startSample": 115200, "endSample": 129600, "presentation": {"sound": [
             {"text": "h", "startSample": 115200, "endSample": 120000, "startKind": "published-word"},

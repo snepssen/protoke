@@ -59,7 +59,7 @@ if [[ -n "${PROTOKE_ONNX_LIBRARY:-}" ]]; then
     cp "$native/Sources/COnnxRuntime/LICENSE" "$contents/Resources/Licenses/ONNX-Runtime-LICENSE.txt"
     codesign --force --sign - "$contents/Frameworks/libonnxruntime.dylib"
 fi
-# FFmpeg, FFprobe and libass from scripts/media_tools.py. Without them the app uses Homebrew's.
+# FFmpeg, FFprobe, libass and eSpeak NG from scripts/media_tools.py. Without them the app uses Homebrew's.
 # With them the app contains GPL software, which has conditions of its own when it is passed on.
 if [[ -n "${PROTOKE_MEDIA_TOOLS:-}" ]]; then
     mkdir -p "$contents/Frameworks" "$resources/Licenses"
@@ -67,6 +67,7 @@ if [[ -n "${PROTOKE_MEDIA_TOOLS:-}" ]]; then
     cp -R "$PROTOKE_MEDIA_TOOLS/Frameworks/Media" "$contents/Frameworks/Media"
     cp -R "$PROTOKE_MEDIA_TOOLS/Licenses/Media" "$resources/Licenses/Media"
     cp "$PROTOKE_MEDIA_TOOLS/media-tools.json" "$resources/media-tools.json"
+    cp -R "$PROTOKE_MEDIA_TOOLS/espeak-ng-data" "$resources/espeak-ng-data"
     chmod -R u+w "$resources/Licenses/Media"
 fi
 # Speech recognition on Apple silicon's GPU: the tool and MLX's compiled shaders.

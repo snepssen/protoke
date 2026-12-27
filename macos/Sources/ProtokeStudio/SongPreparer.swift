@@ -207,8 +207,19 @@ struct SongPreparer: Sendable {
             (pilot, projection) = (answer.pilot, answer.projection)
             log("Native acoustic pilot: \(answer.pilot.text("status")).")
         }
+        // Another way to the same display, for whoever asks for it. The pilot's answer comes first.
+        if request["experimentalWordSounds"] == .bool(true), pilot?["status"]?.string != "ready" {
+            if lyricFree { stages.report("sounds", StageStatus.notNeeded, "Lyrics are switched off for this song.") }
+            else {
+                advance("wordSounds", 0.97)
+                let published = try active?.resolved().words ?? transcript.map { try Transcript.load($0).words } ?? []
+                let answer = try await WordSoundsRun.run(audio, voice: voice, folder: folder, words: published, tools: tools, cache: context.cache, stages: &stages, advance: advance)
+                (pilot, projection) = (answer.pilot, answer.projection)
+                log("Experimental sound timing: \(answer.pilot.text("status")).")
+            }
+        }
         let rows = stages.rows.filter { tools.pilot != nil || $0["stage"] != "pilot" }
-        work += rows.filter { ["music", "phonemes", "pilot"].contains($0["stage"]?.string) && $0["status"]?.string == StageStatus.succeeded }.map { _ in "Acoustic analysis" }
+        work += rows.filter { ["music", "phonemes", "pilot", "sounds"].contains($0["stage"]?.string) && $0["status"]?.string == StageStatus.succeeded }.map { _ in "Acoustic analysis" }
         log(PreparedState.stageSummary(rows))
 
         // The document, in the order `prepared_song.write` keeps.
@@ -222,6 +233,7 @@ struct SongPreparer: Sendable {
         if let report = performance?["report"]?.string { saved?["report"] = path(report) }
         let output = settings["outputDir"]?.ifTruthy?.string ?? (audio as NSString).deletingLastPathComponent
         let ownership = pilot != nil && TrackDiscovery.isFile(folder + "/" + PreparedSong.ownership) ? PyValue.dict(PyDict([("$file", .str(PreparedSong.ownership))])) : .none
+        let timed = projection.truthy && pilot?["method"]?.string == WordSoundsRun.method ? [("sounds", PyValue.dict(PyDict([("$file", .str(WordSoundsRun.record))])))] : []
         let stems = project?.stems ?? []
         let document = PyDict([
             ("schema", .str(PreparedSong.schema)),
@@ -240,7 +252,7 @@ struct SongPreparer: Sendable {
                 ("observation", timeline(observation, observation?.lines)), ("source", timingSource.map(PyValue.str) ?? .none),
                 ("generated", timingSource.map { .bool($0 == "performance") } ?? .none), ("saved", saved.map(PyValue.dict) ?? .none),
             ]))),
-            ("acoustic", .dict(PyDict([("pilot", pilot.map(PyValue.dict) ?? .none), ("projection", projection), ("ownership", ownership), ("shared", shared.map(PyValue.dict) ?? .none)]))),
+            ("acoustic", .dict(PyDict([("pilot", pilot.map(PyValue.dict) ?? .none), ("projection", projection), ("ownership", ownership), ("shared", shared.map(PyValue.dict) ?? .none)] + timed))),
             ("music", .dict(PyDict([("evidence", .none), ("structure", structure ?? .none), ("analysis", .dict(analysis)), ("voiceWave", voiceWave),
                                     ("stems", stems.isEmpty ? .none : .list(stems.map { .dict($0.dictValue!.with(("path", path($0["path"]?.string)))) }))]))),
             ("direction", .dict(PyDict([("snapshot", .none), ("saved", path(project?.direction)), ("artwork", .none)]))),

@@ -51,6 +51,8 @@ public struct PreparationTools: Sendable {
     public var music = Analysis(), phonemes = Analysis()
     public var espeak: String?
     public var pilot: String?, pilotModels = ""
+    /// The model for experimental timing inside words, if there is one.
+    public var wordSounds: String?
     /// For the tools: where they find what belongs to them.
     public var environment: [String: String]?
     public init() {}

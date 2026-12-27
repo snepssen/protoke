@@ -141,3 +141,42 @@ Analysis. Settings shows what this computer can run.
 
 Speech recognition, the music-lyrics model, the phoneme model and separation also run on Linux, from the same Swift code and
 models. Evidence and limits: [E35 report](e35/REPORT.md). The acoustic pilot (E24) stays on macOS and out of every release.
+
+**E36, replacement weights.** Which parts may be released, and why, is in e36/LEDGER.md. `procedural-1` and `real-1` are research candidates only. `real-3` can be chosen on the research branch with `PROTOKE_ACOUSTIC_PROFILE=licensed`; it has its own decision file and seal, is off by default and is not released. It divides words better than the pilot on NUS singers and stays behind it on the songs. The helper can also write syllable-sized units (`--syllables`); they are good on licensed voices, do not help on the songs, and the app does not use them. `real-7a` is kept as a research profile for singing: ahead of `real-3` on the songs (65.6 / 62.3 against 61.4 / 57.5), but it splits more long notes and finds fewer repeats. The context judge of increment 8 is an experiment without a native version. Scores: e36/REPORT.md.
+
+## Private research after the packaged checks
+
+The packaged status above records its original build. E36 kept the original
+E24 pilot as a restricted comparator, qualified a separate optional Real-3 profile and retained
+Real-6 and Real-7a as research. The syllable experiment has a native path but no adoption.
+E37 compares separate acoustic endpoints, overlapping occurrence hypotheses
+and uncertain voiced candidates in Python. No application capability or qualified helper changed.
+
+E38 evaluates ownership of overlapping releases across retained endpoint
+alternatives, including bidirectional assignment, abstention and independent renewal evidence.
+
+E39 keeps every timing alternative and chooses neighbouring occurrences together. It recovers
+more constructed overlaps than E37 and E38 but fails its false-sound or breath gates. Nothing was adopted.
+
+E40 recovers voice and hiss as separate layers from constructed overlaps. It finds far more
+overlap edges than E37 against audible times, but failed two of five gates. Nothing was adopted.
+
+E41 gives those layers to E39's joint choice. The chosen settings gain too little and fail; a
+stronger one gains 15 points against audible times but costs speech precision and breath. Nothing was adopted.
+
+E43 and E44 line up a known word's sounds inside approximate word edges. On held-out licensed speech 83 % of
+syllable cuts fall within 30 ms, against 71 % for the phoneme aligner and 28 % for division by rule. E43 failed one display check
+by half a point; E44's confidence passes it. Word edges must not be moved with it.
+E47 put it in the Mac app.
+
+E45 cut its evidence to E9, the phoneme recogniser and the small E42 network; `real-3`, E37 and E40 together add under one point there.
+E46 tried performed pronunciations and repeats. Nothing was adopted.
+E47 runs it natively as **Experimental sound timing**: macOS only, off by default, on a local branch, model not published (an optional download since E50).
+Stage name `sounds`. It changes highlighting inside words, never word edges. Two of its parity limits were narrowly missed for a known
+reason. In a listening check of 100 chosen words from eight songs, 85 % (confident words) and 92 % (uncertain words) of its shown cuts
+were within 30 ms of the listener's mark for the same sound, against 63 % and 74 % for the phoneme aligner. One listener, not a blind test.
+E48 then confirmed it on 102 unseen speakers, scored once: 92.0 % of shown cuts within 50 ms on clean speech. Speech only. It cannot run together with the acoustic pilot.
+
+E49 taught a judgement of missing sounds and of each cut (NB Tale module 1, CC0). At as many right cuts as today, 64 % fewer wrong ones on 72 people. At its frozen limit 23 % fewer, but one more held vowel cut in one condition. No visible gain on 100 marked song words, and none where invented sounds replace the dictionary's usual mistakes. **Implemented in Swift, not adopted**; the pinned model file decides, and it is still E47's. Repeated word starts: tried, below the gate, undecided. Adopted: display rules in which sounds never cost a syllable and nothing is too short to see.
+
+E50 scored E47's engine once on Lem, one unseen singer with known sounds: 96.3 % of shown cuts within 50 ms, 68.0 % of possible cuts shown, 0.3 % of 1,143 held vowels cut. **Qualified for that use only**; songs, lyrics and other singers are not covered. The model left the app and became the optional `word-sounds` 1.0.0 in the model store: verified, removable, unpublished. Since E51 words that are not surely English stay whole, and the Mac app brings eSpeak NG.

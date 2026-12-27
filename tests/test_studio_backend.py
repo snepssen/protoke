@@ -94,7 +94,9 @@ class ReleaseTests(unittest.TestCase):
 
     def test_a_missing_inference_library_stops_the_release(self):
         with tempfile.TemporaryDirectory() as folder:
-            contents = self.contents(folder, "Frameworks/libonnxruntime.dylib")
+            with self.assertRaisesRegex(ValueError, "Helpers/espeak-ng.*PROTOKE_MEDIA_TOOLS"):
+                release.require_runtime(self.contents(folder, "Frameworks/libonnxruntime.dylib"), "macos-x64")
+            contents = self.contents(folder, *release.MEDIA_TOOLS)
             with self.assertRaisesRegex(ValueError, "PROTOKE_MLX_SWIFT"):
                 release.require_runtime(contents, "macos-arm64")
             with mock.patch.object(release, "run", return_value='{"found": true, "version": "1.24.2"}'):
@@ -105,8 +107,32 @@ class ReleaseTests(unittest.TestCase):
     def test_the_bundled_library_is_asked_not_the_one_it_was_built_from(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(release.os.environ, PROTOKE_ONNX_LIBRARY="/elsewhere"), \
                 mock.patch.object(release, "run", return_value='{"version": "1.24.2"}') as asked:
-            release.require_runtime(self.contents(folder, "Frameworks/libonnxruntime.dylib"), "macos-x64")
-        self.assertNotIn("PROTOKE_ONNX_LIBRARY", asked.call_args.kwargs["env"])
+            release.require_runtime(self.contents(folder, "Frameworks/libonnxruntime.dylib", *release.MEDIA_TOOLS), "macos-x64")
+        for call in asked.call_args_list:
+            self.assertNotIn("PROTOKE_ONNX_LIBRARY", call.kwargs["env"])
+
+    def test_a_program_that_needs_a_later_macos_stops_the_release(self):
+        with tempfile.TemporaryDirectory() as folder:
+            contents = self.contents(folder, "Helpers/ffmpeg")
+            for asked, late in (("14.0", False), ("13.3", False), ("26.0", True)):
+                def answer(program, *_, **__):
+                    return "14.0" if program == "plutil" else f"      cmd LC_BUILD_VERSION\n  cmdsize 32\n platform 1\n    minos {asked}\n      sdk 27.0\n"
+                with mock.patch.object(release, "run", side_effect=answer):
+                    if late:
+                        with self.assertRaisesRegex(ValueError, "ffmpeg \\(26.0\\)"):
+                            release.require_system(contents)
+                    else:
+                        release.require_system(contents)
+
+    def test_a_release_offers_the_source_of_its_gpl_programs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(ValueError, "media_tools.py sources"):
+                release.assemble(Path(folder), Path(folder) / "out", "v" + release.version(), Path(folder) / release.MEDIA_SOURCE.format(release.version()))
+            source = Path(folder) / release.MEDIA_SOURCE.format(release.version())
+            source.touch()
+            with self.assertRaisesRegex(ValueError, "LGPL"):
+                release.assemble(Path(folder), Path(folder) / "out", "v" + release.version(), source)
+            self.assertFalse((Path(folder) / "out").exists())
 
     def test_any_other_helper_is_not_released_as_qualified(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -119,7 +145,7 @@ class ReleaseTests(unittest.TestCase):
 
     def test_an_archive_must_hold_the_helper_that_was_qualified(self):
         root = "Protoke/Protoke.app/Contents/"
-        entries = {root + "Frameworks/libonnxruntime.dylib", root + "MacOS/protokepilot"}
+        entries = {root + "Frameworks/libonnxruntime.dylib", root + "MacOS/protokepilot", *(root + name for name in release.MEDIA_TOOLS)}
         archive = mock.Mock(read=lambda name: b"helper")
         good = hashlib.sha256(b"helper").hexdigest()
         release.verify_mac(archive, entries, {"acousticPilot": {"status": "qualified", "helperSHA256": good}}, "macos-x64")

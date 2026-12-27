@@ -199,6 +199,20 @@ enum Presentation {
         }
     }
 
+    static let soundTiming = "protoke.word-sounds.projection/2"
+
+    /// Sound timing's parts in a word that now ends sooner. A last part too short to see joins the one before it.
+    private static func kept(_ parts: [PyValue], until end: Int, rate: Double, mode: String) -> [PyValue] {
+        var parts = parts
+        let least = mode == "adaptive" ? 4.0 / 60 : 0.034
+        while parts.count > 1, let last = parts.last?.dictValue, let start = last["startSample"]?.integer, Double(end - start) / rate < least {
+            parts.removeLast()
+            guard let before = parts.last?.dictValue, let text = before["text"]?.string, let more = last["text"]?.string else { return [] }
+            parts[parts.count - 1] = .dict(before.with(("text", .str(text + more)), ("endSample", last["endSample"] ?? .none)))
+        }
+        return parts.count > 1 ? parts : []
+    }
+
     /// The projection for the words as displayed. Ownership was decided on the published words,
     /// whose ends may reach into the next word. A word that loses a whole unit has no sub-word highlight.
     static func shown(_ projection: PyDict?, published: [Word], displayed: [Word]?) -> PyDict? {
@@ -207,6 +221,7 @@ enum Presentation {
         for (word, visible) in zip(published, displayed) where word != visible {
             if let key = Key(word, rate: rate) { changed[key] = visible }
         }
+        let timed = projection["schema"]?.string == soundTiming
         var entries: [PyValue] = []
         for item in projection["words"]?.listValue ?? [] {
             guard let entry = item.dictValue, let text = entry["text"]?.string, let from = entry["startSample"]?.integer, let to = entry["endSample"]?.integer,
@@ -215,7 +230,7 @@ enum Presentation {
             guard start == from, visible["timing_reliable"]?.truth ?? true == true else { continue }
             var modes = PyDict()
             for key in entry["presentation"]?.dictValue?.keys ?? [] {
-                let parts = entry["presentation"]![key]!.listValue ?? []
+                let whole = entry["presentation"]![key]!.listValue ?? [], parts = timed ? kept(whole, until: end, rate: rate, mode: key) : whole
                 guard !parts.isEmpty, parts.allSatisfy({ ($0["startSample"]?.integer ?? .max) < end }) else { continue }
                 modes[key] = .list(parts.map { part in .dict(part.dictValue!.with(("endSample", .int(min(part["endSample"]?.integer ?? end, end))))) })
             }
@@ -241,7 +256,9 @@ enum Presentation {
         }
         // Resolve at the local word. A weak spelling mapping leaves the ordinary word
         // or an already approved syllable path in place for this word only.
-        let order = mode == "adaptive" ? ["adaptive", "sound", "syllable"] : mode == "sound" ? ["sound", "syllable"] : ["syllable"]
+        // Sound timing says itself where nothing finer is worth showing, so its adaptive choice is final.
+        let settled = snapshot["schema"]?.string == soundTiming
+        let order = mode == "adaptive" ? (settled ? ["adaptive"] : ["adaptive", "sound", "syllable"]) : mode == "sound" ? ["sound", "syllable"] : ["syllable"]
         return words.indices.map { i in
             let word = words[i]
             guard let key = keys[i], let entry = rows[key], !duplicates.contains(key), counts[key] == 1, !word.manual, !word.flag("manualUntimed"),

@@ -17,17 +17,39 @@ in Python, run on all three as well.
 | Studio | Status |
 | --- | --- |
 | macOS 14 or later | The most tested one, on Apple silicon |
-| Linux | Tested in virtual machines, on Intel/AMD and ARM. Not yet tried on a physical graphics card |
-| Windows | Opens, edits, previews and exports projects on a hosted Windows machine with software graphics. Nobody has used its window by hand yet |
+| Linux (preview) | Tested in virtual machines, on Intel/AMD and ARM. Not yet tried on a physical graphics card |
+| Windows (preview) | Opens, edits, previews and exports projects on a hosted Windows machine with software graphics. Nobody has used its window by hand yet |
 
 [What works where](research/e35/PARITY.md) · [Musical automation](docs/musical-automation.md) ·
 [Rendering on Mac](docs/native-rendering.md) · [Rendering on Windows and Linux](docs/portable-rendering.md)
 
 [Explore the studio workflow and screenshots](https://snepssen.github.io/protoke/#app).
 
-[Build from source or prepare a release](docs/build-and-release.md) · [Published downloads](https://github.com/snepssen/protoke/releases)
+## Install
 
-## Requirements
+On macOS and Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/snepssen/protoke/main/install.sh | sh
+```
+
+[The script](install.sh) downloads the newest release, checks it against the
+published checksums and puts Protoke in Applications, or in your home folder on
+Linux. It never asks for a password. On a Mac it also removes the download mark:
+Protoke is signed ad hoc and not notarised by Apple yet, so macOS would refuse to
+open it otherwise. If you would rather do that yourself, download the ZIP and
+allow Protoke under System Settings, Privacy & Security.
+
+On Windows, download the ZIP from [Releases](https://github.com/snepssen/protoke/releases),
+extract all of it and run `Run-Protoke.cmd`. It is not signed, so Windows may warn
+you. It needs FFmpeg: `winget install Gyan.FFmpeg`.
+
+The Mac app brings FFmpeg and eSpeak NG. On Linux the script names what is still
+missing. Speech models are downloaded from **Settings**, after you confirm.
+
+[Build from source or prepare a release](docs/build-and-release.md)
+
+## Requirements to build it, or for the browser studio
 
 - Python 3.10 or newer, for the browser studio, the command-line renderer and the build scripts.
   The desktop studios do not use it

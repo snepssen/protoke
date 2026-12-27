@@ -5,7 +5,10 @@ in, where no other program can use it, so the package brings its own beside
 protoke-render.exe. The licence texts of all parts are collected too.
 
     pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-libass
-    python scripts/windows_libass.py EMPTY_FOLDER [--msys C:\\msys64]
+    python scripts/windows_libass.py EMPTY_FOLDER [--msys C:\\msys64] [--sources FILE.tar]
+
+Some parts are under the GPL or LGPL. FILE.tar gets their complete source, as
+MSYS2 publishes it for exactly these builds. Publish it beside the package.
 """
 import argparse
 import json
@@ -13,9 +16,13 @@ from pathlib import Path
 import shutil
 import struct
 import subprocess
+import tarfile
+import tempfile
+import urllib.request
 
 LIBRARY = "libass-9.dll"
 PACKAGE = "mingw-w64-ucrt-x86_64-"
+SOURCES = "https://repo.msys2.org/mingw/sources/"
 #: What a package leaves out: MSYS2's libass has no licence file.
 OWN = {"libass": Path(__file__).resolve().parents[1] / "release/LIBASS-LICENSE.txt"}
 
@@ -49,10 +56,38 @@ def imports(path):
     return found
 
 
+def described(text):
+    """What pacman's record of an installed package says: its name, version, base and licences."""
+    fields = {}
+    for block in text.strip().split("\n\n"):
+        name, *lines = block.splitlines()
+        fields[name.strip("%").lower()] = lines
+    # MSYS2 marks standard names with a prefix.
+    licence = " AND ".join(line.removeprefix("spdx:") for line in fields.get("license", []))
+    return {"name": fields["name"][0], "version": fields["version"][0], "base": fields.get("base", fields["name"])[0], "licence": licence}
+
+
+def source_names(parts):
+    """The source archives of every part whose licence asks for them."""
+    return sorted({f"{part['base']}-{part['version'].replace(':', '~')}.src.tar.zst" for part in parts.values()
+                   if "GPL" in part["licence"] or "MPL" in part["licence"]})
+
+
+def pack_sources(target, names):
+    with tempfile.TemporaryDirectory() as work, tarfile.open(target, "w") as archive:
+        for name in names:
+            place = Path(work) / name
+            with urllib.request.urlopen(SOURCES + name, timeout=60) as answer, place.open("wb") as file:
+                shutil.copyfileobj(answer, file)
+            archive.add(place, arcname=f"{Path(target).stem}/{name}")
+            place.unlink()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folder", type=Path)
     parser.add_argument("--msys", type=Path, default=Path("C:/msys64"))
+    parser.add_argument("--sources", type=Path, metavar="FILE.tar")
     options = parser.parse_args()
     programs, licences = options.msys / "ucrt64/bin", options.msys / "ucrt64/share/licenses"
     options.folder.mkdir(parents=True, exist_ok=True)
@@ -66,11 +101,17 @@ def main():
         copied[name] = here[name]
         shutil.copyfile(here[name], options.folder / here[name].name)
         waiting += imports(here[name])
+    records = [described((folder / "desc").read_text(encoding="utf-8")) for folder in (options.msys / "var/lib/pacman/local").iterdir()
+               if folder.name.startswith(PACKAGE)]
+    records = {record["name"].removeprefix(PACKAGE): record for record in records}
     parts = {}
     for library in copied.values():
         owner = subprocess.run([options.msys / "usr/bin/pacman.exe", "-Qo", f"/ucrt64/bin/{library.name}"],
                                capture_output=True, text=True, check=True).stdout.split()
-        parts[owner[-2].removeprefix(PACKAGE)] = owner[-1]
+        part = owner[-2].removeprefix(PACKAGE)
+        parts[part] = {key: records[part][key] for key in ("version", "licence", "base")}
+        if parts[part]["version"] != owner[-1] or not parts[part]["licence"]:
+            raise SystemExit(f"MSYS2's record of {part} is not clear.")
     missing = []
     for part in sorted(parts):
         texts = [p for p in (licences / part).rglob("*") if p.is_file()] if (licences / part).is_dir() else []
@@ -83,11 +124,16 @@ def main():
             shutil.copyfile(OWN[part], options.folder / "Licenses" / part / "COPYING")
         elif not texts:
             missing.append(part)
-    (options.folder / "libass.json").write_text(json.dumps({"parts": dict(sorted(parts.items())), "withoutLicenceText": missing}, indent=1) + "\n",
+    (options.folder / "libass.json").write_text(json.dumps({"parts": dict(sorted(parts.items())), "sources": source_names(parts), "withoutLicenceText": missing}, indent=1) + "\n",
                                                 encoding="utf-8")
-    print(f"{len(copied)} libraries from {len(parts)} parts: " + ", ".join(f"{part} {number}" for part, number in sorted(parts.items())))
+    print(f"{len(copied)} libraries from {len(parts)} parts:")
+    for part, about in sorted(parts.items()):
+        print(f"  {part} {about['version']}: {about['licence']}")
     if missing:
         raise SystemExit("No licence text for: " + ", ".join(missing))
+    if options.sources:
+        pack_sources(options.sources, source_names(parts))
+        print(f"{options.sources.name}: " + ", ".join(source_names(parts)))
 
 
 if __name__ == "__main__":

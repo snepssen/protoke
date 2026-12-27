@@ -243,6 +243,7 @@ public struct Track: Decodable, Sendable {
         public let detail: String?
         public let observations: Int?
         public let protectedProjection: Bool?
+        public let method: String?
     }
 
     public let words: [LyricWord]

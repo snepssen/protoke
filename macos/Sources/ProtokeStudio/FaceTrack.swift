@@ -228,6 +228,8 @@ final class FaceTrack {
         }
         let projection = pilot ? Presentation.shown(song.section("acoustic", "projection")?.dictValue, published: published.words, displayed: displayed) : nil
         let staged = scenes.first?["character"]?.truthy == true
+        // The mouth follows every sound that was found, also where the lyrics are not divided that far.
+        let finest = projection?["schema"]?.string == Presentation.soundTiming ? "sound" : "adaptive"
         return PyDict([
             ("duration", .float(song.duration)), ("sampleRate", rate), ("words", .list(words.map(Self.word))),
             ("controls", .dict(PyDict(["expression", "head", "rhythm", "glow", "articulation", "eyes", "brightnessMin", "brightnessMax", "reduceMotion", "reduceFlashing",
@@ -236,7 +238,7 @@ final class FaceTrack {
             ("motion", .float(Look.fraction(settings["faceMotion"], 1, 0, 2))), ("vocalMouth", .bool(settings["faceVocals"]?.truthy ?? true)),
             ("tempo", .dict(PyDict([("bpm", .float(Look.fraction(tempo.bpm.map(PyValue.float), 100, 40, 240))), ("phase", .float(tempo.phase)), ("confidence", .float(tempo.confidence))]))),
             ("projection", projection.map { row in .dict(PyDict([("rate", row["masterRate"]!), ("words", .list(row["words"]!.listValue!.map { entry in
-                let parts = entry["presentation"]?["adaptive"]?.listValue ?? []
+                let parts = (entry["presentation"]?[finest] ?? entry["presentation"]?["adaptive"])?.listValue ?? []
                 return .dict(PyDict([("text", entry["text"]!), ("start", entry["startSample"]!), ("end", entry["endSample"]!), ("cuts", .list(parts.dropFirst().map { $0["startSample"]! }))]))
             }))])) } ?? .none),
             ("scenes", staged ? .list(scenes.map { scene in .dict(PyDict([("start", scene["start"]!)] + ["movement", "gaze", "light"].map { ($0, scene["character"]![$0]!) })) }) : .none),

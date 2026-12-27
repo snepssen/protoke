@@ -40,6 +40,12 @@ class WindowsLibraries(unittest.TestCase):
             with self.assertRaises(ValueError):
                 windows_libass.imports(path)
 
+    def test_a_copyleft_part_is_named_with_its_source(self):
+        record = "%NAME%\nmingw-w64-ucrt-x86_64-gettext-runtime\n\n%VERSION%\n0.26-2\n\n%BASE%\nmingw-w64-gettext\n\n%LICENSE%\nspdx:LGPL-2.1-or-later\n\n"
+        parts = {"gettext-runtime": windows_libass.described(record), "zlib": {"base": "mingw-w64-zlib", "version": "1.3-1", "licence": "Zlib"}}
+        self.assertEqual(parts["gettext-runtime"]["licence"], "LGPL-2.1-or-later")
+        self.assertEqual(windows_libass.source_names(parts), ["mingw-w64-gettext-0.26-2.src.tar.zst"])
+
 
 if __name__ == "__main__":
     unittest.main()

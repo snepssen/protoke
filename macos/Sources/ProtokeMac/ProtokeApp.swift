@@ -8,8 +8,14 @@ struct ProtokeApp: App {
     @NSApplicationDelegateAdaptor(StudioDelegate.self) private var delegate
     @State private var studio = StudioModel()
 
+    init() {
+        // Windows saved by an earlier version, which could have many, could leave this one without any.
+        UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
+    }
+
     var body: some Scene {
-        WindowGroup {
+        // One song, one window: a group would add a tab for every file opened from Finder.
+        Window("Protoke", id: "studio") {
             StudioWindow(studio: studio)
                 .onAppear {
                     delegate.studio = studio

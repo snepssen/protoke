@@ -28,6 +28,8 @@ struct ProtokeAlign {
     protokealign runtime
     protokealign recognise --project FILE --audio FILE --model FILE --onnx-vocab FILE --espeak FILE --output FILE
                             [--stem FILE] [--cache DIRECTORY]
+    protokealign sounds --audio FILE [--stem FILE] --words FILE --sounds-model FILE --model FILE --onnx-vocab FILE
+                         --espeak FILE [--language CODE] [--cache DIRECTORY] --output FILE     (macOS, experimental)
     protokealign features --audio FILE [--stem FILE] [--start SECONDS] [--duration SECONDS] [--output FILE]
     protokealign refine --report FILE --audio FILE [--stem FILE] [--stem-offset SECONDS]
                         [--policy legacy|onset|offset|selective|adaptive|articulation] --output FILE
@@ -60,6 +62,7 @@ struct ProtokeAlign {
                                                      "displacement", "repeat-search", "missing-suggestions"]
         case "infer": values = inferenceOptions + ["output"]
         case "recognise": values = inferenceOptions + ["project", "espeak", "output"]
+        case "sounds": values = inferenceOptions + ["words", "sounds-model", "espeak", "language", "output"]
         case "digest": values = ["model"]
         case "features": values = ["audio", "stem", "start", "duration", "output"]
         case "refine": values = ["report", "audio", "stem", "stem-offset", "policy", "output"]
@@ -81,6 +84,21 @@ struct ProtokeAlign {
             try write(report, to: options.required("output"))
             return
         }
+        #if canImport(Accelerate)
+        if command == "sounds" {
+            let file = try options.required("sounds-model"), sounds = try WordSounds(model: file)
+            guard options["stem-offset"] == nil else { throw PhoneticError.invalid("The stem must start with the song.") }
+            log("stage:articulation")
+            let heard = try await infer(options) { log("progress:\($0)") }
+            log("stage:sounds")
+            let input = AcousticInput(audio: try options.required("audio"), vocalStem: options.url("stem"))
+            try write(sounds.analyse(input, wordFile: options.required("words"), language: options["language"] ?? "en-us",
+                                     espeak: options.required("espeak"), model: file, phonemes: heard.evidence), to: options.required("output"))
+            return
+        }
+        #else
+        if command == "sounds" { throw PhoneticError.invalid("Sound timing inside words needs macOS.") }
+        #endif
         if command == "infer" {
             let output = try options.required("output")
             let result = try await infer(options)

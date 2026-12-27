@@ -36,8 +36,11 @@ struct PilotOccurrences {
     let openStarts: [Int]
     let openReleases: [Int]
     let restartSamples: [Int]
+    /// Start and end scores per frame. Never published.
+    var learned: [[Float]] = []
 
-    static func analyse(_ f: PilotOccurrenceFeatures, model: PilotOwnershipModels, chunk: Int) throws -> Self {
+    static func analyse(_ f: PilotOccurrenceFeatures, model: PilotOwnershipModels, chunk: Int,
+                        decision: PilotDecision = .qualified) throws -> Self {
         let n = f.frames, rate = Double(f.rate), step = f.step
         let coherence = try model.state.predict(f.stateInput(),frames:n,chunk:chunk)
         let mix = [0.24,0.40,0.24,0.09,0.03]
@@ -55,7 +58,7 @@ struct PilotOccurrences {
         func inside(_ i: Int) -> Bool {
             Double(i*f.hop) > 0.025*rate && Double(i*f.hop) < Double(f.sampleCount)-0.025*rate
         }
-        let anchors = NativeAcousticPilot.peaks(state,threshold:0.32,separation:0.068/step)
+        let anchors = NativeAcousticPilot.peaks(state,threshold:decision.state,separation:decision.spacingMs*0.001/step)
             .filter(inside).map { $0*f.hop }
         let regions = zip(anchors,anchors.dropFirst()).map { PilotInterval(start:$0,end:$1) }
         var learned = [[Float](),[Float]()]
@@ -64,8 +67,8 @@ struct PilotOccurrences {
             let p = model.forest(model.endpoint,f.endpointInput(i),outputs:2)
             for k in 0..<2 { learned[k].append(Float(p[k])) }
         }
-        let edges = learned.map {
-            NativeAcousticPilot.peaks($0,hop:step,threshold:0.38).filter(inside).map { $0*f.hop }
+        let edges = zip(learned,[decision.onset,decision.release]).map {
+            NativeAcousticPilot.peaks($0,hop:step,threshold:$1).filter(inside).map { $0*f.hop }
         }
         let spectral = (0..<2).map { j in
             NativeAcousticPilot.peaks((0..<n).map { f.novelty($0,j) },hop:step,threshold:model.noveltyFloor).map { $0*f.hop }
@@ -143,7 +146,7 @@ struct PilotOccurrences {
             for i in p.start/size...p.end/size { buckets[i,default:[]].insert(p) }
         }
         for p in base { add(p) }
-        for p in ranked where scores[p]! >= 0.50 && !selected.contains(p) {
+        for p in ranked where scores[p]! >= decision.accept && !selected.contains(p) {
             let competing = (p.start/size...p.end/size).contains { i in
                 buckets[i,default:[]].contains { q in
                     let common = Double(p.overlap(q))
@@ -156,10 +159,10 @@ struct PilotOccurrences {
             family:$0.family,temporal:$0.temporal,selected:selected.contains($0.span)) }
         return Self(f:f,coherence:coherence,state:state,restart:restart,curves:curves,observations:observations,
                     openStarts:Set(edges[0]).subtracting(base.map(\.start)).sorted(),
-                    openReleases:Set(edges[1]).subtracting(base.map(\.end)).sorted(),restartSamples:restarts)
+                    openReleases:Set(edges[1]).subtracting(base.map(\.end)).sorted(),restartSamples:restarts,learned:learned)
     }
 
-    private static func link(_ edges: [[Int]], rate: Double) -> [PilotInterval] {
+    static func link(_ edges: [[Int]], rate: Double) -> [PilotInterval] {
         var used = Set<Int>(), i = 0
         return edges[0].enumerated().compactMap { j,a in
             while i < edges[1].count && (Double(edges[1][i]) < Double(a)+0.012*rate || used.contains(edges[1][i])) { i += 1 }

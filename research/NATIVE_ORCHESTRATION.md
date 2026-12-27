@@ -103,11 +103,10 @@ look for a hardware encoder. Neither affects a Mac. Working files go to the syst
 
 ## Not Python, but they break the same goal
 
-- **FFmpeg, ffprobe and libass** come with the app when `PROTOKE_MEDIA_TOOLS` names a folder made by `scripts/media_tools.py`
-  (94 MB, copied from Homebrew). Otherwise the app looks for Homebrew's. FFmpeg with x264 is GPL, so publishing
-  such an app is a licence decision for the user. The licence texts of glib and leptonica are still missing.
-- **eSpeak NG** comes from Homebrew. It is GPL and part of the pilot's qualification. Without it the phoneme pass and
-  the pilot report `runtime-absent`, and word timing still works.
+- **FFmpeg, ffprobe, libass and eSpeak NG** come with the Mac app since E51, when `PROTOKE_MEDIA_TOOLS` names a folder built by
+  `scripts/media_tools.py`. They are separate GPL programs; their source is published beside the app. An installed eSpeak NG comes first,
+  because the pilot is qualified with it. On Linux and Windows eSpeak NG is still installed separately; without it the phoneme pass
+  reports `runtime-absent` and word timing still works.
 - A build without `PROTOKE_ONNX_LIBRARY` has no native inference, and one without `PROTOKE_MLX_SWIFT` has no native MLX. `scripts/release.py` refuses to finish such a build.
 - `gateway-forge`'s `RangeTransfer.swift` is GPL-3.0 and cannot be copied into Protoke.
 - A development Mac can pass a no-Python test falsely, through `.venv`, the Application Support environment, Homebrew or `/usr/bin/python3`. `native_only_check.py --clean` denies all of them, and the home folder and other disks too.
