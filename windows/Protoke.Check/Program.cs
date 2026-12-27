@@ -170,7 +170,7 @@ async Task Check()
     string[]? unclear = null;
     studio.ImportUnclear += paths => unclear = paths;
     await studio.AddSongsAsync([folder]);
-    Step("A folder of files is asked about", unclear is [var asked] && asked == folder && studio.Songs.Count == 0);
+    Step("A folder of files is asked about", unclear is [var asked] && Path.GetFullPath(asked) == folder && studio.Songs.Count == 0, string.Join(" · ", unclear ?? []));
     var import = await studio.PlanImportAsync([folder], "batch", "stems");
     string Role(string name) => import.Files.First(file => Path.GetFileNameWithoutExtension(file.Path) == name).Role;
     Step("Stems are grouped into songs", !import.CanImport && import.Songs.Length == 3 && Role("One (Drums)") == "drums" && Role("One") == "master", string.Join(" · ", import.Songs.Select(song => song.Name)));
