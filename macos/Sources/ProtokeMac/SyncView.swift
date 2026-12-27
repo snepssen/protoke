@@ -102,6 +102,10 @@ struct SyncView: View {
                 if let summary = track.summary.performance {
                     Text("\(summary.unresolved) uncertain or absent · \(summary.added ?? 0) added · \(summary.repeated ?? 0) repeated · \(summary.fragments ?? 0) vocal fragments")
                         .font(.caption).foregroundStyle(.secondary)
+                    if let lyrics = summary.lyrics {
+                        if lyrics.isDoubtful { Label(LyricCheck.doubt, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange) }
+                        else if let text = lyrics.text { Text(text).font(.caption).foregroundStyle(.secondary) }
+                    }
                     performanceReview(track)
                 }
             } header: { Text(track.summary.name) }
@@ -151,10 +155,12 @@ struct SyncView: View {
 
     private func performanceReview(_ track: Track) -> some View {
         Menu("Review passages") {
-            ForEach(["Provisional timings", "Added words", "Repetitions", "Word-only highlighting"], id: \.self) { category in
+            ForEach(["Heard differently", "Without timing", "Provisional timings", "Added words", "Repetitions", "Word-only highlighting"], id: \.self) { category in
                 let indices = track.words.indices.filter { index in
                     let word = track.words[index]
                     switch category {
+                    case "Heard differently": return word.heard != nil
+                    case "Without timing": return word.timing_reliable == false
                     case "Provisional timings": return word.timingStatus == "provisional"
                     case "Added words": return word.kind == "added"
                     case "Repetitions": return word.kind == "repeated"
@@ -164,11 +170,21 @@ struct SyncView: View {
                 Menu("\(category) (\(indices.count))") {
                     ForEach(Array(indices.prefix(24)), id: \.self) { index in
                         let word = track.words[index]
-                        Button("\(word.text) · \(studioTime(word.start))") {
+                        Button("\(word.text)\(word.heard.map { " · heard “\($0)”" } ?? "") · \(studioTime(word.start))") {
                             Task { await studio.selectWord(index) }
                         }
                     }
                 }.disabled(indices.isEmpty)
+            }
+            if let heard = track.summary.performance?.lyrics?.unwritten, !heard.isEmpty {
+                Menu("Heard, but not in the lyrics (\(heard.count))") {
+                    ForEach(Array(heard.prefix(24).enumerated()), id: \.offset) { _, word in
+                        Button("\(word.text) · \(studioTime(word.start))") { studio.scrub(word.start, centre: true) }
+                    }
+                }
+            }
+            if let lines = track.summary.performance?.lyrics?.omitted, !lines.isEmpty {
+                Menu("Lines not found in the recording (\(lines.count))") { ForEach(Array(lines.prefix(24).enumerated()), id: \.offset) { Text($1) } }
             }
             Button("Possible omissions and vocal fragments…") { showPhoneticReview = true }
                 .disabled(track.analysisReport == nil)

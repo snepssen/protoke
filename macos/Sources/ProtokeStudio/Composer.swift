@@ -354,7 +354,7 @@ public final class Composer {
         func rows(_ pairs: [(String, String)]) -> PyDict { PyDict(pairs.map { ($0.0, settings[$0.1] ?? PyValue.none) }) }
         let controls = rows([("intensity", "directorIntensity"), ("creativity", "directorCreativity"), ("aesthetic", "directorAesthetic"), ("profile", "directorProfile"),
                              ("reducedMotion", "directorReducedMotion"), ("reducedFlashing", "directorReducedFlashing"), ("artwork", "directorArtwork"),
-                             ("pitch", "directorPitch"), ("locks", "directorLocks")]).with(("seed", seed), ("width", .int(format.width)), ("height", .int(format.height)))
+                             ("pitch", "directorPitch"), ("generation", "directorGeneration"), ("locks", "directorLocks")]).with(("seed", seed), ("width", .int(format.width)), ("height", .int(format.height)))
         var request = PyDict([("structure", song.expanded(measured)), ("words", .list(words.map(PyValue.dict))), ("artwork", art), ("native", .dict(native)),
                               ("identity", .dict(inputs)), ("controls", .dict(controls)), ("still", false)])
         request["character"] = .dict(rows([("enabled", "face"), ("expression", "faceExpression")]))

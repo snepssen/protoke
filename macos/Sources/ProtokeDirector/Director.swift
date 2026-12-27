@@ -329,6 +329,8 @@ public enum Director {
         public var profile = "cinematic"
         public var reducedMotion = false, reducedFlashing = true
         public var artwork = "protect", pitch = "subtle"
+        /// "e54" scenes move and light the whole picture (`DirectorStage`). "e27" ones stay as Python draws them.
+        public var generation = "e27"
         public var width: PyValue = 1920, height: PyValue = 1080
         public var locks: [PyValue] = []
         public init() {}
@@ -425,6 +427,7 @@ public enum Director {
             }
         }
         result["scenes"] = .list(active.map { .dict($0) })
+        if c.generation == "e54", composition != nil { try addStage(to: &result, sections, c) }
         if c.reducedFlashing {
             var limits = result["limits"]!.dictValue!
             limits["maxLuminancePulsesPerSecond"] = 1.65

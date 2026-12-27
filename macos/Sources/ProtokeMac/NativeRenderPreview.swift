@@ -107,12 +107,9 @@ struct PreviewStage: View {
                 ContentUnavailableView {
                     Label("Add a song", systemImage: "music.note")
                 } description: {
-                    Text("Drop audio, a folder or a saved Protoke project here. Artwork, lyrics and stems beside the song are found automatically.")
+                    Text("Drop a song, its stems or a saved Protoke project here. Artwork and lyrics with the song's name are found beside it.")
                 } actions: {
-                    Button("Add Audio…") {
-                        let paths = FilePicker.choose(FilePicker.audio, multiple: true)
-                        Task { await studio.addSongs(paths) }
-                    }
+                    Button("Add Song / Stems…") { studio.importFiles() }
                     .buttonStyle(.borderedProminent)
                 }
                 .environment(\.colorScheme, .dark)

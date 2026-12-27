@@ -13,6 +13,18 @@ The app validates an adjacent timed transcript or stem against the song clock. A
 
 On Apple silicon, compatible Parakeet MLX versions process long recordings in overlapping one-minute sections to bound memory use and keep word times on the original clock. [Parakeet MLX chunking](https://github.com/senstella/parakeet-mlx#python-api-quick-start)
 
+## Supplied lyrics own the words
+
+When a song has written lyrics, they are shown word for word. What the recogniser heard only gives them their time.
+
+- A word **heard differently** keeps its spelling and takes the time of what was heard. Sync marks it, with the heard word.
+- A word **without timing** is shown but not highlighted.
+- A phrase sung more often than written stays, as a repeat. Other words that were **heard, but are not in the lyrics**, are listed and not shown.
+- A whole line without any room in the recording is listed as **not found in the recording**.
+- When most of the lyrics cannot be found, Protoke says that they may belong to another song.
+
+Times you set by hand always stay. Opening a song that was prepared before this puts its written words back and keeps its times.
+
 ## Sound timing inside words (experimental, Mac)
 
 **Sound timing** highlights syllables and sounds inside a word where they are heard clearly. It is off by default and never moves a word: other words are highlighted whole, as before.

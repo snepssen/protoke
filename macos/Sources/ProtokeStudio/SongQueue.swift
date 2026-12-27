@@ -372,7 +372,7 @@ public actor SongQueue {
         for key in Look.director + SongOpener.appearanceKeys { if let value = body[key] { changed[key] = value } }
         if let name = body["applyProfile"]?.string, let axes = Self.profiles[name] {
             let still = name == "precision"
-            for (key, value) in [("directorGeneration", changed.text("compositionMode") != "legacy" ? "e27" : "e26"), ("directorProfile", name), ("directorIntensity", axes.0),
+            for (key, value) in [("directorGeneration", changed.text("compositionMode") != "legacy" ? "e54" : "e26"), ("directorProfile", name), ("directorIntensity", axes.0),
                                  ("directorCreativity", axes.1), ("directorAesthetic", axes.2), ("directorPitch", still ? "off" : "subtle"), ("directorArtwork", still ? "static" : "depth")] {
                 changed[key] = .str(value)
             }
@@ -382,6 +382,9 @@ public actor SongQueue {
             changed["director"] = true
             changed["directorSeed"] = .int(Int.random(in: 1..<(1 << 31)))
         }
+        // Whoever asks for other scenes gets them from today's director. Until then a song keeps those it was saved with.
+        if changed["directorGeneration"] == "e27", changed.flag("director"), changed.text("compositionMode") != "legacy",
+           Look.director.contains(where: { changed[$0] != before[$0] }) { changed["directorGeneration"] = "e54" }
         Look.normalise(&changed, defaults: context.defaults)
         open.song.settings = changed
         do { return try planned(open) } catch { open.song.settings = before; throw error }

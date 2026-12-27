@@ -118,7 +118,7 @@ public enum Look {
         let seed = settings["directorSeed"]?.integer ?? 0
         settings["directorSeed"] = .int((0..<(1 << 31)).contains(seed) ? seed : 0)
         settings["directorReducedMotion"] = .bool(settings["directorReducedMotion"] == .bool(true))
-        choice("directorGeneration", ["e27", "e26", "classic"])
+        choice("directorGeneration", ["e54", "e27", "e26", "classic"])
         choice("directorProfile", ["precision", "gentle", "cinematic", "electronic", "party"])
         choice("directorPitch", ["off", "subtle", "expressive"])
         choice("directorArtwork", ["protect", "depth", "static"])

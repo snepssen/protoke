@@ -67,6 +67,9 @@ extension LinuxStudio {
         if let summary = track.summary.performance {
             song.append(textLabel(summary.analysis, wrap: true))
             song.append(note("\(summary.unresolved) uncertain or absent · \(summary.added ?? 0) added · \(summary.repeated ?? 0) repeated · \(summary.fragments ?? 0) vocal fragments"))
+            if let lyrics = summary.lyrics {
+                if lyrics.isDoubtful { song.append(note(LyricCheck.doubt, warning: true)) } else if let text = lyrics.text { song.append(note(text)) }
+            }
         } else {
             let left = track.summary.remaining ?? 0
             song.append(textLabel("\(left) \(left == 1 ? "word" : "words") to review"))
@@ -81,19 +84,28 @@ extension LinuxStudio {
             footer: "Finer resolution falls back to the next supported level when it is not available for this song."))
 
         let passages: [(String, (LyricWord) -> Bool)] = [
+            ("Heard differently", { $0.heard != nil }), ("Without timing", { $0.timing_reliable == false }),
             ("Provisional timings", { $0.timingStatus == "provisional" }), ("Added words", { $0.kind == "added" }),
             ("Repetitions", { $0.kind == "repeated" }), ("Word-only highlighting", { $0.presentation == "word" }),
         ]
-        let review = passages.compactMap { title, belongs -> Widget? in
+        var review = passages.compactMap { title, belongs -> Widget? in
             let found = track.words.indices.filter { belongs(track.words[$0]) }
             guard !found.isEmpty else { return nil }
             return group("\(title) (\(found.count))", found.prefix(24).map { index in
                 let word = track.words[index]
-                let item = button("\(word.text) · \(clock(word.start))") { [weak self] in self?.selectWord(index) }
+                let item = button("\(word.text)\(word.heard.map { " · heard “\($0)”" } ?? "") · \(clock(word.start))") { [weak self] in self?.selectWord(index) }
                 gtk_widget_add_css_class(item, "flat")
                 return item
             } + (found.count > 24 ? [note("The first 24 are listed.")] : []))
         }
+        if let heard = track.summary.performance?.lyrics?.unwritten, !heard.isEmpty {
+            review.append(group("Heard, but not in the lyrics (\(heard.count))", heard.prefix(24).map { word in
+                let item = button("\(word.text) · \(clock(word.start))") { [weak self] in self?.scrub(word.start, centre: true) }
+                gtk_widget_add_css_class(item, "flat")
+                return item
+            }))
+        }
+        if let lines = track.summary.performance?.lyrics?.omitted, !lines.isEmpty { review.append(group("Lines not found in the recording (\(lines.count))", lines.prefix(24).map { note($0) })) }
         if !review.isEmpty { append(pane, section("Review passages", review)) }
 
         var inspection: [Widget] = []

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ProtokeBackend
 import ProtokeCore
 
 /// Media: the songs in the queue and what was found beside each one.
@@ -13,7 +14,7 @@ struct QueueList: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if studio.songs.isEmpty {
-                    Text("No songs yet. Use Add in the toolbar, or drop audio, a folder or a project onto the window.")
+                    Text("No songs yet. Use Add in the toolbar, or drop a song, its stems or a project onto the window.")
                         .foregroundStyle(.secondary).padding(16)
                 }
                 ForEach($studio.songs) { $song in
@@ -26,6 +27,7 @@ struct QueueList: View {
         .sheet(isPresented: $showPaste) {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Written lyrics").font(.headline)
+                Text("Protoke keeps these words as you write them. The recording only decides when they are sung.").font(.caption).foregroundStyle(.secondary)
                 TextEditor(text: $pasted)
                     .accessibilityLabel("Written lyrics").frame(minHeight: 220)
                 HStack {
@@ -65,13 +67,9 @@ struct QueueList: View {
                     .accessibilityLabel("Remove \(value.name) from queue")
                 }
                 HStack(spacing: 18) {
-                    PathControl(title: "Artwork", path: song.cover, extensions: FilePicker.images,
-                                empty: studio.cover == nil ? "Procedural" : "Shared")
-                    PathControl(title: "Lyrics", path: song.lyrics, extensions: FilePicker.lyrics,
-                                empty: value.lyricsText?.isEmpty == false ? "Pasted"
-                                : studio.settings["lyricsFile"]?.text == nil ? "Transcribe" : "Shared")
-                    PathControl(title: "Vocal stem", path: song.vocals, extensions: FilePicker.audio,
-                                empty: "Find or separate")
+                    asset("Artwork", .cover, song, FilePicker.images, empty: studio.cover == nil ? "Add Artwork…" : "Shared")
+                    asset("Lyrics", .lyrics, song, FilePicker.lyrics, empty: value.lyricsText?.isEmpty == false ? "Pasted" : studio.settings["lyricsFile"]?.text == nil ? "Add Lyrics…" : "Shared")
+                    if value.stems.isEmpty { asset("Vocal stem", .vocals, song, FilePicker.audio, empty: "Find or separate") }
                     Button(value.lyricsText?.isEmpty != false ? "Paste Lyrics…" : "Edit Lyrics…") {
                         pasteSong = value.id
                         pasted = value.lyricsText ?? ""
@@ -81,12 +79,24 @@ struct QueueList: View {
                 }
                 if let choices = value.alternatives, !choices.isEmpty {
                     HStack {
-                        if let files = choices["cover"] { companionChoice("Artwork", files: files, path: song.cover) }
-                        if let files = choices["lyrics"] { companionChoice("Written lyrics", files: files, path: song.lyrics) }
-                        if let files = choices["vocals"] { companionChoice("Isolated vocals", files: files, path: song.vocals) }
+                        Text("Several files match this song:").font(.caption).foregroundStyle(.orange)
+                        if let files = choices["cover"] { companionChoice("Artwork", files: files, path: chosen(.cover, song)) }
+                        if let files = choices["lyrics"] { companionChoice("Written lyrics", files: files, path: chosen(.lyrics, song)) }
+                        if let files = choices["vocals"], value.stems.isEmpty { companionChoice("Isolated vocals", files: files, path: chosen(.vocals, song)) }
                     }
                     .controlSize(.small)
                 }
+                if !value.stems.isEmpty {
+                    HStack(spacing: 6) {
+                        Text("Stems").foregroundStyle(.secondary)
+                        Text(value.stems.map { ImportPlan.title($0.role) }.formatted(.list(type: .and, width: .narrow))).lineLimit(2)
+                            .help(value.stems.map { "\(ImportPlan.title($0.role)): \(filename($0.path))" }.joined(separator: "\n"))
+                        Button { song.wrappedValue.stems = []; song.wrappedValue.notes = [] } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).foregroundStyle(.secondary).help("Use only the master").accessibilityLabel("Remove stems")
+                    }
+                    .font(.callout)
+                }
+                ForEach(value.notes, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
                 if let issue = studio.fileIssue(value) {
                     Label(issue, systemImage: "exclamationmark.circle").font(.caption).foregroundStyle(.orange)
                 }
@@ -97,6 +107,14 @@ struct QueueList: View {
         .contentShape(Rectangle())
         .onTapGesture { studio.previewSongID = value.id }
         .disabled(!studio.canEditFiles || studio.working)
+    }
+
+    private func chosen(_ asset: Song.Asset, _ song: Binding<Song>) -> Binding<String?> {
+        Binding(get: { song.wrappedValue[asset] }, set: { song.wrappedValue.choose(asset, $0) })
+    }
+
+    private func asset(_ title: String, _ asset: Song.Asset, _ song: Binding<Song>, _ extensions: [String], empty: String) -> some View {
+        PathControl(title: title, path: chosen(asset, song), extensions: extensions, empty: empty, note: song.wrappedValue.isFound(asset) ? "found" : nil)
     }
 
     private func companionChoice(_ title: String, files: [String], path: Binding<String?>) -> some View {
@@ -279,6 +297,7 @@ struct PathControl: View {
     var extensions: [String] = []
     var folders = false
     var empty = "Choose…"
+    var note: String?
 
     var body: some View {
         HStack(spacing: 6) {
@@ -288,6 +307,7 @@ struct PathControl: View {
             }
             .lineLimit(1)
             .help(path ?? "Select \(title.lowercased())")
+            if let note { Text(note).font(.caption).foregroundStyle(.secondary).help("Found beside the song. Click the name to choose another file.") }
             if path != nil {
                 Button { path = nil } label: { Image(systemName: "xmark.circle.fill") }
                     .buttonStyle(.plain).foregroundStyle(.secondary)

@@ -200,14 +200,45 @@ final class LinuxStudio {
 
     // MARK: Songs
 
-    func chooseAudio() {
-        guard editable, !busy else { return }
-        pick(window, title: "Choose audio", multiple: true, extensions: Self.audio) { [weak self] in self?.addSongs($0) }
+    /// Asks what files are before they become songs.
+    func importFiles(_ paths: [String] = []) {
+        guard api != nil, editable, !busy else { return }
+        ImportPanel(studio: self, paths: paths).present()
     }
 
-    func chooseFolder() {
+    func openProject() {
         guard editable, !busy else { return }
-        pick(window, title: "Choose a folder or a saved project", folders: true) { [weak self] in self?.addSongs($0) }
+        pick(window, title: "Choose a saved project", folders: true) { [weak self] in self?.addSongs($0) }
+    }
+
+    /// Artwork or lyrics for the song on screen, chosen by hand.
+    func chooseAsset(_ asset: Song.Asset) {
+        guard editable, !busy else { return }
+        guard let song = previewSong else { return showError("Add a song first.") }
+        pick(window, title: asset == .cover ? "Choose artwork" : "Choose lyrics", extensions: asset == .cover ? Self.images : Self.lyrics) { [weak self] in
+            guard let path = $0.first else { return }
+            self?.change(song) { $0.choose(asset, path) }
+            self?.refresh()
+        }
+    }
+
+    func addFound(_ found: [Song]) {
+        var seen = Set(songs.map(\.id))
+        let new = found.filter { seen.insert($0.id).inserted }
+        songs += new
+        if let first = new.first { previewSongID = first.id }
+        stage = .media
+        refresh()
+    }
+
+    /// What was dropped on the window. Artwork and lyrics alone go to the song on screen.
+    func drop(_ paths: [String]) {
+        func kind(_ path: String) -> String { (path as NSString).pathExtension.lowercased() }
+        if editable, let song = previewSong, paths.allSatisfy({ (Self.images + Self.lyrics).contains(kind($0)) }) {
+            for path in paths { change(song) { $0.choose(Self.images.contains(kind(path)) ? .cover : .lyrics, path) } }
+            return refresh()
+        }
+        addSongs(paths)
     }
 
     /// Audio files, folders of them, and saved projects.
@@ -222,6 +253,9 @@ final class LinuxStudio {
             guard let self else { return }
             self.imports = imports
             switch found {
+            case .unclear(let paths, let opened):
+                addFound(opened)
+                onGTK { self.importFiles(paths) }
             case .missing(let manifest, let missing): RelinkPanel(studio: self, manifest: manifest, missing: missing).present()
             case .songs(let found):
                 var seen = Set(songs.map(\.id))
@@ -350,7 +384,7 @@ final class LinuxStudio {
         if let index { command["track"] = .number(Double(index)) }
         if let cover {
             command["cover"] = .string(cover)
-            if let index, songs.indices.contains(index) { songs[index].cover = cover }
+            if let index, songs.indices.contains(index) { songs[index].choose(.cover, cover) }
         }
         for key in ["engine", "mwCmd", "reuseJson"] { command[key] = settings[key] }
         begin("retry-prepare", command: command, api: api)

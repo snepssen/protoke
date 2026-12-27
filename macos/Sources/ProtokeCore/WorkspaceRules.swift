@@ -36,10 +36,17 @@ public enum WorkspaceRules {
         "electronic": ["high", "high", "wild"], "party": ["maximum", "high", "wild"],
     ]
 
+    /// What the inspector says about the song's arrangement while nothing else is to be said.
+    public static func arrangementNote(_ settings: StudioSettings, isPrepared: Bool) -> String {
+        guard isPrepared else { return "The arrangement is made when the song is prepared." }
+        return settings["directorGeneration"]?.text == "e27" ? "This song keeps the arrangement it was saved with. Regenerate it for more movement and light."
+            : "The arrangement stays with the song until you regenerate it."
+    }
+
     public static func applyDirectorProfile(_ name: String, to settings: inout StudioSettings) {
         guard let axes = directorProfiles[name] else { return }
         settings["directorProfile"] = .string(name)
-        settings["directorGeneration"] = .string(settings["compositionMode"]?.text == "legacy" ? "e26" : "e27")
+        settings["directorGeneration"] = .string(settings["compositionMode"]?.text == "legacy" ? "e26" : "e54")
         for (axis, value) in zip(["directorIntensity", "directorCreativity", "directorAesthetic"], axes) { settings[axis] = .string(value) }
         settings["directorPitch"] = .string(name == "precision" ? "off" : "subtle")
         settings["directorArtwork"] = .string(name == "precision" ? "static" : "depth")

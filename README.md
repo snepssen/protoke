@@ -468,10 +468,11 @@ Only completed exports count toward the statistics.
 
 The composition preview and its transport stay in place in every workspace.
 
-1. **Media** accepts songs, folders and saved projects. Check each song's artwork,
-   lyrics and stems. **Prepare** separates the voice, recognises and times the
-   words, and analyses music and artwork. Finished stages are kept, so preparing
-   again only repeats what changed.
+1. **Media** takes songs, stems and saved projects. Artwork and lyrics with the
+   song's name are found beside it, marked **found**, and can be replaced or taken
+   away. **Prepare** separates the voice, recognises and times the words, and
+   analyses music and artwork. Finished stages are kept, so preparing again only
+   repeats what changed.
 2. **Sync** puts waveform, playhead and words on one timeline. Drag a word, trim
    an edge or type its times. The side panel lists uncertain words, and says
    which analysis stages ran and which did not.
@@ -483,6 +484,33 @@ The composition preview and its transport stay in place in every workspace.
    project that opens on another computer.
 
 The browser studio follows the older Files, Look, Sync and Review stages.
+
+### Adding songs and stems
+
+**Add Song / Stems** asks two things: whether the files are a **single song** or a
+**batch**, and whether you bring a **master** or **your own stems**.
+
+- **Stems of one song** become one song, never one song each. Protoke reads the
+  parts from the file names, and you can correct any of them. A lead vocal stem is
+  used as it is, so nothing is separated again.
+- **With a master**, its clock counts. Stems are compared with it and lined up when
+  they start early or late. Without one, Protoke mixes the stems into a master.
+- **A batch of stems** is grouped into songs by folder and name. When the groups are
+  not clear, Protoke asks before it adds anything.
+- **Add Artwork** and **Add Lyrics** are separate. When several files match a song,
+  you choose; nothing is guessed.
+
+### Auto Director
+
+Profiles set how much the picture moves and lights up, from **Precision Karaoke**,
+which stays still, to **Party Hard**, with a moving camera, beams and light on the
+beat. All of it follows the song: quiet parts stay calm and drops open up.
+
+![The same moment of a song with four profiles: Gentle Motion and Cinematic stay soft, Electronic adds beams, Party Hard fills the picture with light](docs/img/director-profiles.jpg)
+
+Artwork moves as one piece, so its lettering is never bent or blurred. **Direction
+details › Artwork** can keep it still. Songs saved earlier keep their arrangement
+until you press **Regenerate**.
 
 ### Fixed Focus lyrics
 
@@ -508,6 +536,11 @@ place, so the eyes can rest there: each word replaces the last at the same spot.
 Songs saved before Fixed Focus open in Lines, as they were.
 
 ## Correct lyrics
+
+In the desktop studios, supplied lyrics own the words: every one of them is shown as
+you wrote it, and recognition only decides when. **Sync** says how many words were
+heard differently, could not be timed, or were heard but are not in the lyrics.
+Words without a time stay readable and are not highlighted.
 
 An optional `.rtf`, `.txt`, or `.md` sheet can replace transcription mistakes
 while retaining word timing. Separate tracks with a line of three or more

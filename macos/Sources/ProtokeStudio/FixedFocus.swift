@@ -326,6 +326,15 @@ struct FixedFocus {
             draw(0, "Inactive", start, end, nextX * width, nextY, row)
         }
 
+        /// Whether the active text runs under the upcoming text. That can only be where someone moved the two boxes into each other.
+        func covers(_ unit: Unit) -> Bool {
+            guard style.beside, abs(nextY - style.y * height) < Double(size) * 0.8 else { return false }
+            let wide = LyricFocusRows.wrap(unit.pieces, within: line).map { LyricLayout.readingWidth($0.map(\.text).joined(separator: " ")) }.max() ?? 0
+            // Reading widths leave room for wide fonts. This is closer to what is drawn.
+            let share: Double = switch style.side { case .left: 1; case .center: 0.5; case .right: 0 }
+            return style.x * width + share * wide * 0.78 * Double(size) > nextX * width - 0.12 * Double(small)
+        }
+
         for (i, unit) in units.enumerated() {
             let before = i > 0 ? units[i - 1].end : -Double.infinity
             if i == 0 || unit.start - before > pause {
@@ -337,7 +346,8 @@ struct FixedFocus {
                 show(unit, unit.start, unit.end, sung: true)
                 show(unit, unit.end, pyMin(next, unit.end + style.linger), sung: false)
             }
-            if next - unit.end <= pause { announce(upcoming(i + 1, word: unit.words.upperBound + 1), unit.start, next) }
+            // Nothing moves out of the way of a very long word: what comes next waits until it has been sung.
+            if next - unit.end <= pause { announce(upcoming(i + 1, word: unit.words.upperBound + 1), covers(unit) ? pyMin(next, unit.end + style.linger) : unit.start, next) }
         }
         return out
     }

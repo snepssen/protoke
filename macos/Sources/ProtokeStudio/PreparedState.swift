@@ -80,7 +80,7 @@ public final class PreparedState {
             guard let row = timing[name], row.truthy else { continue }
             guard let edits = row["edits"]?.string, let lines = row["lines"], let duration = row["duration"], duration.number != nil else { throw Unsupported.incomplete }
             let file = song.map { PythonText.splitExtension($0).stem + edits } ?? edits
-            drafts[name] = try TimingDraft(path: file, lines: lines, duration: duration)
+            drafts[name] = try TimingDraft(path: file, lines: lines, duration: duration, earlier: row["earlier"]?.dictValue)
         }
         timingSource = timing["source"]?.string
         if let timingSource, drafts[timingSource] == nil { throw Unsupported.incomplete }
@@ -206,6 +206,24 @@ public final class PreparedState {
     public func use(timing source: String) {
         guard timingSource != nil else { return }
         timingSource = source == "observation" && drafts["observation"] != nil ? "observation" : "performance"
+    }
+
+    /// Gives the supplied lyrics their words back in a song prepared before they were kept. Times stay.
+    func restore(written: [String]) throws {
+        guard let draft = drafts["performance"], var saved = section("timing", "saved")?.dictValue else { return }
+        saved["lines"] = draft.lines
+        guard let restored = SavedPerformance.restored(saved, written: written, edits: draft.path) else { return }
+        drafts["performance"] = try TimingDraft(path: draft.path, lines: restored["lines"]!, duration: draft.duration, earlier: restored["earlier"]?.dictValue)
+        func changed(_ timing: PyValue?) -> PyValue {
+            var timing = timing!.dictValue!, saved = timing["saved"]!.dictValue!
+            for key in ["summary", "written", "earlier"] { saved[key] = restored[key] }
+            saved["lines"] = .dict(PyDict([("$same", "performance")]))
+            timing["saved"] = .dict(saved)
+            timing["performance"] = .dict(timing["performance"]!.dictValue!.with(("lines", restored["lines"]!), ("earlier", restored["earlier"]!)))
+            return .dict(timing)
+        }
+        sections["timing"] = changed(sections["timing"])
+        document["timing"] = changed(document["timing"])
     }
 
     /// Published words: recognised or corrected timing, with real overlaps.

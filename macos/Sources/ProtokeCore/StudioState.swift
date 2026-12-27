@@ -1,6 +1,20 @@
 import Foundation
 
 public struct Song: Decodable, Identifiable, Sendable {
+    /// A stem that was supplied for this song, on its master's clock.
+    public struct Stem: Codable, Sendable, Equatable {
+        public let id, role, path: String
+        /// When the stem starts, counted from the start of the master.
+        public let offsetUs: Int
+        /// It was compared with the master and is the same performance, so its length need not match.
+        public let checked: Bool
+        public init(id: String, role: String, path: String, offsetUs: Int = 0, checked: Bool = false) {
+            (self.id, self.role, self.path, self.offsetUs, self.checked) = (id, role, path, offsetUs, checked)
+        }
+    }
+    /// A file that goes with the song.
+    public enum Asset: String, Sendable, CaseIterable { case cover, lyrics, vocals }
+
     public let audio: String
     public var cover: String?
     public var lyrics: String?
@@ -10,10 +24,17 @@ public struct Song: Decodable, Identifiable, Sendable {
     public var face: Bool = false
     /// The saved project that owns this audio, when it was found or imported.
     public var project: String?
+    public var stems: [Stem] = []
+    /// What importing the song did or noticed.
+    public var notes: [String] = []
+    /// Assets somebody took away. They are not looked for again.
+    public private(set) var cleared: [String] = []
+    /// What was found beside the song, by asset.
+    public private(set) var found: [String: String] = [:]
     public var id: String { audio }
     public var name: String { URL(fileURLWithPath: audio).deletingPathExtension().lastPathComponent }
 
-    private enum CodingKeys: String, CodingKey { case audio, cover, lyrics, vocals, alternatives, lyricsText, face, project }
+    private enum CodingKeys: String, CodingKey { case audio, cover, lyrics, vocals, alternatives, lyricsText, face, project, stems, notes, cleared }
 
     public init(audio: String, cover: String? = nil, lyrics: String? = nil, vocals: String? = nil,
                 alternatives: [String: [String]]? = nil, lyricsText: String? = nil, face: Bool = false, project: String? = nil) {
@@ -25,6 +46,30 @@ public struct Song: Decodable, Identifiable, Sendable {
         self.lyricsText = lyricsText
         self.face = face
         self.project = project
+        for (key, path) in [("cover", cover), ("lyrics", lyrics), ("vocals", vocals)] { found[key] = path }
+    }
+
+    public subscript(_ asset: Asset) -> String? {
+        switch asset {
+        case .cover: cover
+        case .lyrics: lyrics
+        case .vocals: vocals
+        }
+    }
+    /// Whether this file was found, and not chosen by somebody.
+    public func isFound(_ asset: Asset) -> Bool { self[asset] != nil && self[asset] == found[asset.rawValue] }
+
+    /// Somebody's own choice. Without a file, the song goes without, whatever lies beside it.
+    public mutating func choose(_ asset: Asset, _ path: String?) {
+        switch asset {
+        case .cover: cover = path
+        case .lyrics: lyrics = path
+        case .vocals: vocals = path
+        }
+        cleared.removeAll { $0 == asset.rawValue }
+        if path == nil { cleared.append(asset.rawValue) }
+        // Lyrics that were pasted before would come first otherwise.
+        if asset == .lyrics, path != nil { lyricsText = nil }
     }
 
     public init(from decoder: Decoder) throws {
@@ -37,13 +82,18 @@ public struct Song: Decodable, Identifiable, Sendable {
         lyricsText = try data.decodeIfPresent(String.self, forKey: .lyricsText)
         face = try data.decodeIfPresent(Bool.self, forKey: .face) ?? false
         project = try data.decodeIfPresent(String.self, forKey: .project)
+        stems = try data.decodeIfPresent([Stem].self, forKey: .stems) ?? []
+        notes = try data.decodeIfPresent([String].self, forKey: .notes) ?? []
+        cleared = try data.decodeIfPresent([String].self, forKey: .cleared) ?? []
     }
 
     public var input: JSONValue {
         .object(["audio": .string(audio), "cover": cover.map(JSONValue.string) ?? .null,
                  "lyrics": lyrics.map(JSONValue.string) ?? .null, "vocals": vocals.map(JSONValue.string) ?? .null,
                  "lyricsText": lyricsText.map(JSONValue.string) ?? .null,
-                 "face": .bool(face), "project": project.map(JSONValue.string) ?? .null])
+                 "face": .bool(face), "project": project.map(JSONValue.string) ?? .null, "cleared": .array(cleared.map(JSONValue.string)),
+                 "stems": .array(stems.map { .object(["id": .string($0.id), "role": .string($0.role), "path": .string($0.path),
+                                                      "offsetUs": .number(Double($0.offsetUs)), "checked": .bool($0.checked)]) })])
     }
 }
 
@@ -160,6 +210,26 @@ public struct PerformanceSummary: Decodable, Sendable {
     public let repeated: Int?
     public let fragments: Int?
     public let syllables: Int?
+    public let lyrics: LyricCheck?
+}
+
+/// How the supplied lyrics and the recording compare. The lyrics' words are shown either way.
+public struct LyricCheck: Decodable, Sendable {
+    public struct Heard: Decodable, Sendable { public let text: String, start: Double, end: Double }
+    public let written, placed, heardDifferently, untimed: Int?
+    /// Written lines that were not found, and heard words the lyrics do not have.
+    public let omitted: [String]?
+    public let unwritten: [Heard]?
+
+    /// What to tell about it, or nil when there was nothing to compare.
+    public var text: String? {
+        guard let written, written > 0 else { return nil }
+        let notes = [(heardDifferently ?? 0, "heard differently"), (untimed ?? 0, "without timing"), (unwritten?.count ?? 0, "heard, but not in the lyrics")]
+        return (["Your lyrics are shown as written"] + notes.filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }).joined(separator: " · ")
+    }
+    /// They could belong to another recording.
+    public var isDoubtful: Bool { (written ?? 0) >= 12 && Double(placed ?? 0) < Double(written ?? 0) * 0.35 }
+    public static let doubt = "Few of these lyrics were found in the recording. Check that they belong to this song."
 }
 
 public struct LyricWord: Decodable, Sendable {
@@ -174,6 +244,8 @@ public struct LyricWord: Decodable, Sendable {
     public let kind: String?
     public let timingStatus: String?
     public let presentation: String?
+    /// What the recogniser heard in place of this written word.
+    public let heard: String?
 }
 
 public struct KaraokeUnit: Decodable, Sendable {

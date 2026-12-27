@@ -223,6 +223,15 @@ private struct Event { let layer: Int, start, end: String, kind, place, text: St
         #expect(short[0].text.contains("&H00D4FF&") && short[1].text.contains("&HFFFFFF&"))
     }
 
+    /// Boxes somebody moved into each other: a very long word is never drawn over the text that follows it.
+    @Test func upcomingTextWaitsWhileALongWordCoversIt() throws {
+        let words = [word("NEVERTHELESS", 1, 2), word("so", 2, 2.5), word("it", 2.5, 3)]
+        let close: [(String, PyValue)] = [("focusAlign", "left"), ("focusX", 0.1), ("focusWidth", 0.6), ("focusSize", 0.3), ("focusNextX", -0.3)]
+        let apart = next(try draw(words)), together = next(try draw(words, close))
+        #expect(apart.contains { $0.start == "0:00:01.00" })
+        #expect(!together.contains { $0.start == "0:00:01.00" })
+    }
+
     @Test func variedColoursChangeWithTheLine() {
         var colours = LyricSubtitles.Colours()
         #expect(LyricSubtitles.varied(colours, lines: [[0, 1], [2]], 3) == [nil, nil, nil])

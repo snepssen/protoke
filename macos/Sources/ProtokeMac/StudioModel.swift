@@ -34,7 +34,7 @@ enum StudioStep: Int, CaseIterable {
 }
 
 enum StudioSheet: String, Identifiable {
-    case settings, stats, face, preview, diagnostics, relink
+    case settings, stats, face, preview, diagnostics, relink, importing
     var id: String { rawValue }
 }
 
@@ -53,6 +53,7 @@ final class StudioModel {
     var retryingExports = false
     var step: StudioStep = .files
     var sheet: StudioSheet?
+    var importing = ImportDraft()
     /// The project that is waiting for files that moved.
     var relinking: (manifest: URL, missing: [ProjectRelink.Missing])?
     var alert: String?
@@ -303,6 +304,28 @@ final class StudioModel {
         catch { alert = error.localizedDescription }
     }
 
+    /// Asks what files are before they become songs.
+    func importFiles(_ paths: [String] = [], mode: ImportPlan.Mode = .single, source: ImportPlan.Source = .master) {
+        guard api != nil, !working, canEditFiles else { return }
+        importing = ImportDraft(mode: mode, source: source, paths: paths)
+        sheet = .importing
+    }
+
+    func add(_ found: [Song]) {
+        var seen = Set(songs.map(\.audio))
+        let new = found.filter { seen.insert($0.audio).inserted }
+        songs.append(contentsOf: new)
+        if let first = new.first { previewSongID = first.id }
+        if new.isEmpty { alert = "This song is already in the queue." }
+    }
+
+    /// A file for the song on screen, chosen by hand.
+    func choose(_ asset: Song.Asset, for id: String? = nil) {
+        guard let index = songs.firstIndex(where: { $0.id == id ?? previewSong?.id }) else { return }
+        guard let path = FilePicker.choose(asset == .cover ? FilePicker.images : asset == .lyrics ? FilePicker.lyrics : FilePicker.audio).first else { return }
+        songs[index].choose(asset, path)
+    }
+
     func addSongs(_ paths: [String]) async {
         guard api != nil, !working, canEditFiles, !paths.isEmpty else { return }
         for path in paths {
@@ -326,13 +349,24 @@ final class StudioModel {
     }
 
     func addDropped(_ paths: [String]) async {
+        var folders: [String] = []
         for path in paths {
+            // A project is its folder, whichever of the two was dropped.
+            if (path as NSString).lastPathComponent == ProjectManifest.fileName { await addFolder((path as NSString).deletingLastPathComponent); continue }
             var directory: ObjCBool = false
-            if FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue {
-                await addFolder(path)
-            }
+            guard FileManager.default.fileExists(atPath: path, isDirectory: &directory), directory.boolValue else { continue }
+            if TrackDiscovery.isFile(path + "/" + ProjectManifest.fileName) { await addFolder(path) } else { folders.append(path) }
         }
-        await addSongs(paths.filter { FilePicker.audio.contains(URL(fileURLWithPath: $0).pathExtension.lowercased()) })
+        let audio = paths.filter { FilePicker.audio.contains(URL(fileURLWithPath: $0).pathExtension.lowercased()) }
+        // One file is one song. Anything else is asked about.
+        if folders.isEmpty, audio.count == 1 { return await addSongs(audio) }
+        if !(folders + audio).isEmpty { return importFiles(folders + audio, mode: .batch) }
+        // Artwork and lyrics go to the song on screen.
+        for path in paths {
+            let kind = URL(fileURLWithPath: path).pathExtension.lowercased()
+            guard let index = songs.firstIndex(where: { $0.id == previewSong?.id }) else { return }
+            if FilePicker.images.contains(kind) { songs[index].choose(.cover, path) } else if FilePicker.lyrics.contains(kind) { songs[index].choose(.lyrics, path) }
+        }
     }
 
     /// Asks for the files a project is missing instead of refusing to open it.
@@ -748,7 +782,7 @@ final class StudioModel {
             if let cover { command["cover"] = .string(cover) }
             for key in ["engine", "mwCmd", "reuseJson"] { command[key] = settings[key] }
             let _: JobID = try await api.request("api/studio/retry-prepare", command)
-            if let cover, let index, songs.indices.contains(index) { songs[index].cover = cover }
+            if let cover, let index, songs.indices.contains(index) { songs[index].choose(.cover, cover) }
             try await poll()
         }
     }

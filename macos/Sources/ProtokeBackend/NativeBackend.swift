@@ -43,6 +43,9 @@ public final class NativeBackend: StudioBackend {
         usage = UsageStore(folder: environment.configuration)
     }
 
+    /// What importing needs of a song's context.
+    func importTools() async -> StudioContext { await environment.songContext(catalogue: catalogue, faces: faces, reports: reports) }
+
     /// Ends the support log. The app calls this when it quits.
     public func close() async {
         for queue in queues.removeAll() {

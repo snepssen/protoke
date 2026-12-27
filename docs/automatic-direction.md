@@ -124,6 +124,29 @@ Auto draws a new seed and replans from cached analysis. The arrangement is kept 
 Auto is pressed again. Reduced motion stills the camera and particle fall and scales routes down,
 whatever the aesthetic.
 
+## Profiles and the stage
+
+A profile sets the three controls and also how the stage behaves (`Director.stages` in `DirectorStage.swift`):
+
+| Profile | Camera | Push on the beat | Light |
+|---|---|---|---|
+| Precision Karaoke | still | none | almost none |
+| Gentle Motion | slow endless path | none | soft |
+| Cinematic | endless path, slow approach | light, once a bar | soft, a few beams |
+| Electronic | faster path | every beat | beams, colour shifts |
+| Party Hard | widest path, lean | strong, every beat | most beams and light on the beat |
+
+Intensity scales all of it, and the role of each section gates it: about 30 % in quiet passages, all of it in
+drops. Movement and light follow the song's own beats, bass and transients, and stems where the song has them.
+In the songs measured, the brightness of the whole picture made no change of 10 % or more in under a second.
+
+Artwork with **Moves and lights up** travels as one flat piece. When it has lettering near its edges it stands
+a little smaller on a stage of its own colours, so the lettering stays in the picture. **Lights up only** and
+**Stays still** keep it in place.
+
+The numbers are written into the plan (version 3, `directorGeneration: e54`). A song saved with an earlier plan
+keeps it until a director control is changed or **Regenerate** is pressed.
+
 ## How the composition responds
 
 - Scene depth follows the section role: a quiet passage gets little choreography, a build accumulates

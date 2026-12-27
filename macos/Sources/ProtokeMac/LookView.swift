@@ -208,8 +208,7 @@ struct StudioInspector: View {
                     Spacer()
                     if studio.previewLoading { ProgressView().controlSize(.small) }
                 }
-                Text(studio.directorSummary ?? (studio.isPrepared ? "The arrangement stays with the song until you regenerate it."
-                                                : "The arrangement is made when the song is prepared."))
+                Text(studio.directorSummary ?? WorkspaceRules.arrangementNote(studio.settings, isPrepared: studio.isPrepared))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Toggle("Reduced motion", isOn: studio.flag("directorReducedMotion"))
@@ -221,11 +220,12 @@ struct StudioInspector: View {
                         Text("Subtle").tag("subtle")
                         Text("Expressive").tag("expressive")
                     }
-                    Picker("Artwork treatment", selection: studio.text("directorArtwork", fallback: "protect")) {
-                        Text("Protected lighting").tag("protect")
-                        Text("Protected depth").tag("depth")
-                        Text("Static").tag("static")
+                    Picker("Artwork", selection: studio.text("directorArtwork", fallback: "protect")) {
+                        Text("Moves and lights up").tag("depth")
+                        Text("Lights up only").tag("protect")
+                        Text("Stays still").tag("static")
                     }
+                    .help("The artwork moves as one piece, so its lettering is never bent or blurred")
                     Toggle("Keep palette when regenerating", isOn: studio.directorLock("palette"))
                     Toggle("Keep layout when regenerating", isOn: studio.directorLock("layout"))
                     Toggle("Keep character direction when regenerating", isOn: studio.directorLock("character"))

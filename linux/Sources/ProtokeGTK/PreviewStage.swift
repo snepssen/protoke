@@ -158,7 +158,7 @@ final class PreviewStage {
         case "empty":
             append(message, heading("Add a song"),
                    centred("Drop audio, a folder or a saved Protoke project here. Artwork, lyrics and stems beside the song are found automatically."),
-                   button("Add Audio…", primary: true) { [weak studio] in studio?.chooseAudio() })
+                   button("Add Song / Stems…", primary: true) { [weak studio] in studio?.importFiles() })
         default:
             let actions = horizontal()
             gtk_widget_set_halign(actions, GTK_ALIGN_CENTER)

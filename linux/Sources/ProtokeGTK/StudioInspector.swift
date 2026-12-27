@@ -166,14 +166,14 @@ extension LinuxStudio {
                      "The visual style of the treatment"),
                 hint(button("Regenerate", enabled: !directing) { [weak self] in self?.redirect() },
                      "A new seeded arrangement from the same analysis. Nothing is recognised again."),
-                note(directorSummary ?? (track != nil ? "The arrangement stays with the song until you regenerate it." : "The arrangement is made when the song is prepared.")),
+                note(directorSummary ?? WorkspaceRules.arrangementNote(settings, isPrepared: track != nil)),
             ]
         }
         appearance += [flag("Reduced motion", "directorReducedMotion"), flag("Reduced flashing", "directorReducedFlashing")]
         if directed {
             appearance.append(group("Direction details", [
                 choice("Lyric pitch", "directorPitch", [("off", "Off"), ("subtle", "Subtle"), ("expressive", "Expressive")]),
-                choice("Artwork", "directorArtwork", [("protect", "Protected lighting"), ("depth", "Protected depth"), ("static", "Static")]),
+                choice("Artwork", "directorArtwork", [("depth", "Moves and lights up"), ("protect", "Lights up only"), ("static", "Stays still")]),
                 lock("Keep palette when regenerating", "palette"), lock("Keep layout when regenerating", "layout"),
                 lock("Keep character direction when regenerating", "character"),
             ]))

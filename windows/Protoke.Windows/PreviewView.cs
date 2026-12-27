@@ -134,8 +134,8 @@ internal sealed class PreviewView : DockPanel
             "opening" => Ui.Text("Opening the studio…"),
             "closed" => Ui.Text("The studio could not start."),
             "empty" => Centred(Ui.Heading("Add a song", 20),
-                Ui.Text("Drop audio, a folder or a saved Protoke project here. Artwork, lyrics and stems beside the song are found automatically."),
-                Ui.Button("Add Audio…", addAudio, primary: true)),
+                Ui.Text("Drop a song, its stems or a saved Protoke project here. Artwork and lyrics with the same name are found beside it."),
+                Ui.Button("Add Song / Stems…", addAudio, primary: true)),
             _ => Centred(Ui.Text(state), Ui.Row(Ui.Button("Render Proof Clip", () => _ = studio.RenderProofAsync(showProof)),
                 Ui.Button("Retry Live Preview", () => _ = studio.RefreshPreviewAsync())))
         };

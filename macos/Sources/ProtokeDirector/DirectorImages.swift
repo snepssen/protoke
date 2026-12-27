@@ -47,6 +47,7 @@ public enum DirectorImages {
         case "glyph_image", "glyph": picture = try glyph(colours(0, 4), side(1), side(2))
         case "soft_light": picture = softLight()
         case "slate": picture = slate()
+        case "beam": picture = beam()
         default: throw DirectorError("There is no picture called \(function).")
         }
         let target = URL(fileURLWithPath: path)
@@ -194,6 +195,20 @@ public enum DirectorImages {
             for column in 0..<128 {
                 let x = Double(column) * (2.0 / 127) - 1, y = Double(row) * (2.0 / 127) - 1
                 picture.set(row * 128 + column, (1, 1, 1), pow(max(0, 1 - x * x - y * y), 3))
+            }
+        }
+        return picture
+    }
+
+    /// A stage light seen from its lamp, which is the centre of the picture: it turns around the lamp.
+    private static func beam() -> Picture {
+        let side = 1024
+        var picture = Picture(side, side)
+        for row in side / 2..<side {
+            for column in 0..<side {
+                let x = (Double(column) - 511.5) / 511.5, y = (Double(row) - 511.5) / 511.5, r = (x * x + y * y).squareRoot()
+                let turn = atan2(x, y) / 0.14, core = atan2(x, y) / 0.045
+                picture.set(row * side + column, (1, 1, 1), (0.72 * exp(-turn * turn) + 0.28 * exp(-core * core)) * pow(max(0, 1 - r), 0.8) * min(1, r * 14))
             }
         }
         return picture

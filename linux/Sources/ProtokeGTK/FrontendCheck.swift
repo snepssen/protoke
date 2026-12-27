@@ -17,6 +17,8 @@ final class FrontendCheck {
     /// Each step waits until it returns true.
     private lazy var steps: [(String, (LinuxStudio) -> Bool)] = [
         ("add a song", { $0.songs.count == 1 && !$0.busy }),
+        ("ask what new files are", { $0.importFiles(); return true }),
+        ("close the import window", { [unowned self] _ in panel("Add Song / Stems") { self.picture("import") } }),
         ("prepare", { [unowned self] in picture("media") && activate($0.window, "Prepare") }),
         ("open the prepared song", { $0.track != nil && !$0.busy && $0.liveFrame != nil && !$0.previewBusy }),
         ("play", { [unowned self] in
@@ -168,7 +170,7 @@ final class FrontendCheck {
     func advance() -> Int32 {
         guard step < steps.count else { return finish(true, "Every step passed: " + steps.map(\.0).joined(separator: ", ") + ".") }
         let (name, attempt) = steps[step]
-        if Date().timeIntervalSince(began) > (step == 2 || name == "finish the video" ? 45 : 20) {
+        if Date().timeIntervalSince(began) > (name == "open the prepared song" || name == "finish the video" ? 45 : 20) {
             return finish(false, "Could not \(name). Stage \(studio.stage.rawValue), job \(studio.job?.status ?? "none"), busy \(studio.busy), "
                 + "preview \(studio.previewFallback ?? studio.previewIssue ?? "no message"), sound \(studio.playback?.error ?? "no message"), notice \(studio.noticeForCheck).")
         }

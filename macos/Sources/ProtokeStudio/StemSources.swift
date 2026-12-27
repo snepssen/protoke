@@ -24,7 +24,7 @@ struct StemSources {
     static let origins = ["classified", "stem-forge", "discovered", "supplied", "separated"]
     static let audio: Set<String> = [".wav", ".flac", ".mp3", ".m4a", ".aac", ".aiff", ".opus", ".ogg"]
     private static let farthest = 600_000_000
-    private static let roles: [(String, [String])] = [
+    static let roles: [(String, [String])] = [
         ("vocals", ["vocal", "vocals", "lead vocal", "lead vocals"]), ("backing-vocals", ["backing vocal", "backing vocals", "backing", "choir"]),
         ("drums", ["drums", "drum", "drum kit", "kick drums"]), ("percussion", ["percussion"]), ("bass", ["bass"]),
         ("guitar", ["guitar", "guitars", "electric guitar", "acoustic guitar"]), ("piano", ["piano"]), ("keyboards", ["keys", "keyboard", "keyboards"]),
@@ -119,7 +119,7 @@ struct StemSources {
                   let offset = offset.integer, abs(offset) <= farthest, origins.contains(origin), let path = entry["path"]?.string, isAudio(path), try digest(path) == entry["sha256"]?.string else {
                 throw Failure("A declared project stem has invalid timing or content.")
             }
-            rows.append(Row(id: id, role: role, path: path, offset: offset, origin: origin, explicit: true))
+            rows.append(Row(id: id, role: role, path: path, offset: offset, origin: origin, explicit: entry["checked"] != .bool(false)))
         }
         return rows
     }

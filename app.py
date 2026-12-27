@@ -149,7 +149,7 @@ DEFAULTS = {
     "directorAesthetic": "elegant",
     "directorSeed": 0,              # 0: derived from the recording; Auto draws a new one
     "directorReducedMotion": False,
-    "directorGeneration": "e27",
+    "directorGeneration": "e54",
     "compositionMode": "auto",
     "artworkFraming": "auto",
     "compositionSide": "auto",
@@ -258,7 +258,7 @@ def normalise_settings(settings):
     seed = settings.get("directorSeed")
     settings["directorSeed"] = seed if isinstance(seed, int) and not isinstance(seed, bool) and 0 <= seed < 2 ** 31 else 0
     settings["directorReducedMotion"] = settings.get("directorReducedMotion") is True
-    for key,options in (("directorGeneration",("e27","e26","classic")),("directorProfile",tuple(director_inputs.PROFILES)),
+    for key,options in (("directorGeneration",("e54","e27","e26","classic")),("directorProfile",tuple(director_inputs.PROFILES)),
                         ("directorPitch",director_inputs.PITCH),("directorArtwork",director_inputs.ART)):
         if settings.get(key) not in options:
             settings[key] = DEFAULTS[key]

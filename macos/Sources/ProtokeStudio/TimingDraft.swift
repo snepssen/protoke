@@ -19,6 +19,9 @@ public final class TimingDraft {
     let lines: PyValue
     let duration: PyValue
     let source: String
+    /// The timeline these words were made from, when its hand timing should follow them:
+    /// its checksum, where each of its words went, and the words that are only shown because they were timed.
+    let earlier: PyDict?
     /// Words whose recognised timing is not good enough to highlight.
     let editable: [Int]
     /// nil means: shown, and deliberately not timed.
@@ -49,9 +52,10 @@ public final class TimingDraft {
         }
     }
 
-    public init(path: String, lines: PyValue, duration: PyValue) throws {
+    public init(path: String, lines: PyValue, duration: PyValue, earlier: PyDict? = nil) throws {
         guard let rows = lines.listValue else { throw Failure("The song's timing is damaged.") }
         self.path = path
+        self.earlier = earlier
         self.lines = lines
         baseline = Timeline(try rows.map { line in
             guard let words = line.listValue else { throw Failure("The song's timing is damaged.") }
@@ -71,7 +75,11 @@ public final class TimingDraft {
     private func readEdits() -> Edits {
         let saved = readTable(path)
         var found = Edits()
-        guard saved["source"]?.string == source, let rows = saved["edits"]?.dictValue else { return found }
+        guard var rows = saved["edits"]?.dictValue, let from = saved["source"]?.string else { return found }
+        if from != source {
+            guard let earlier, earlier["source"]?.string == from, let places = earlier["places"]?.dictValue else { return found }
+            rows = PyDict(rows.keys.compactMap { key in places[key]?.integer.map { (String($0), rows[key]!) } })
+        }
         for index in words.indices {
             guard let times = rows[String(index)] else { continue }
             if times.isNone {
@@ -143,7 +151,8 @@ public final class TimingDraft {
         var changed = edits
         changed.set(index, valid)
         let rows = PyDict(changed.order.map { (String($0), changed[$0].map(PyValue.list) ?? .none) })
-        try writeAtomically(PyValue.dict(PyDict([("source", .str(source)), ("edits", .dict(rows))])).dumped(), toPath: path)
+        let kept = earlier?["kept"]?.ifTruthy.map { [("kept", $0)] } ?? []
+        try writeAtomically(PyValue.dict(PyDict([("source", .str(source)), ("edits", .dict(rows))] + kept)).dumped(), toPath: path)
         edits = changed
     }
 

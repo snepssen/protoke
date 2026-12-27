@@ -27,13 +27,14 @@ struct ProtokeApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Add Audio…") {
-                    let paths = FilePicker.choose(FilePicker.audio, multiple: true)
-                    Task { await studio.addSongs(paths) }
-                }
-                .keyboardShortcut("o", modifiers: .command)
-                .disabled(studio.api == nil || !studio.canEditFiles)
-                Button("Open Folder or Project…") {
+                Button("Add Song / Stems…") { studio.importFiles() }
+                    .keyboardShortcut("o", modifiers: .command)
+                    .disabled(studio.api == nil || !studio.canEditFiles)
+                Button("Add Artwork…") { studio.choose(.cover) }
+                    .disabled(studio.previewSong == nil || !studio.canEditFiles)
+                Button("Add Lyrics…") { studio.choose(.lyrics) }
+                    .disabled(studio.previewSong == nil || !studio.canEditFiles)
+                Button("Open Project…") {
                     if let path = FilePicker.choose(folders: true).first { Task { await studio.addFolder(path) } }
                 }
                 .keyboardShortcut("o", modifiers: [.command, .shift])

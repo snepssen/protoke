@@ -138,13 +138,15 @@ public sealed partial class StudioWindow
                 Ui.Hint(Pick("Creativity", "directorCreativity", [("low", "Low · stable picture"), ("moderate", "Moderate · shapes"), ("high", "High · evolving scenes"), ("maximum", "Maximum · experimental")]), "How adventurous the interpretation is"),
                 Ui.Hint(Pick("Aesthetic", "directorAesthetic", [("simple", "Simple"), ("elegant", "Elegant"), ("lovely", "Lovely"), ("wild", "Wild")]), "The visual style of the treatment"),
                 Ui.Hint(Ui.Button("Regenerate", () => _ = studio.RedirectAsync(), enabled: !studio.Directing), "A new seeded arrangement from the same analysis. Nothing is recognised again."),
-                Ui.Note(studio.DirectorSummary ?? (prepared ? "The arrangement stays with the song until you regenerate it." : "The arrangement is made when the song is prepared."))
+                Ui.Note(studio.DirectorSummary ?? (!prepared ? "The arrangement is made when the song is prepared."
+                    : studio.Settings.Text("directorGeneration") == "e27" ? "This song keeps the arrangement it was saved with. Regenerate it for more movement and light."
+                    : "The arrangement stays with the song until you regenerate it."))
             ]);
         appearance.AddRange([Flag("Reduced motion", "directorReducedMotion"), Flag("Reduced flashing", "directorReducedFlashing")]);
         if (Directed)
             appearance.Add(Group("Direction details",
                 Pick("Lyric pitch", "directorPitch", [("off", "Off"), ("subtle", "Subtle"), ("expressive", "Expressive")]),
-                Pick("Artwork", "directorArtwork", [("protect", "Protected lighting"), ("depth", "Protected depth"), ("static", "Static")]),
+                Pick("Artwork", "directorArtwork", [("depth", "Moves and lights up"), ("protect", "Lights up only"), ("static", "Stays still")]),
                 Keep("Keep palette when regenerating", "palette"), Keep("Keep layout when regenerating", "layout"), Keep("Keep character direction when regenerating", "character")));
 
         var replace = Ui.Enable(Ui.Row(

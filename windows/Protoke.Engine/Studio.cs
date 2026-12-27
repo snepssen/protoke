@@ -45,13 +45,15 @@ public sealed partial class Studio : IAsyncDisposable
     public event Action<PreviewFrame>? FrameReady;
     /// <summary>These project files have to be pointed out before it opens.</summary>
     public event Action<string, MissingFile[]>? FilesMissing;
+    /// <summary>These could be songs or stems. Somebody has to say which.</summary>
+    public event Action<string[]>? ImportUnclear;
 
     /// <param name="openAudio">Opens a sound file, given its length, position and rate.</param>
     public Studio(Func<string, double, double, double, IPlayback> openAudio) => this.openAudio = openAudio;
 
     public RenderService Api => service ?? throw new StudioException("Protoke's engine is unavailable.");
     public bool Open => service is not null;
-    public WindowRules Rules { get; private set; } = new([], [], [], [], [], [], []);
+    public WindowRules Rules { get; private set; } = new([], [], [], [], [], [], [], []);
     public Settings Defaults { get; private set; } = [];
     public Settings Graphics { get; private set; } = [];
     public FacePreset[] Faces { get; set; } = [];
@@ -162,11 +164,40 @@ public sealed partial class Studio : IAsyncDisposable
         await RunAsync(async () =>
         {
             found = await Api.RequestAsync<FoundSongs>("window/open", new { paths = paths.Select(Path.GetFullPath).ToArray() });
-            foreach (var song in found.Songs ?? [])
-                if (Songs.All(known => known.Audio != song.Audio)) Songs.Add(song);
-            if (found.Songs is not null) Stage = Stage.Media;
+            if (found.Songs is not null) Add(found.Songs);
         });
+        if (found?.Unclear is { Length: > 0 } unclear) ImportUnclear?.Invoke(unclear);
         if (found is { Manifest: { } manifest, Missing: { } missing }) FilesMissing?.Invoke(manifest, missing);
+    }
+
+    private void Add(IEnumerable<Song> found)
+    {
+        foreach (var song in found)
+            if (Songs.All(known => known.Audio != song.Audio)) Songs.Add(song.Discovered());
+        Stage = Stage.Media;
+    }
+
+    public Task<ImportPlan> PlanImportAsync(IEnumerable<string> paths, string mode, string source) =>
+        Api.RequestAsync<ImportPlan>("window/import-plan", new { paths = paths.Select(Path.GetFullPath).ToArray(), mode, source });
+    public Task<ImportPlan> AddToImportAsync(ImportPlan import, IEnumerable<string> paths) =>
+        Api.RequestAsync<ImportPlan>("window/import-plan", new { plan = import.Plan, paths = paths.Select(Path.GetFullPath).ToArray() });
+    public Task<ImportPlan> AnswerImportAsync(ImportPlan import, bool together) => Api.RequestAsync<ImportPlan>("window/import-plan", new { plan = import.Plan, together });
+    public Task<ImportPlan> CorrectImportAsync(ImportPlan import, string file, string? role = null, string? song = null) =>
+        Api.RequestAsync<ImportPlan>("window/import-plan", new { plan = import.Plan, file, role, song });
+    public async Task ImportAsync(ImportPlan import)
+    {
+        var found = await Api.RequestAsync<FoundSongs>("window/import-songs", new { plan = import.Plan });
+        Add(found.Songs ?? []);
+        Changed?.Invoke();
+    }
+
+    /// <summary>Artwork or lyrics that somebody chose for the song on screen.</summary>
+    public void ChooseAsset(string asset, string path)
+    {
+        if (!Editable) return;
+        if (Previewed is not { } song) { Tell("Add a song first."); return; }
+        song.Choose(asset, path);
+        Changed?.Invoke();
     }
 
     /// <summary>Points a project at a file that moved. Returns what is still missing.</summary>
@@ -227,7 +258,8 @@ public sealed partial class Studio : IAsyncDisposable
         var command = new Settings(Settings);
         command.Put("tracks", Songs.Select(song => new
         {
-            audio = song.Audio, cover = song.Cover, lyrics = song.Lyrics, vocals = song.Vocals, lyricsText = song.LyricsText, face = song.Face, project = song.Project
+            audio = song.Audio, cover = song.Cover, lyrics = song.Lyrics, vocals = song.Vocals, lyricsText = song.LyricsText, face = song.Face, project = song.Project,
+            stems = song.Stems, cleared = song.Cleared
         }));
         command.Put("interruptible", true);
         command.Put("visualOverride", !RestoreSongAutomation);
@@ -310,7 +342,7 @@ public sealed partial class Studio : IAsyncDisposable
         command.Put("jobId", JobId);
         command.Put("track", index);
         command.Put("cover", cover);
-        if (cover is not null && index is { } song && song < Songs.Count) Songs[song].Cover = cover;
+        if (cover is not null && index is { } song && song < Songs.Count) Songs[song].Choose("cover", cover);
         return BeginAsync("retry-prepare", command);
     }
 

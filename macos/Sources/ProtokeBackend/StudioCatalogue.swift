@@ -72,7 +72,7 @@ enum StudioCatalogue {
   "directorAesthetic": "elegant",
   "directorSeed": 0,
   "directorReducedMotion": false,
-  "directorGeneration": "e27",
+  "directorGeneration": "e54",
   "compositionMode": "auto",
   "artworkFraming": "auto",
   "compositionSide": "auto",
