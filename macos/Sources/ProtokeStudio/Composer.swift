@@ -55,15 +55,6 @@ public final class Composer {
     /// Why the native renderer cannot draw this look, if it cannot.
     public var problem: String? {
         if let problem = context.rendererProblem { return problem }
-        let settings = song.settings
-        if settings.text("visualMode", "ambient") == "party", !settings.flag("director") {
-            if settings.flag("extremeMode") { return "Extreme Strobe requires Compatibility." }
-            let controls = settings["motionControls"]?.dictValue
-            if controls.map({ $0.isEmpty || $0.flag("frame") }) ?? true {
-                let selected = settings.text("partyEffect", "shuffle")
-                return selected == "shuffle" ? "Shuffle with frame motion requires Compatibility." : "\(Look.effectLabels[selected] ?? "Frame warping") requires Compatibility."
-            }
-        }
         return song.duration > 0 && song.duration <= 43_200 ? nil : "The audio duration is outside the native renderer’s range."
     }
 
@@ -71,7 +62,7 @@ public final class Composer {
     /// - surface: the renderer draws the curved visor itself. The compatibility renderer needs a flat track.
     /// - timeline: words with an unsaved change. The song's own when nil.
     public func compose(into folder: String, timeline: Timeline? = nil, surface: Bool = true, frameRate: Int = 60, audio: Bool = false) throws -> Composition {
-        let settings = song.settings, format = try VideoFormat.named(settings.text("format"))
+        let settings = song.settings
         let published = try timeline ?? song.published(), shown = song.presented(published)
         let direction = try direct(published)
         func write(_ data: Data, _ name: String) throws -> String {
@@ -79,12 +70,14 @@ public final class Composer {
             try data.write(to: URL(fileURLWithPath: path))
             return PythonPath.resolved(path)
         }
+        let format = try VideoFormat.named(settings.text("format")), staged = try direction.flatMap { try stage($0, published, format) }
         let lyrics = try write(Data(song.lyrics(shown, plan: direction.map { .dict($0.plan) }).utf8), "lyrics.ass")
         var visor: String?
         if FaceTrack.isShown(settings, direction?.plan) {
-            let track = try face.document(song, published, plan: direction?.plan, surface: surface, context: context)
+            let track = try face.document(song, published, plan: direction?.plan, surface: surface, context: context, dance: staged?.dance)
             visor = try write(track, surface && FaceTrack.curved(settings) ? "visor.visor.json" : "visor.ass")
         }
+        try listen()
         let analysis = MusicAnalysis(song.analysis, song)
         var equaliser: String?
         if settings.text("waveform", "off") != "off", let analysis {
@@ -92,10 +85,103 @@ public final class Composer {
         }
         let picture = direction == nil ? try fitted(artwork, format, folder) : artwork
         var recipe = try self.recipe(format, picture, lyrics, visor, equaliser, direction, analysis, frameRate)
+        if let staged {
+            recipe["version"] = 2
+            recipe["stage"] = .dict(staged.recipe.with(("effects", .list(EffectChoices.apply(settings, to: staged.recipe["effects"]?.listValue ?? [])))))
+        }
+        try addMotion(to: &recipe, analysis)
+        if FixedFocus.isOn(settings) { FixedFocus.hold(&recipe) }
         if context.renderer?.isMetal == false { try readable(&recipe, in: folder) }
         if !shown.words.isEmpty { recipe["cues"] = .list(cues(shown.words)) }
         if audio { recipe["audio"] = .str(PythonPath.resolved(song.audio)) }
         return Composition(recipe: recipe, folder: folder)
+    }
+
+    /// Measures the beat or the spectrum now where an effect chosen after preparation needs one.
+    func listen() throws {
+        let settings = song.settings, known = song.analysis, isDirected = settings.flag("director")
+        let hasBands = known?["bands"].map { $0["$array"] != nil || $0.truthy } ?? false, hasMotion = known?["motion"].map { !$0.isNone } ?? false
+        let spectrum = settings.text("waveform", "off") != "off", party = MotionStage.isNeeded(settings, isDirected: isDirected) || settings.text("visualMode") == "party" && !isDirected
+        guard spectrum && !hasBands || party && !hasMotion, let samples = try? SongAudio.samples(song.audio, ffmpeg: context.ffmpeg) else { return }
+        let voice = spectrum || hasBands ? song.companions["vocals"]?.string.flatMap { try? SongAudio.samples($0, ffmpeg: context.ffmpeg) } : nil
+        song.measured = SoundAnalysis.measure(samples, voice: voice, spectrum: spectrum || hasBands, party: party || hasMotion, bpm: SongOpener.tempo(settings))
+        work.append("Beat and spectrum")
+    }
+
+    // MARK: Stage
+
+    private var performance: (key: String, made: PerformanceStage, path: String)?
+    private let memory = ScoreMemory()
+    /// The curves of *Motion & light*, for as long as what decides them is the same.
+    var motion: (key: String, made: (effect: PyDict, path: String)?)?
+    struct Staged { let recipe: PyDict, dance: FaceTrack.Dance? }
+
+    /// The performance of an "e58" plan. A song keeps the score it was saved with for as long as what it was made for is the same.
+    private func stage(_ direction: Direction, _ published: Timeline, _ format: VideoFormat) throws -> Staged? {
+        let plan = direction.plan, settings = song.settings
+        guard settings.flag("director"), let performance = plan["performance"], performance.truthy else { return nil }
+        let layout = plan["layout"]?.dictValue ?? PyDict(), hasFace = FaceTrack.isShown(settings, plan)
+        var band = layout["lyrics"]?.listValue?.compactMap(\.number).nonEmpty.map { (top: $0[1], bottom: $0[1] + $0[3]) }
+        if band != nil, FixedFocus.isOn(settings) { band = FixedFocus.Style(settings).band(format) }
+        let visor = hasFace ? layout["visor"]?.listValue?.compactMap(\.number).nonEmpty ?? [0.5, 0.39, 0.62] : nil
+        let isPicture = performance["look"]?.string == "hearth"
+        var artwork: StageArtwork?
+        if isPicture {
+            guard let ffmpeg = context.ffmpeg else { throw PreparedState.Unsupported("The artwork cannot be prepared without FFmpeg.") }
+            artwork = try StageArtwork.make(direction.artwork, cover: self.artwork, layout: layout, format: format, cache: context.cache + "/director", ffmpeg: ffmpeg)
+        }
+        let scenes = (plan["scenes"]?.listValue ?? []).map { PyValue.list([$0["start"] ?? .none, $0["stage"] ?? .none]) }
+        let key = try DirectorInputs.identity(.list([
+            "score", .int(PerformanceStage.version), performance, .list(scenes), plan["seed"] ?? .none, .float(song.duration), plan["inputs"]?["keys"] ?? .none, .list((visor ?? []).map { .float(pyRound($0, 5)) }),
+            band.map { .list([.float(pyRound($0.top, 5)), .float(pyRound($0.bottom, 5))]) } ?? .none, .int(format.width), .int(format.height), isPicture ? layout["artFrame"] ?? .none : .none]))
+        let place = "\(context.cache)/director/scores"
+        if self.performance?.key != key || !TrackDiscovery.isFile(self.performance!.path) {
+            let made: PerformanceStage
+            if let known = self.performance, known.key == key { made = known.made }
+            else if let saved = PerformanceStage(saved: snapshot?["score"], key: key) { made = saved }
+            else {
+                guard let evidence = try scoreEvidence(published, direction.structure) else { throw PreparedState.Unsupported("The music of this song cannot be read.") }
+                made = try PerformanceStage(plan: plan, evidence: evidence, seconds: song.duration, room: .init(visor: visor, lyrics: band, format: format, letters: artwork?.letters ?? []), artwork: artwork, ffmpeg: context.ffmpeg, memory: memory)
+                snapshot?["score"] = made.saved(key)
+                work.append("Performance score")
+            }
+            // Named after its content as well: a saved score may differ from what this version would make for the same plan.
+            let data = made.score.data(), path = "\(place)/\(key.prefix(16))-\(FileIdentity.sha256(of: data).prefix(24)).json"
+            if !TrackDiscovery.isFile(path) {
+                try FileManager.default.createDirectory(atPath: place, withIntermediateDirectories: true)
+                try writeAtomically(data, toPath: path)
+                Self.prune(place, keeping: 24)
+            }
+            self.performance = (key, made, path)
+        }
+        let made = self.performance!.made
+        // One that is in use is never the oldest.
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: self.performance!.path)
+        return Staged(recipe: PerformanceStage.recipe(made, plan: plan, score: PythonPath.resolved(self.performance!.path), artwork: artwork, settings: settings), dance: FaceTrack.Dance(made.score, key: (self.performance!.path as NSString).lastPathComponent))
+    }
+
+    /// Scores are made again from a song in a second or two, so only the latest stay.
+    static func prune(_ folder: String, keeping count: Int) {
+        let files = ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).filter { $0.hasSuffix(".json") }.map { "\(folder)/\($0)" }
+        guard files.count > count else { return }
+        let dated = files.map { ($0, (try? FileManager.default.attributesOfItem(atPath: $0)[.modificationDate] as? Date) ?? .distantPast) }.sorted { $0.1 > $1.1 }
+        for (path, _) in dated.dropFirst(count) { try? FileManager.default.removeItem(atPath: path) }
+    }
+
+    /// The song's measurements as a performance reads them.
+    private func scoreEvidence(_ published: Timeline, _ structure: PyDict) throws -> ScoreEvidence? {
+        let saved = try measuredMusic()
+        guard let evidence = MusicEvidence(saved, numbers: song.numbers) else { return nil }
+        let happenings = Dictionary((saved["sources"]?.listValue ?? []).map { ($0["id"]?.string ?? "", $0["events"]?.listValue ?? []) }, uniquingKeysWith: { a, _ in a })
+        let sources = evidence.sources.map { source in
+            ScoreEvidence.Source(id: source.track.id, role: source.track.role, path: source.track.path, offset: source.track.role == "master" ? 0 : source.track.offset, values: source.measure.values.mapValues { $0.map(Double.init) })
+        }
+        // Events are on the master's clock already.
+        let entrances = evidence.sources.filter { $0.track.role == "effects" }.flatMap { source in
+            (happenings[source.track.id] ?? []).filter { $0["kind"]?.string?.hasSuffix("entrance") == true }.compactMap { $0["time"]?.number.map { $0 / 1e6 } }
+        }
+        let words = published.words.filter { $0.reliable && $0["start"]?.number != nil && $0.end > $0.start }.map { (start: $0.start, end: $0.end) }
+        return ScoreEvidence(step: Double(evidence.step) / 1e6, sources: sources, structure: structure, words: words, entrances: entrances)
     }
 
     // MARK: Recipe
@@ -137,7 +223,7 @@ public final class Composer {
             let compiled = Automation.compile(evidence, step, settings)
             (signals, routes, unavailable) = (compiled.signals, compiled.routes, compiled.unavailable)
         }
-        if mode == "party", let analysis, let controls = settings["motionControls"]?.dictValue, !controls.isEmpty {
+        if mode == "party", !MotionStage.isNeeded(settings, isDirected: settings.flag("director")), let analysis, let controls = settings["motionControls"]?.dictValue, !controls.isEmpty {
             let (light, hue) = Equaliser.lighting(analysis, controls)
             if !light.isEmpty { curves["light"] = .list(light) }
             if !hue.isEmpty { values["hue"] = 0; values["saturation"] = .float(0.34 * controls.number("hueStrength", 0)); curves["hue"] = .list(hue) }
@@ -278,7 +364,21 @@ public final class Composer {
     private var pictures: [String: (stamp: Date?, identity: PyValue)] = [:]
 
     /// `app.direction_for`: the plan for this song and look. The one in use is kept while they are the same.
+    ///
+    /// How lyrics are shown is not the director's concern: Fixed Focus keeps the plan that lines have, to the scene.
+    /// Only an automatic face makes room for where the lyrics now stand.
     func direct(_ published: Timeline) throws -> Direction? {
+        let found = try directed(published)
+        guard let found, FixedFocus.isOn(song.settings), let layout = found.plan["layout"]?.dictValue, layout["visor"]?.truthy == true else { return found }
+        let format = try VideoFormat.named(song.settings.text("format"))
+        let placed = Director.compositionLayout(song.settings, artwork: found.artwork, hasWords: layout["lyrics"]?.truthy == true, width: Double(format.width), height: Double(format.height),
+                                                hasArtwork: hasArtwork, band: FixedFocus.Style(song.settings).band(format))
+        guard let before = layout["visor"]?.listValue, let after = placed["visor"]?.listValue, before.count == 3, after.count == 3 else { return found }
+        let plan = found.plan.with(("layout", .dict(layout.with(("visor", .list([before[0], after[1], before[2]]))))))
+        return Direction(plan: plan, structure: found.structure, artwork: found.artwork, acoustic: found.acoustic, cache: found.cache)
+    }
+
+    private func directed(_ published: Timeline) throws -> Direction? {
         let settings = song.settings, modern = settings.text("compositionMode", "legacy") != "legacy", animated = settings.flag("director")
         if !modern {
             if !animated { return nil }
@@ -314,6 +414,9 @@ public final class Composer {
         let seed = settings["directorSeed"]?.ifTruthy ?? .int(Int(master.prefix(8), radix: 16)! % (1 << 31))
         var signatures = PyDict((Look.director + ["format", "face", "faceStyle", "faceVisor", "faceExpression", "stemMode", "acousticQuality"]).map { ($0, settings[$0] ?? PyValue.none) })
         signatures["directorSeed"] = seed
+        // Only a song of this generation is planned anew for these. Older ones keep the arrangement they have.
+        let isStaged = settings.text("directorGeneration") == "e58"
+        if isStaged { for (key, _) in Look.performance { signatures[key] = settings[key] ?? PyValue.none } }
         if let layout {
             signatures["composition"] = .dict(layout)
             for (key, name) in [("side", "compositionSide"), ("placement", "facePlacement"), ("scale", "faceScale")] { signatures[key] = settings[name] ?? PyValue.none }
@@ -326,20 +429,21 @@ public final class Composer {
         let heard = try DirectorInputs.identity(.list(words.map { word in .list(["text", "start", "end", "manual", "timing_reliable"].map { word[$0] ?? .none }) }))
         let inputs = PyDict([("master", .str(master)), ("cover", identity), ("stems", .list(stems.map(PyValue.list))), ("words", .str(heard))])
         let key = try DirectorInputs.identity(.list([.str(DirectorInputs.snapshotSchema), .dict(inputs), .dict(signatures)]))
-        if snapshot == nil, let saved = saved ?? song.section("direction", "saved")?.string { snapshot = readTable(saved, limit: 16_000_000) }
+        if snapshot == nil, let saved = saved ?? song.section("direction", "saved")?.string { snapshot = readTable(saved, limit: 80_000_000) }
         let cache = context.cache + "/director"
         if let snapshot, Self.isValid(snapshot, key, song) {
-            let plan = snapshot["plan"]!.dictValue!
+            // A saved song keeps long lists of numbers apart. The colours of a performance are such a list.
+            let plan = song.expanded(snapshot["plan"]!).dictValue!
             return Direction(plan: plan, structure: structure(snapshot["structure"]!), artwork: art, acoustic: plan.flag("acoustic"), cache: cache)
         }
         let measured = try musicStructure()
         let fresh = song.section("acoustic", "pilot")?["freshOwnership"] == .bool(true)
         let native = fresh ? readTable(song.folder + "/native-ownership.json")["analysis"]?.dictValue ?? PyDict() : PyDict()
-        let old = snapshot?["plan"]?.dictValue.flatMap { $0["schema"]?.string == DirectorInputs.planSchema && $0["inputs"]?["keys"] == .dict(inputs) ? $0 : nil }
+        let old = snapshot?["plan"].map(song.expanded)?.dictValue.flatMap { $0["schema"]?.string == DirectorInputs.planSchema && $0["inputs"]?["keys"] == .dict(inputs) ? $0 : nil }
         func rows(_ pairs: [(String, String)]) -> PyDict { PyDict(pairs.map { ($0.0, settings[$0.1] ?? PyValue.none) }) }
         let controls = rows([("intensity", "directorIntensity"), ("creativity", "directorCreativity"), ("aesthetic", "directorAesthetic"), ("profile", "directorProfile"),
                              ("reducedMotion", "directorReducedMotion"), ("reducedFlashing", "directorReducedFlashing"), ("artwork", "directorArtwork"),
-                             ("pitch", "directorPitch"), ("locks", "directorLocks")]).with(("seed", seed), ("width", .int(format.width)), ("height", .int(format.height)))
+                             ("pitch", "directorPitch"), ("generation", "directorGeneration"), ("locks", "directorLocks")] + (isStaged ? Look.performance.compactMap { settings[$0]?.truthy == true ? ($1, $0) : nil } : [])).with(("seed", seed), ("width", .int(format.width)), ("height", .int(format.height)))
         var request = PyDict([("structure", song.expanded(measured)), ("words", .list(words.map(PyValue.dict))), ("artwork", art), ("native", .dict(native)),
                               ("identity", .dict(inputs)), ("controls", .dict(controls)), ("still", false)])
         request["character"] = .dict(rows([("enabled", "face"), ("expression", "faceExpression")]))

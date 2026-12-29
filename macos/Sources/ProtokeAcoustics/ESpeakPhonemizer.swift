@@ -1,9 +1,15 @@
 import Foundation
 import ProtokePhonetics
 
-/// Uses a separately installed eSpeak NG executable. Nothing is downloaded or bundled.
+/// Uses eSpeak NG as a program of its own: the one inside the Mac app, or an installed one.
 public struct ESpeakPhonemizer: Phonemizer {
     private let executable: URL
+
+    /// The app's own eSpeak NG has its voices in the app's resources and has to be told where. An installed one knows.
+    static func environment(for executable: URL, _ base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        let voices = executable.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources/espeak-ng-data")
+        return FileManager.default.fileExists(atPath: voices.path) ? base.merging(["ESPEAK_DATA_PATH": voices.path]) { $1 } : base
+    }
 
     public init(executable: URL) { self.executable = executable }
 
@@ -11,6 +17,7 @@ public struct ESpeakPhonemizer: Phonemizer {
         let process = Process()
         let pipe = Pipe()
         process.executableURL = executable
+        process.environment = Self.environment(for: executable)
         process.arguments = ["-q", "--ipa=1", "-v", language, "--", word.text]
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice

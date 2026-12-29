@@ -17,8 +17,8 @@ public sealed partial class StudioWindow
 
     private StackPanel StudioInspector()
     {
-        var chooser = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
-        foreach (var (key, title) in new[] { ("look", "Look"), ("direction", "Direction"), ("character", "Character"), ("effects", "Effects") })
+        var chooser = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3 };
+        foreach (var (key, title) in new[] { ("look", "Look"), ("character", "Character"), ("effects", "Effects") })
         {
             var tab = new RadioButton { Content = title, IsChecked = inspectorTab == key, GroupName = "inspector", HorizontalAlignment = HorizontalAlignment.Center };
             tab.Checked += (_, _) => { inspectorTab = key; Refresh(); };
@@ -26,7 +26,7 @@ public sealed partial class StudioWindow
         }
         return Ui.Column(12, [chooser, .. inspectorTab switch
         {
-            "direction" => DirectionSections(), "character" => CharacterSections(), "effects" => EffectSections(), _ => LookSections()
+            "character" => CharacterSections(), "effects" => EffectSections(), _ => LookSections()
         }]);
     }
 
@@ -46,6 +46,7 @@ public sealed partial class StudioWindow
         (string, string)[] modes = [("auto", "Automatic"), ("artwork", "Artwork"), ("protogen", "Protogen"), ("hybrid", "Hybrid")];
         var fonts = studio.Defaults.Texts("fonts");
         var font = settings.Text("font") ?? "";
+        var focus = FocusPlacement.IsOn(settings);
         if (font.Length > 0 && !fonts.Contains(font)) fonts = [font, .. fonts];
         var custom = new TextBox { Text = font };
         custom.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) studio.Set("font", custom.Text.Trim(), rebuild: true); };
@@ -59,21 +60,24 @@ public sealed partial class StudioWindow
                 Pick("Composition", "compositionMode", Mode == "legacy" ? [.. modes, ("legacy", "Saved layout")] : modes, rebuild: true),
                 Mode is "protogen" or "legacy" ? null : Pick("Artwork framing", "artworkFraming", [("auto", "Automatic"), ("cover", "Cover"), ("fit", "Fit")])
             ], footer),
+            ArtworkSection(),
             Ui.Section("Lyrics",
             [
-                Ui.Field("Visible lines", Ui.Choice([("1", "One"), ("2", "Two"), ("3", "Three"), ("4", "Four"), ("5", "Five")], $"{settings.Number("lineCount") ?? 2:0}", lines => studio.Set("lineCount", int.Parse(lines)))),
+                Pick("Display", "lyricDisplay", [("lines", "Lines"), ("focus", "Fixed Focus")], rebuild: true),
+                focus ? null : Ui.Field("Visible lines", Ui.Choice([("1", "One"), ("2", "Two"), ("3", "Three"), ("4", "Four"), ("5", "Five")], $"{settings.Number("lineCount") ?? 2:0}", lines => studio.Set("lineCount", int.Parse(lines)))),
                 Pick("Typeface", "font", fonts.Select(name => (name, name))),
-                Pick("Size", "sizeMode", [("big", "Large"), ("default", "Standard"), ("dense", "Compact")]),
-                Pick("Position", "lyricPosition", [("lower", "Lower third"), ("center", "Centre")]),
+                focus ? null : Pick("Size", "sizeMode", [("big", "Large"), ("default", "Standard"), ("dense", "Compact")]),
+                focus ? null : Pick("Position", "lyricPosition", [("lower", "Lower third"), ("center", "Centre")]),
+                .. focus ? FocusControls() : [],
                 studio.Track is { } track ? Highlighting(track) : null,
                 Swatch("Highlight colour", "accent"),
-                Directed ? Ui.Note("Auto Director chooses the lyric colours to suit the artwork. Turn it off in Direction to set your own.") : null,
+                Directed ? Ui.Note("Auto Director chooses the lyric colours to suit the artwork. Turn it off in Effects to set your own.") : null,
                 Group("More lyric options",
                     Ui.Enable(Ui.Field("Colour theme", Ui.Choice(studio.Rules.Palettes.Select(name => (name, Ui.Title(name))), settings.Text("lyricPalette") ?? "custom", name => _ = studio.SelectPaletteAsync(name))), !Directed),
-                    Swatch("Active line", "active"), Swatch("Inactive lines", "inactive"),
-                    Ui.Enable(Ui.Toggle("Vary the active line colour", settings.List("activeColors").Length > 0, on => _ = studio.VaryColoursAsync(on)), !Directed),
-                    Pick("Spacing", "spacing", [("tight", "Tight"), ("normal", "Normal"), ("wide", "Wide")]),
-                    Flag("Smart size", "smartSize"), Ui.Hint(Ui.Field("Custom typeface", custom), "Type a name and press Enter"))
+                    Swatch(focus ? "Lingering text" : "Active line", "active"), Swatch(focus ? "Upcoming text" : "Inactive lines", "inactive"),
+                    Ui.Enable(Ui.Toggle(focus ? "Vary the highlight by line" : "Vary the active line colour", settings.List("activeColors").Length > 0, on => _ = studio.VaryColoursAsync(on)), !Directed),
+                    focus ? null : Pick("Spacing", "spacing", [("tight", "Tight"), ("normal", "Normal"), ("wide", "Wide")]),
+                    focus ? null : Flag("Smart size", "smartSize"), Ui.Hint(Ui.Field("Custom typeface", custom), "Type a name and press Enter"))
             ])
         ];
         if (studio.SavedLooks is { Length: > 0 } looks)
@@ -88,9 +92,41 @@ public sealed partial class StudioWindow
         return [.. sections];
     }
 
-    // Direction
+    /// <summary>The controls of Fixed Focus: where the active text stands and what is shown beside it.</summary>
+    private UIElement?[] FocusControls()
+    {
+        List<UIElement?> controls =
+        [
+            Ui.Hint(Amount("Size", "focusSize", .12, .04, .4), "One size for the whole song."),
+            Ui.Hint(Amount("Box width", "focusWidth", .44, .1, .95), "The space kept for the active text. Upcoming text starts after it, whatever the word."),
+            Ui.Note("The longest word has to fit its box. A wider box allows larger text."),
+            Pick("Alignment", "focusAlign", [("left", "Left"), ("center", "Centre"), ("right", "Right")]),
+            Amount("Horizontal", "focusX", .3, .05, .95), Amount("Vertical", "focusY", .74, .05, .95),
+            Ui.Note("You can also drag the text in the preview."),
+            Ui.Named(Ui.Button("Reset", () =>
+            {
+                foreach (var (key, value) in FocusPlacement.Standard) studio.Set(key, value);
+                Refresh();
+            }), "Reset lyric position"),
+            Ui.Hint(Ui.Range("Linger", studio.Settings.Number("focusLinger") ?? 0, 0, 2, value => $"{value:0.0} s", value => studio.Set("focusLinger", value)),
+                "How long text stays after its sound ends. The next text always starts on time."),
+            Pick("Upcoming text", "focusAhead", [("none", "None"), ("segments", "Segments"), ("words", "Words")], rebuild: true)
+        ];
+        if (FocusPlacement.ShowsUpcoming(studio.Settings))
+            controls.AddRange(
+            [
+                Ui.Field("How many", Ui.Choice(Enumerable.Range(1, 5).Select(count => ($"{count}", $"{count}")), $"{studio.Settings.Number("focusCount") ?? 3:0}", count => studio.Set("focusCount", int.Parse(count)))),
+                Pick("Position", "focusNextPlace", [("right", "Right of the active text"), ("below", "Below the active text")]),
+                Pick("Arrangement", "focusFlow", [("horizontal", "Row"), ("vertical", "Stack")]),
+                Group("Upcoming text style", Amount("Size", "focusNextSize", .42, .2, .9), Amount("Opacity", "focusOpacity", .7, .1, 1), Amount("Spacing", "focusSpacing", .3, 0, 1.5),
+                    Amount("Across", "focusNextX", 0, -.9, .9), Amount("Down", "focusNextY", 0, -.9, .9))
+            ]);
+        return [.. controls];
+    }
 
-    private UIElement?[] DirectionSections()
+    // The director
+
+    private List<UIElement?> DirectorSections()
     {
         var prepared = studio.Track is not null;
         List<UIElement?> appearance = [Flag("Auto Director", "director", rebuild: true)];
@@ -103,47 +139,79 @@ public sealed partial class StudioWindow
                 Ui.Hint(Pick("Creativity", "directorCreativity", [("low", "Low · stable picture"), ("moderate", "Moderate · shapes"), ("high", "High · evolving scenes"), ("maximum", "Maximum · experimental")]), "How adventurous the interpretation is"),
                 Ui.Hint(Pick("Aesthetic", "directorAesthetic", [("simple", "Simple"), ("elegant", "Elegant"), ("lovely", "Lovely"), ("wild", "Wild")]), "The visual style of the treatment"),
                 Ui.Hint(Ui.Button("Regenerate", () => _ = studio.RedirectAsync(), enabled: !studio.Directing), "A new seeded arrangement from the same analysis. Nothing is recognised again."),
-                Ui.Note(studio.DirectorSummary ?? (prepared ? "The arrangement stays with the song until you regenerate it." : "The arrangement is made when the song is prepared."))
+                Ui.Note(studio.DirectorSummary ?? (!prepared ? "The arrangement is made when the song is prepared."
+                    : studio.Settings.Text("directorGeneration") is "e54" or "e27" ? "This song keeps the arrangement it was saved with. Regenerate it, or choose a performance, for the new one."
+                    : "The arrangement stays with the song until you regenerate it."))
             ]);
-        appearance.AddRange([Flag("Reduced motion", "directorReducedMotion"), Flag("Reduced flashing", "directorReducedFlashing")]);
         if (Directed)
-            appearance.Add(Group("Direction details",
+            appearance.AddRange([Flag("Reduced motion", "directorReducedMotion"), Flag("Reduced flashing", "directorReducedFlashing"), Group("Direction details",
                 Pick("Lyric pitch", "directorPitch", [("off", "Off"), ("subtle", "Subtle"), ("expressive", "Expressive")]),
-                Pick("Artwork", "directorArtwork", [("protect", "Protected lighting"), ("depth", "Protected depth"), ("static", "Static")]),
-                Keep("Keep palette when regenerating", "palette"), Keep("Keep layout when regenerating", "layout"), Keep("Keep character direction when regenerating", "character")));
+                Keep("Keep palette when regenerating", "palette"), Keep("Keep layout when regenerating", "layout"), Keep("Keep character direction when regenerating", "character"))]);
+        List<UIElement?> sections = [Ui.Section("Auto Director", appearance)];
+        if (Directed && Mode != "legacy") sections.Add(Ui.Section("Director's effects", PerformanceControls()));
+        sections.Add(Ui.Section("", [Ui.Hint(Amount("Absurdity", "directorAbsurdity", 0, 0, 1),
+            "How far past good taste everything goes: the picture bends, figures wobble, ribbons and bars overreach. Lyrics stay where they are.")]));
+        return sections;
+    }
 
+    private UIElement ArtworkSection()
+    {
+        var prepared = studio.Track is not null;
         var replace = Ui.Enable(Ui.Row(
             Ui.Button("Replace Artwork…", () => { if (Ui.PickFiles(this, "Choose artwork", Ui.Images).FirstOrDefault() is { } path) _ = studio.ReplaceArtworkAsync(path); }),
             Ui.Hint(Ui.Button("Procedural", () => _ = studio.ReplaceArtworkAsync(null)), "Use a generated background instead of the artwork")), prepared);
-        UIElement?[] musical = prepared
-            ?
-            [
-                Ui.Range("Strength", studio.LiveIntensity, 0, 1.5, Ui.Percent, studio.SetIntensity),
-                Ui.Button("Music Preset…", ChangeMusicPreset),
-                studio.Track!.Summary.AcousticSources is { Length: > 0 } ? Ui.Button("Edit Modulation Routes…", EditRoutes) : null
-            ]
-            :
-            [
-                Ui.Field("Preset", Ui.Choice(Presets.Select(name => (name, Ui.Title(name))), studio.Settings.Text("automationPreset") ?? "off", name =>
-                {
-                    studio.Settings.Put("automationPreset", name);
-                    studio.Settings.Remove("automationRoutes");
-                    studio.RestoreSongAutomation = false;
-                    Refresh();
-                })),
-                Ui.Toggle("Restore saved song automation", studio.RestoreSongAutomation, on => studio.RestoreSongAutomation = on)
-            ];
-        return
-        [
-            Ui.Section("Appearance", appearance, "Intensity, creativity and aesthetic are independent. Regenerating reuses the analysis and keeps lyric timing exactly."),
-            Ui.Section("Artwork", [replace], prepared ? null : "Choose artwork for a song in Media before preparing."),
-            Ui.Section("Musical automation", musical, prepared ? "Routes from stems and musical features to visual layers." : "A musical preset is analysed during preparation.")
-        ];
+        return Ui.Section("Artwork", [replace], prepared ? null : "Choose artwork for a song in Media before preparing.");
     }
 
-    private string[] Presets => studio.Defaults.Texts("automationPresets") is { Length: > 0 } names ? names : ["off"];
+    /// <summary>Only for songs saved with a preset that Auto Director has replaced.</summary>
+    private UIElement? OlderAutomationSection() => studio.Track is null || !studio.OlderAutomation || studio.Settings.Is("director") ? null :
+        Ui.Section("Older musical preset", [Ui.Button("Remove", () => _ = studio.RemoveOlderAutomationAsync())], "This song keeps its look until you remove the preset.");
 
-    private CheckBox Keep(string label, string key) => Ui.Toggle(label, studio.Settings.Fields("directorLocks")?.Is(key) == true, on => studio.SetField("directorLocks", key, on));
+    private CheckBox Keep(string label, string key) => Ui.Toggle(label, studio.Settings.Texts("directorLocks")?.Contains(key) == true, on =>
+    {
+        var locks = (studio.Settings.Texts("directorLocks") ?? []).Where(name => name != key);
+        studio.Set("directorLocks", (on ? locks.Append(key) : locks).Order().ToArray());
+    });
+
+    /// <summary>The director's effects: a switch for each, and what can be set about it.</summary>
+    private IEnumerable<UIElement?> PerformanceControls()
+    {
+        var settings = studio.Settings;
+        var hasArtwork = (studio.Previewed?.Cover ?? settings.Text("cover")) is not null;
+        foreach (var effect in EffectRules.Shown(studio.Rules.Effects, settings, hasArtwork))
+        {
+            var isOn = EffectRules.IsOn(effect.Id, settings);
+            yield return Ui.Hint(Ui.Toggle(effect.Title, isOn, on => studio.Change(changed => EffectRules.Turn(effect.Id, on, changed))), effect.About);
+            if (!isOn) continue;
+            List<UIElement?> inside = [Ui.Range(effect.Strength, EffectRules.Amount(effect.Id, settings), 0, 2, Ui.Percent, amount =>
+            {
+                var changed = new Settings().With(settings);
+                EffectRules.SetAmount(effect.Id, amount, changed);
+                studio.Set("directorEffects", changed.Fields("directorEffects"));
+            })];
+            if (effect.Id == "bars")
+            {
+                var stems = (studio.Track?.Summary.AcousticSources ?? []).Where(stem => stem.Role is not ("master" or "vocals" or "backing-vocals")).ToArray();
+                (string, string)[] sounds = [("master", "Whole song"), .. stems.Length > 1 ? new[] { ("instruments", "All instruments") } : [], .. stems.Select(stem => (stem.Id, Ui.Title(stem.Id)))];
+                inside.AddRange([
+                    Ui.Hint(Amount("Height", "directorBarHeight", .48, .05, 1.5), "How tall the loudest bar wants to be, of the picture's height"),
+                    Ui.Hint(Amount("Baseline", "directorBarBaseline", .661, .05, .98), "Where the bars stand, from the top of the picture"),
+                    Ui.Hint(Amount("Maximum reach", "directorBarReach", .351, .05, 1.5), "No bar goes further than this. Large values let them leave the picture."),
+                    Pick("Left side", "directorBankLeft", sounds), Pick("Right side", "directorBankRight", sounds)]);
+            }
+            if (effect.Id == "subjects") inside.Add(Pick("Together or apart", "directorSubjects", [("independent", "Each to their own voice"), ("collective", "Together")]));
+            yield return Group($"{effect.Title}: settings", [.. inside]);
+        }
+        if (!EffectRules.ShowsArtwork(settings, hasArtwork) || Mode == "hybrid")
+            yield return Ui.Hint(Pick("Head movement", "directorDance", [("automatic", "Automatic"), ("infinity", "Figure eight"), ("sway", "Sway"), ("nod", "Nod"), ("still", "Still")]),
+                "On the song's beat. It rests where the beat is unsure. Mouth and eyes stay as they are.");
+        if (EffectRules.KeepsOlderArrangement(settings)) yield return Ui.Note("This song keeps an earlier arrangement. Regenerate it to choose its effects one by one.");
+        else if (settings.Text("directorArtwork") == "static")
+        {
+            yield return Ui.Note("This profile keeps the artwork still.");
+            yield return Ui.Button("Let the Artwork Move", () => studio.Set("directorArtwork", "depth", rebuild: true));
+        }
+    }
 
     // Character
 
@@ -249,23 +317,26 @@ public sealed partial class StudioWindow
         StackPanel Slide(string label, string key, double fallback, double low = 0, double high = 1, bool times = false) =>
             Ui.Range(label, motion.Number(key) ?? fallback, low, high, times ? value => $"{value:0.00}×" : Ui.Percent, value => SetMotion(key, value));
 
-        List<UIElement?> movement = [Channel("Frame motion", "frame")];
-        if (motion.Is("frame"))
+        var shows = EffectRules.ShowsMotion(studio.Settings);
+        List<UIElement?> movement = Directed ? [Ui.Hint(Flag("Use with the director", "directorMotion", rebuild: true), "Bends and lights everything behind the character and the lyrics, on top of the director's effects")] : [];
+        if (shows) movement.Add(Channel("Frame motion", "frame"));
+        if (shows && motion.Is("frame"))
         {
             movement.Add(Pick("Effect", "partyEffect", effects.Select(effect => (effect, Name(effect))), rebuild: true));
             if (studio.Settings.Text("partyEffect") == "shuffle")
-                movement.AddRange(effects.Where(effect => effect != "shuffle").Select(effect => Ui.Toggle(Name(effect), motion.Texts("enabled").Contains(effect), on =>
+                movement.Add(Group("In the shuffle", [.. effects.Where(effect => effect != "shuffle").Select(effect => Ui.Toggle(Name(effect), motion.Texts("enabled").Contains(effect), on =>
                 {
                     var selected = Motion.Texts("enabled").ToHashSet();
                     if (on) selected.Add(effect); else selected.Remove(effect);
                     SetMotion("enabled", effects.Where(selected.Contains).ToArray());
-                })));
+                }))]));
             movement.Add(Ui.Field("Speed", Ui.Choice([("0.5", "½×"), ("1", "1×"), ("2", "2×")], (motion.Number("frameSpeed") ?? 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
                 speed => SetMotion("frameSpeed", double.Parse(speed, System.Globalization.CultureInfo.InvariantCulture)))));
             movement.Add(Slide("Strength", "frameStrength", 0.8));
         }
         foreach (var (label, key, speed, strength) in new[] { ("Edge lighting", "lights", 0.75, 0.55), ("Hue shifts", "hue", 1, 0.65) })
         {
+            if (!shows) break;
             movement.Add(Channel(label, key));
             if (motion.Is(key)) movement.AddRange([Slide("Speed", key + "Speed", speed, 0.25, 2, times: true), Slide("Strength", key + "Strength", strength)]);
         }
@@ -280,20 +351,21 @@ public sealed partial class StudioWindow
                 legend.Inlines.Add(label + "   ");
             }
         }
-        var strobe = studio.Settings.Is("extremeMode");
+        var strobe = EffectRules.IsStrobing(studio.Settings);
+        movement.AddRange(
+        [
+            Ui.Button(strobe ? "Disable Extreme Strobe" : "Enable Extreme Strobe…", () =>
+            {
+                if (strobe || Ui.Ask(this, "Enable Extreme Strobe?", "Rapid full-frame flashes can trigger seizures. Warn viewers before sharing an export.", "Enable Extreme Strobe") is not null)
+                    studio.Change(changed => EffectRules.Strobe(!strobe, changed, motion));
+            }),
+            Ui.Note("Rapid full-frame flashes on every beat, in the preview too. Seizure risk.", warning: true)
+        ]);
         return
         [
-            Ui.Section("Motion & light", movement, "The native renderer draws ambient motion, edge lighting and hue. Frame warps and Extreme Strobe export through Compatibility."),
+            .. DirectorSections(), Ui.Section("Motion & light", movement),
             Ui.Section("Equaliser", [Pick("Equaliser", "waveform", [("off", "Off"), ("center", "Centred"), ("bottom", "Bottom"), ("side", "Right side")], rebuild: true), legend]),
-            Ui.Section("Strobe",
-            [
-                Ui.Button(strobe ? "Disable Extreme Strobe" : "Enable Extreme Strobe…", () =>
-                {
-                    if (strobe || Ui.Ask(this, "Enable Extreme Strobe?", "Rapid full-frame flashes can trigger seizures. Warn viewers before sharing an export.", "Enable Extreme Strobe") is not null)
-                        studio.Set("extremeMode", !strobe, rebuild: true);
-                }, enabled: studio.Track is null),
-                Ui.Note((studio.Track is null ? "" : "Set before preparing. ") + "Rapid full-frame flashes. Seizure risk.", warning: true)
-            ])
+            OlderAutomationSection()
         ];
     }
 }

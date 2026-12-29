@@ -70,3 +70,37 @@ version in their keys, so a different runtime never reuses another's result. The
 bundled runtime is pinned to 1.24.2. MLX recognition records the MLX Swift version
 instead. Words saved by the compared Python release (`parakeet-mlx` 0.8.1 on MLX
 0.32.5) are still reused, because hand corrections belong to exactly those words.
+
+## E42 research path
+
+The E42 experiment lives entirely outside the shipped graph. Its input is
+PCM at the master sample rate. Each E9 frame retains its integer centre. One temporal
+encoder estimates mapped, construction and measured activity landmarks, voice and
+noise envelopes, family scores, renewal and continuity. E39 search interprets the mapped
+peaks as tentative spans and keeps unmatched alternatives in the evidence record.
+Two spans may overlap. Only the scorer sees edit positions. A component may lack a
+boundary or coexist with another component.
+
+| Responsibility | Output and boundary of the experiment |
+|---|---|
+| 1. Acoustic features | E9 multiresolution observations and Stem Forge YIN |
+| 2. Acoustic occurrence and component analysis | E42 experimental evidence stops here. No text inputs |
+| 3. Phonetic interpretation | A later consumer may propose phones from evidence |
+| 4. Pronunciation and word ownership | A later lattice can consult ASR and supplied text |
+| 5. Graphemes and syllables | Protected partial mapping stays downstream |
+| 6. Application behaviour | Presentation, highlighting and correction policy belong to the consumer |
+
+No E42 output is published into a project. Real-3 stays optional and disabled by default.
+
+## Sound timing inside words (E47)
+
+Optional last analysis step on macOS. Input: published words (never changed), the voice, E9 measurements, the phoneme recogniser's
+output, eSpeak's sounds and one 832 KB model. Output: `word-sounds.json` beside the prepared song, and the same projection the
+acoustic pilot uses, so editing, saving, preview and export need no second path. Off, missing or failed, words stay whole.
+See the report.
+
+Since E49 the projection is `protoke.word-sounds.projection/2`. Each highlighting mode has parts of its own, already final: syllables come first, sounds never replace one,
+and nothing is shorter than two frames (four in *Adaptive*). The mouth reads the `sound` parts. `/1`, the pilot's and imported projections are read as before. The pinned model
+file decides which judgement of cuts runs (`protoke.word-sounds-model/1` today, `/2` for the learned one).
+
+Since E50 the model comes from the model store (`ModelCatalogue.wordSounds`), never from the app. When the display ends a word early, `Presentation.shown` joins a last part that is too short to the one before it.

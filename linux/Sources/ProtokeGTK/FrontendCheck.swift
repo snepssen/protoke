@@ -17,6 +17,8 @@ final class FrontendCheck {
     /// Each step waits until it returns true.
     private lazy var steps: [(String, (LinuxStudio) -> Bool)] = [
         ("add a song", { $0.songs.count == 1 && !$0.busy }),
+        ("ask what new files are", { $0.importFiles(); return true }),
+        ("close the import window", { [unowned self] _ in panel("Add Song / Stems") { self.picture("import") } }),
         ("prepare", { [unowned self] in picture("media") && activate($0.window, "Prepare") }),
         ("open the prepared song", { $0.track != nil && !$0.busy && $0.liveFrame != nil && !$0.previewBusy }),
         ("play", { [unowned self] in
@@ -43,10 +45,26 @@ final class FrontendCheck {
             return true
         }),
         ("draw the new look", { [unowned self] in !$0.previewBusy && $0.liveLook == $0.appliedLook && $0.liveFrame?.pixels != previous }),
+        ("show Fixed Focus", { [unowned self] studio in
+            guard !studio.livePending, !studio.previewBusy, picture("look") else { return false }
+            previous = studio.liveFrame?.pixels
+            studio.set("lyricDisplay", .string("focus"), rebuild: true)
+            return true
+        }),
+        ("draw Fixed Focus", { [unowned self] in !$0.previewBusy && !$0.livePending && $0.liveLook == $0.appliedLook && $0.liveFrame?.pixels != previous }),
+        ("drag its text", { [unowned self] studio in
+            guard picture("focus") else { return false }
+            previous = studio.liveFrame?.pixels
+            return studio.stageView.checkDrag(0.1, -0.3) && abs((studio.settings["focusX"]?.number ?? 0) - 0.4) < 0.002 && abs((studio.settings["focusY"]?.number ?? 0) - 0.44) < 0.002
+        }),
+        ("draw it there", { [unowned self] in
+            !$0.previewBusy && !$0.livePending && $0.liveLook == $0.appliedLook && $0.liveFrame?.pixels != previous && picture("focus-moved")
+        }),
+        ("show lines again", { $0.set("lyricDisplay", .string("lines"), rebuild: true); return true }),
         ("turn on the director", { studio in
             guard !studio.previewBusy else { return false }
             studio.set("director", .bool(true), rebuild: true)
-            studio.inspectorTab = "direction"
+            studio.inspectorTab = "effects"
             return true
         }),
         ("regenerate", { [unowned self] studio in
@@ -118,13 +136,17 @@ final class FrontendCheck {
         return gtk_widget_activate(item) != 0
     }
 
-    private var photographed: Set<String> = []
+    private var photographed: [String: Date] = [:]
 
     /// Asks the script outside for a picture of the screen, and gives it time to take one.
     private func picture(_ name: String) -> Bool {
         let request = output.deletingLastPathComponent().appendingPathComponent("picture-\(name)")
-        if photographed.insert(name).inserted { try? Data().write(to: request) }
-        return Date().timeIntervalSince(began) > 1.2
+        guard let asked = photographed[name] else {
+            photographed[name] = Date()
+            try? Data().write(to: request)
+            return false
+        }
+        return Date().timeIntervalSince(asked) > 1.2
     }
 
     private func panel(_ title: String, _ ready: () -> Bool) -> Bool {
@@ -152,7 +174,8 @@ final class FrontendCheck {
     func advance() -> Int32 {
         guard step < steps.count else { return finish(true, "Every step passed: " + steps.map(\.0).joined(separator: ", ") + ".") }
         let (name, attempt) = steps[step]
-        if Date().timeIntervalSince(began) > (step == 2 || name == "finish the video" ? 45 : 20) {
+        // A performance takes four cores without a graphics card about 0.4 s a frame, and this exports five seconds.
+        if Date().timeIntervalSince(began) > (name == "finish the video" ? 300 : name == "open the prepared song" ? 45 : 20) {
             return finish(false, "Could not \(name). Stage \(studio.stage.rawValue), job \(studio.job?.status ?? "none"), busy \(studio.busy), "
                 + "preview \(studio.previewFallback ?? studio.previewIssue ?? "no message"), sound \(studio.playback?.error ?? "no message"), notice \(studio.noticeForCheck).")
         }

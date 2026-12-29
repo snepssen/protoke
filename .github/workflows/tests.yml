@@ -52,7 +52,9 @@ jobs:
       - name: Assemble archives and verify hashes without drafting a release
         run: |
           version="$(python scripts/release.py version)"
-          python scripts/release.py assemble "v$version" "$RUNNER_TEMP/platform-packages" "$RUNNER_TEMP/protoke-draft"
+          source="$RUNNER_TEMP/Protoke-$version-media-tools-source.tar"
+          python scripts/media_tools.py sources "$source" --sources "$RUNNER_TEMP/media-sources" --download
+          python scripts/release.py assemble "v$version" "$RUNNER_TEMP/platform-packages" "$RUNNER_TEMP/protoke-draft" "$source"
           cd "$RUNNER_TEMP/protoke-draft"
           sha256sum --strict -c SHA256SUMS
           cat release-notes.md >> "$GITHUB_STEP_SUMMARY"

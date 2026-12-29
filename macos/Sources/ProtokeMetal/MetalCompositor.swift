@@ -196,6 +196,9 @@ public final class MetalCompositor {
     }
     private let blank: any MTLTexture
     private let artworkBytes: Int
+    private let stage: MetalStage?
+    /// The character and the lyrics on their own, for a stage.
+    private var cast: [any MTLTexture] = []
 
     public static func libassPath() -> String? {
         let custom = ProcessInfo.processInfo.environment["PROTOKE_LIBASS"]
@@ -281,6 +284,7 @@ public final class MetalCompositor {
             }
         }
         layers = sources
+        stage = try composition.stage.map { try MetalStage($0, baseURL: baseURL, device: device, output: attachment.pixelFormat) }
         artworkBytes = textures.values.reduce(0) { $0 + $1.allocatedSize }
         metrics.visorGeometryBytes = layers.reduce(0) { total, source in
             if case .curved(let visor) = source { return total+visor.nativeBytes }
@@ -298,49 +302,23 @@ public final class MetalCompositor {
             if case .ass(let track) = source { try track.update(time: time) }
         }
         metrics.coverageSeconds += ProcessInfo.processInfo.systemUptime - started
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = target
-        let visorOnly = layers.count == 1 && visorPipeline != nil
-        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, visorOnly ? 0 : 1)
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].storeAction = .store
-        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
-            throw RenderFailure.resource("Could not start the Metal render pass.")
-        }
-        encoder.setRenderPipelineState(pipeline)
-        let t = Float(time) / 1_000_000
-        let level = intensity ?? composition.automationIntensity ?? 1
-        let width = Float(target.width)
-        for (layer, source) in zip(composition.layers, layers) {
-            switch source {
-            case .image(let texture):
-                draw([quad(layer, time: time, intensity: level, texture: texture)], texture: texture, mode: 0, time: t, width: width, encoder: encoder)
-            case .ass(let track):
-                if let atlas = track.atlas, !track.quads.isEmpty {
-                    let items = layer.values == nil && layer.curves == nil && layer.routes == nil && layer.rect == nil
-                        && layer.color == nil && (routes(for: layer)?.isEmpty ?? true) ? track.quads : transformCoverage(track.quads, layer: layer, time: time, intensity: level)
-                    draw(items, texture: atlas, mode: 1, time: t, width: width, encoder: encoder)
+        if let stage {
+            if cast.first?.width != target.width || cast.first?.height != target.height {
+                cast = try (0..<(composition.front > 0 ? 3 : 2)).map { _ in
+                    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: target.width, height: target.height, mipmapped: false)
+                    (descriptor.usage, descriptor.storageMode) = ([.renderTarget, .shaderRead], .private)
+                    guard let texture = device.makeTexture(descriptor: descriptor) else { throw RenderFailure.resource("The stage could not be allocated.") }
+                    return texture
                 }
-            case .curved(let visor):
-                let pose = visor.pose(time:time,width:target.width,height:target.height)
-                let appearance = quad(layer,time:time,intensity:level)
-                var light = pose.light
-                var geometry = Quad(rect:pose.rect,color:pose.color*appearance.color)
-                var globals = SIMD4(width/Float(target.height),t,0,width)
-                encoder.setRenderPipelineState(visorPipeline!)
-                encoder.setVertexBytes(&geometry,length:MemoryLayout<Quad>.stride,index:0)
-                encoder.setVertexBytes(&globals,length:MemoryLayout.size(ofValue:globals),index:1)
-                encoder.setFragmentBytes(&light,length:MemoryLayout<CurvedVisor.Light>.stride,index:2)
-                encoder.setFragmentBuffer(visor.masks,offset:0,index:3)
-                encoder.drawPrimitives(type:.triangleStrip,vertexStart:0,vertexCount:4)
-                encoder.setRenderPipelineState(pipeline)
-            case .solid:
-                draw([quad(layer, time: time, intensity: level)], texture: blank, mode: 2, time: t, width: width, encoder: encoder)
-            case .particles:
-                draw(particles(layer, time: time, intensity: level), texture: blank, mode: layer.values?["fall"] == nil ? 2 : 3, time: t, width: width, encoder: encoder)
             }
+            let front = composition.front, over = composition.layers.indices.dropFirst(front)
+            if front > 0 { try paint(Array(composition.layers.indices.prefix(front)), time: time, into: cast[2], isClear: false, intensity: intensity, command: command) }
+            try paint(over.filter { composition.layers[$0].kind == .visor }, time: time, into: cast[0], isClear: true, intensity: intensity, command: command)
+            try paint(over.filter { composition.layers[$0].kind != .visor }, time: time, into: cast[1], isClear: true, intensity: intensity, command: command)
+            try stage.draw(time: time, face: cast[0], lyrics: cast[1], backdrop: front > 0 ? cast[2] : nil, into: target, with: command)
+        } else {
+            try paint(Array(composition.layers.indices), time: time, into: target, isClear: layers.count == 1 && visorPipeline != nil, intensity: intensity, command: command)
         }
-        encoder.endEncoding()
         if let drawable { command.present(drawable) }
         command.commit()
         command.waitUntilCompleted()
@@ -359,9 +337,58 @@ public final class MetalCompositor {
         metrics.layerUploadsBytes = upload
         metrics.visorUploadsBytes = visorUpload
         metrics.peakFrameUploadBytes = max(metrics.peakFrameUploadBytes, upload - previous)
-        metrics.assetAndAtlasBytes = layers.reduce(artworkBytes + metrics.visorGeometryBytes) { bytes, source in
+        metrics.assetAndAtlasBytes = layers.reduce(artworkBytes + metrics.visorGeometryBytes + (stage?.bytes ?? 0)) { bytes, source in
             if case .ass(let track) = source { bytes + (track.atlas?.allocatedSize ?? 0) } else { bytes }
         }
+    }
+
+    /// Draws layers in their order into a picture.
+    private func paint(_ indices: [Int], time: Int64, into target: any MTLTexture, isClear: Bool, intensity: Double?, command: any MTLCommandBuffer) throws {
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, isClear ? 0 : 1)
+        pass.colorAttachments[0].loadAction = .clear
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else {
+            throw RenderFailure.resource("Could not start the Metal render pass.")
+        }
+        encoder.setRenderPipelineState(pipeline)
+        let t = Float(time) / 1_000_000
+        let level = intensity ?? composition.automationIntensity ?? 1
+        let place = stage?.cast(at: time) ?? .zero
+        let width = Float(target.width)
+        for index in indices {
+            let layer = composition.layers[index], source = layers[index]
+            switch source {
+            case .image(let texture):
+                draw([quad(layer, time: time, intensity: level, texture: texture)], texture: texture, mode: 0, time: t, width: width, encoder: encoder)
+            case .ass(let track):
+                if let atlas = track.atlas, !track.quads.isEmpty {
+                    var items = layer.values == nil && layer.curves == nil && layer.routes == nil && layer.rect == nil
+                        && layer.color == nil && (routes(for: layer)?.isEmpty ?? true) ? track.quads : transformCoverage(track.quads, layer: layer, time: time, intensity: level)
+                    if layer.kind == .visor, place != .zero { for i in items.indices { items[i].rect.x += place.x; items[i].rect.y += place.y } }
+                    draw(items, texture: atlas, mode: 1, time: t, width: width, encoder: encoder)
+                }
+            case .curved(let visor):
+                let pose = visor.pose(time:time,width:target.width,height:target.height)
+                let appearance = quad(layer,time:time,intensity:level)
+                var light = pose.light
+                var geometry = Quad(rect:pose.rect+SIMD4(place.x,place.y,0,0),color:pose.color*appearance.color)
+                var globals = SIMD4(width/Float(target.height),t,0,width)
+                encoder.setRenderPipelineState(visorPipeline!)
+                encoder.setVertexBytes(&geometry,length:MemoryLayout<Quad>.stride,index:0)
+                encoder.setVertexBytes(&globals,length:MemoryLayout.size(ofValue:globals),index:1)
+                encoder.setFragmentBytes(&light,length:MemoryLayout<CurvedVisor.Light>.stride,index:2)
+                encoder.setFragmentBuffer(visor.masks,offset:0,index:3)
+                encoder.drawPrimitives(type:.triangleStrip,vertexStart:0,vertexCount:4)
+                encoder.setRenderPipelineState(pipeline)
+            case .solid:
+                draw([quad(layer, time: time, intensity: level)], texture: blank, mode: 2, time: t, width: width, encoder: encoder)
+            case .particles:
+                draw(particles(layer, time: time, intensity: level), texture: blank, mode: layer.values?["fall"] == nil ? 2 : 3, time: t, width: width, encoder: encoder)
+            }
+        }
+        encoder.endEncoding()
     }
 
     private func draw(_ quads: [Quad], texture: any MTLTexture, mode: Float, time: Float, width: Float,

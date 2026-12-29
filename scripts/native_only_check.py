@@ -140,7 +140,7 @@ class Check(Report):
         own = Path.home() / "Library/Caches/protoke"
         links = {hub / "hub": Path(os.environ.get("HF_HUB_CACHE") or Path.home() / ".cache/huggingface/hub"),
                  cache / "acoustic-pilot-e24": own / "acoustic-pilot-e24",
-                 **{cache / "models" / name: own / "models" / name for name in ("UVR-MDX-NET-Inst_HQ_3.onnx", "ipa", "music-lyrics")}}
+                 **{cache / "models" / name: own / "models" / name for name in ("UVR-MDX-NET-Inst_HQ_3.onnx", "ipa", "music-lyrics", "word-sounds")}}
         links = {link: real.resolve() for link, real in links.items() if real.exists()}
         for link, real in links.items():
             link.symlink_to(real)
@@ -149,6 +149,11 @@ class Check(Report):
                             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": str(self.work / "tmp")}
         # An installed model may itself be a link to where it was downloaded.
         self.profile = clean_profile(self.work, {place.resolve() for real in links.values() for place in (real, *(p for p in real.rglob("*") if real.name in ("ipa", "music-lyrics") and p.is_symlink()))})
+
+    @property
+    def speaks(self):
+        """Whether the app brings its own eSpeak NG."""
+        return (self.contents / "Helpers/espeak-ng").is_file()
 
     def tool(self, name):
         return self.contents / "MacOS" / name
@@ -188,15 +193,18 @@ def installed_models():
     home = Path.home()
     cache = home / ("Library/Caches/protoke" if sys.platform == "darwin" else ".cache/protoke")
     return {"HF_HUB_CACHE": os.environ.get("HF_HUB_CACHE") or str(home / ".cache/huggingface/hub"), "HF_HUB_OFFLINE": "1",
-            "PROTOKE_MUSIC_MODEL_DIR": str(acoustic_performance.managed_root()), "PROTOKE_IPA_MODEL_DIR": str(ipa_model.managed_root()), "PROTOKE_E24_MODELS": str(cache), "PROTOKE_SEPARATION_MODEL_DIR": str(cache / "models")}
+            "PROTOKE_MUSIC_MODEL_DIR": str(acoustic_performance.managed_root()), "PROTOKE_IPA_MODEL_DIR": str(ipa_model.managed_root()), "PROTOKE_E24_MODELS": str(cache), "PROTOKE_SEPARATION_MODEL_DIR": str(cache / "models"),
+            **{key: os.environ[key] for key in ("PROTOKE_WORD_SOUNDS_DIR",) if key in os.environ}}
 
 
 class Session:
     """`protoke studio --serve`, forbidden to run Python."""
 
-    def __init__(self, check, models=False):
+    def __init__(self, check, models=False, offline=True):
         environment = {**check.environment, "TMPDIR": str(check.work / "tmp"),
                        **({} if check.clean else {"HF_HUB_CACHE": str(check.work / "no-models"), **(installed_models() if models else {})})}
+        if not offline:
+            environment.pop("HF_HUB_OFFLINE", None)
         (check.work / "tmp").mkdir(exist_ok=True)
         self.process = subprocess.Popen(check.command(check.tool("protoke"), "studio", "--serve"), env=environment,
                                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -260,10 +268,12 @@ def workflow(check, source, number, renderers):
     session = Session(check, models=new)
     try:
         if new:
-            before, seconds = session.open(folder / source.name, director=True, face=True, compositionMode="hybrid", experimentalAcousticPilot=True, separateVocals=True)
+            speaks = not check.clean or check.speaks
+            before, seconds = session.open(folder / source.name, director=True, face=True, compositionMode="hybrid", experimentalAcousticPilot=True, separateVocals=True,
+                                           **({"experimentalWordSounds": True} if check.clean and speaks else {}))
             stages = session.stages
             check.note(f"{name}: prepared", all(stages.get(k) == "succeeded" for k in ("vocals", "recognition", "music"))
-                       and stages.get("phonemes") == ("runtime-absent" if check.clean else "succeeded") and before.get("words"),
+                       and stages.get("phonemes") == ("succeeded" if speaks else "runtime-absent") and (not check.clean or not speaks or stages.get("sounds") == "succeeded") and before.get("words"),
                        f"{seconds:.1f} s, {session.memory:.0f} MB at most with its helpers, {len(before.get('words') or [])} words, {stages}")
         else:
             # A folder that was never saved as a project holds a song with its timed words.
@@ -490,7 +500,10 @@ def main():
                     time.sleep(.1)
                     state = session.ask("studio/component-status", {})["acoustic"]
                 log = " ".join(state.get("log") or [])
-                check.note("without eSpeak NG the music model is still set up", "Music-lyrics model already downloaded" in log and "word timing uses them" in (state.get("error") or ""), f"{log} | {state.get('error')}")
+                if check.speaks:
+                    check.note("the app's own eSpeak NG completes acoustic recognition", state.get("ready") and not state.get("error") and "eSpeak NG already installed" in log and str(check.contents) in (state.get("espeak") or ""), f"{log} | {state.get('error')} | {state.get('espeak')}")
+                else:
+                    check.note("without eSpeak NG the music model is still set up", "Music-lyrics model already downloaded" in log and "word timing uses them" in (state.get("error") or ""), f"{log} | {state.get('error')}")
             finally:
                 session.close()
         code, answer = check.ask("api/face/save", {"name": "", "dials": {}})

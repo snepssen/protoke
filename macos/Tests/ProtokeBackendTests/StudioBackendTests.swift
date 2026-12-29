@@ -110,6 +110,19 @@ private final class Counter: @unchecked Sendable {
         #expect(!FileManager.default.fileExists(atPath: home.presets.path))
     }
 
+    /// Only the Mac app can time sounds, so only it offers the model, and says what is missing.
+    @Test func soundTimingIsOfferedWhereItCanRun() async throws {
+        let backend = try Home().backend()
+        let defaults = try JSONDecoder().decode(StudioSettings.self, from: await backend.perform(.defaults, path: "", nil))
+        let status = try JSONDecoder().decode(StudioSettings.self, from: await backend.perform(.componentStatus, path: "", [:]))
+        #if os(macOS)
+        #expect(defaults["wordSoundsAvailable"]?.flag == false && defaults["wordSoundsNeeds"]?.text == "Its model is not installed. Set it up in Settings.")
+        #expect(status["soundTiming"]?.fields?["ready"]?.flag == false)
+        #else
+        #expect(defaults["wordSoundsAvailable"] == nil && status["soundTiming"] == nil)
+        #endif
+    }
+
     @Test func aSavedFaceKeepsItsNeighboursAndItsCrookedSmile() async throws {
         let home = try Home(), backend = home.backend()
         try FileManager.default.createDirectory(at: home.presets.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -38,6 +38,7 @@ The contract stays fixed throughout: the Python service's HTTP API stays valid w
 | Audio and model runtime | E33 | Parakeet TDT on ONNX Runtime, mel frontend, model store, AVFoundation decode and mux, optional native separation | In progress: Parakeet TDT and mel frontend native, identical to `onnx-asr` on 11 recordings. Music-lyrics and phoneme passes and the pilot's highlighting restored, with a record of every stage per song (`ACOUSTIC_CAPABILITY_LEDGER.md`). Audio decoding, vocal measurement, the model store and voice separation native on macOS. Drums and bass cannot be separated in the Mac app | Word timings within 10 ms of `onnx-asr`. Checksummed, resumable, removable models |
 | Python-free execution | E34 | Native orchestration, job queue, progress and cancellation. Plan: [NATIVE_ORCHESTRATION.md](NATIVE_ORCHESTRATION.md) | **Done** on macOS. The app contains no Python, and the workflow passed in a simulated clean environment and in a real new account with its own downloads | Clean account, no Python on PATH: every operation in the brief, including batch and diagnostics |
 | Cross-platform and release | E35 | Linux and Windows workspace, curved wgpu, CI, packaging, release audit | In progress: Linux is complete in a virtual machine. The Windows window compiles; nothing has run on Windows | CI on every platform. Physical-hardware limits documented |
+| Distributable acoustic engine | E36 | Provenance, eligible training data, replacement weights for the acoustic pilot | In progress on a local branch: all weights need replacing, no algorithm does. A clean set trained on real voices beats the pilot on real singers but not on the songs, so it is not shipped. See the report | Clean weights at least match the pilot on unseen real singers Increment 3: `real-3` is an opt-in profile on the research branch. It is still behind the pilot on the songs. Increment 4: joining sounds into syllables works on licensed voices but not on the songs, where edges are missed before joining. |
 
 ## Dependency order
 
@@ -60,6 +61,15 @@ The contract stays fixed throughout: the Python service's HTTP API stays valid w
 8. **Done on macOS, E34 increment 8.** No Python in the app (step 12). It can carry its own FFmpeg and libass. eSpeak NG is still Homebrew's.
 9. **Done, E34.** A real new account downloaded the models and made a video. **Next:** E35.
 10. **Done, E35 increments 1 to 4.** Linux prepares, edits and exports songs without Python, in the E28 workspace. Increment 5 wrote the Windows core and connection, increment 6 the E28 workspace in WPF, increment 7 ran them on GitHub's Windows machines. **Next:** people trying it on their own computers. See [the handover](e35/HANDOVER.md).
+11. **Done, E49.** The display rules of sound timing. Its learned judgement of cuts is ported but not used.
+12. **Done, E50.** Sound timing passed on one unseen singer and is an optional model installed from Settings, published on 29 December 2026 as [`sound-timing-1.0.0`](https://github.com/snepssen/protoke/releases/tag/sound-timing-1.0.0). Further acoustic research belongs to Acoustic Core.
+13. **Done on this Mac, E51.** Release engineering: own media tools for macOS 14, version 2.0.0, signing prepared, other languages kept whole (report).
+14. **Done, E52.** The hosted release candidate: archives for all four systems built on GitHub, an installer, Windows licences settled. **Next:** the `v2.0.0` release ([RELEASE-2.0.md](RELEASE-2.0.md)).
+15. **Done, E53.** Fixed Focus: the sung text in one place, upcoming text in a box beside it.
+16. **Done, E54.** Supplied lyrics keep their words, and the import asks what the files are.
+17. **Done, E55 to E57.** Studies of effects that follow single instruments, outside the app.
+18. **Done, E58.** Those looks in the app: a saved performance score, a stage drawn in linear light by Metal and wgpu, a dancing character, and artwork that always fills its frame.
+19. **Done, E59.** Every effect drawn natively with a live preview, a switch and a strength for each, Absurdity, a choice of export folder. The Musical automation presets are retired; songs saved with one keep their look.
 
 **What E34 must keep.** A native orchestrator replaces `app.prepare_item`, so it takes over these rules:
 - Each song keeps its own look. The look on screen goes with every preview, export, save and song change.

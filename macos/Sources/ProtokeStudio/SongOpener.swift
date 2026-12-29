@@ -8,7 +8,7 @@ import ProtokeProject
 /// whose saved preparation no longer answers for it is prepared, which keeps saved timing.
 /// Only what a look needs of the music and was never measured is measured now.
 enum SongOpener {
-    static let automationKeys = ["automationPreset", "automationIntensity", "automationRoutes", "acousticQuality", "stemMode", "lyricFree"] + Look.director
+    static let automationKeys = ["automationPreset", "automationIntensity", "automationRoutes", "acousticQuality", "stemMode", "lyricFree"] + Look.director + Look.performance.map(\.key)
     static let appearanceKeys = ["compositionMode", "artworkFraming", "compositionSide", "compositionFace", "lineCount", "facePlacement", "faceScale"] + Look.visor
     /// What decides the measurements preparation makes.
     static let analysisKeys = ["lyricFree", "stemMode", "acousticQuality"]
@@ -20,6 +20,12 @@ enum SongOpener {
     struct Item {
         var audio: String, settings: PyDict, project: Project?
         var recognise: Bool?, lyricsText: String?, lyrics: String?, vocals: String?
+        /// Stems chosen with this song, instead of those its project has or that lie beside it.
+        var supplied: [PyValue] = []
+        /// Files the song goes without, although they lie beside it.
+        var cleared: Set<String> = []
+        var stems: [PyValue] { supplied.isEmpty ? project?.stems ?? [] : supplied }
+        var hasSuppliedStems: Bool { !supplied.isEmpty }
         var name: String { ((audio as NSString).lastPathComponent as NSString).deletingPathExtension }
     }
 
@@ -71,6 +77,7 @@ enum SongOpener {
                 var merged = PyDict([("face", .bool(restored.flag("face")))])
                 for key in opened.assets.keys { merged[key] = .str(opened.assets[key]!) }
                 for key in given.keys where !given[key]!.isNone { merged[key] = given[key]! }
+                for key in given["cleared"]?.listValue ?? [] { if let key = key.string, given[key]?.truthy != true { merged[key] = PyValue.none } }
                 merged["audio"] = .str(opened.assets["master"]!)
                 given = merged
             }
@@ -81,6 +88,14 @@ enum SongOpener {
             }
             var item = Item(audio: audio, settings: PyDict([("face", .bool(given.flag("face")))]), project: project)
             if case .bool(let recognise)? = request["recognise"] { item.recognise = recognise }
+            item.cleared = Set((given["cleared"]?.listValue ?? []).compactMap(\.string)).intersection(["cover", "lyrics", "vocals"])
+            item.supplied = try (given["stems"]?.listValue ?? []).prefix(32).map { row in
+                guard let path = row["path"]?.string, TrackDiscovery.isFile(path) else { throw Failure("A stem of \((audio as NSString).lastPathComponent) is no longer available.") }
+                let known = project?.stems.first { $0["id"] == row["id"] && $0["path"]?.string.map(ProjectManifest.realPath) == ProjectManifest.realPath(path) }
+                return .dict(PyDict([("id", row["id"] ?? .none), ("role", row["role"] ?? .none), ("path", .str(ProjectManifest.realPath(path))), ("origin", known?["origin"] ?? "supplied"),
+                                     ("offsetUs", .int(row["offsetUs"]?.number.map { Int($0) } ?? 0)), ("checked", row["checked"] ?? false),
+                                     ("sha256", .str(try FileIdentity.sha256(of: URL(fileURLWithPath: path))))]))
+            }
             if let text = given["lyricsText"], !text.isNone {
                 guard let text = text.string, text.unicodeScalars.count <= 16000 else { throw Failure("Paste up to 16,000 characters of written lyrics.") }
                 item.lyricsText = text.stripped
@@ -116,6 +131,8 @@ enum SongOpener {
         if let project, !project.isEmpty {
             // Older projects keep their framing until someone changes it.
             if !project.contains("compositionMode") { settings["compositionMode"] = "legacy" }
+            // They were saved with lines, whatever the song on screen before them uses.
+            if !project.contains("lyricDisplay") { settings["lyricDisplay"] = "lines" }
             if project.flag("director") {
                 for key in Look.director { if let value = project[key] { settings[key] = value } }
                 settings["directorGeneration"] = project["directorGeneration"] ?? "classic"
@@ -145,6 +162,13 @@ enum SongOpener {
             guard let path, !path.isEmpty else { continue }
             guard let saved = wanted[key], ProjectManifest.realPath(path) == ProjectManifest.realPath(saved) else { throw again("Another \(title) was chosen than this project was prepared with.") }
         }
+        for (key, title) in [("cover", "artwork"), ("lyrics", "lyric sheet"), ("vocals", "vocal stem")] where item.cleared.contains(key) && wanted[key] != nil {
+            throw again("This project was prepared with \(key == "cover" ? title : "a " + title).")
+        }
+        if item.hasSuppliedStems {
+            func content(_ stems: [PyValue]) -> Set<String> { Set(stems.map { "\($0["role"]?.string ?? "") \($0["offsetUs"]?.integer ?? 0) \($0["sha256"]?.string ?? "")" }) }
+            guard content(item.supplied).isSubset(of: content(project.stems)) else { throw again("Other stems were chosen than this project was prepared with.") }
+        }
         for suffix in preparedFrom {
             let path = wanted["timing" + suffix] ?? PythonPath.replacingSuffix(audio, with: suffix)
             let sum = TrackDiscovery.isFile(path) ? try FileIdentity.sha256(of: URL(fileURLWithPath: path)) : nil
@@ -159,14 +183,18 @@ enum SongOpener {
         catch let problem as PreparedState.Unsupported { throw again(problem.localizedDescription) }
         let before = song.sections["analysis"]!
         guard analysisKeys.allSatisfy({ (settings[$0] ?? PyValue.none) == (before[$0] ?? PyValue.none) }) else { throw again("What to analyse has changed since this project was prepared.") }
-        if request["experimentalAcousticPilot"] == .bool(true), context.pilotAvailable, song.section("acoustic", "pilot") == nil, !settings.flag("lyricFree") {
+        if request["experimentalAcousticPilot"] == .bool(true), context.pilotAvailable, song.section("acoustic", "pilot").map({ $0["method"]?.string == WordSoundsRun.method }) ?? true, !settings.flag("lyricFree") {
             throw again("This project was prepared without the acoustic pilot.")
+        }
+        if request["experimentalWordSounds"] == .bool(true), context.wordSoundsAvailable, song.section("acoustic", "pilot")?["method"]?.string != WordSoundsRun.method, !settings.flag("lyricFree") {
+            throw again("This project was prepared without experimental sound timing.")
         }
         return (song, settings, project)
     }
 
     static func open(_ item: Item, _ request: PyDict, _ context: StudioContext, folder: String) throws -> OpenSong {
         let audio = item.audio, found = try prepared(item, request, context), song = found.song, project = found.project
+        if let written = writtenLines(audio, song.section("media", "lyrics")?.string) { try song.restore(written: written) }
         var settings = found.settings
         song.outputFolder = settings["outputDir"]?.ifTruthy?.string ?? (audio as NSString).deletingLastPathComponent
         let preferences = readTable(PythonPath.replacingSuffix(audio, with: ".karaoke.json"))
@@ -205,7 +233,7 @@ enum SongOpener {
         song.outputFolder = song.section("media", "outputFolder")?.string
         song.voiceFile = song.section("media", "voicePreview")?.string
         if let evidence = prepared.evidence { song.keep(evidence) }
-        let composer = Composer(song, context), stems = item.project?.stems ?? []
+        let composer = Composer(song, context), stems = item.stems
         composer.saved = item.project?.direction
         composer.stems = stems.isEmpty ? nil : stems
         let opened = OpenSong(song: song, composer: composer, folder: folder, mix: prepared.mix, stems: stems)
@@ -217,6 +245,13 @@ enum SongOpener {
             catch let missing as NotYetNative { composer.notes.append(missing.localizedDescription) }        // The words can still be reviewed.
         }
         return opened
+    }
+
+    /// The lyrics a project was prepared with: pasted ones, else its own file.
+    private static func writtenLines(_ audio: String, _ lyrics: String?) -> [String]? {
+        let pasted = readTable(PythonPath.replacingSuffix(audio, with: ".written-lyrics.json"))["text"]?.string ?? ""
+        let lines = !pasted.stripped.isEmpty ? LyricSheet.lines(pasted) : lyrics.flatMap { try? LyricSheet.track($0).lines }
+        return lines.map(LyricSheet.cleaned)
     }
 
     static func tempo(_ settings: PyDict) -> Double? {

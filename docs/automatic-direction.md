@@ -124,6 +124,65 @@ Auto draws a new seed and replans from cached analysis. The arrangement is kept 
 Auto is pressed again. Reduced motion stills the camera and particle fall and scales routes down,
 whatever the aesthetic.
 
+## The performance (`e58`)
+
+New songs, and songs somebody regenerates, are directed as a performance. The plan (version 4) says for each scene
+which effect leads, in which colours, how the head dances and how far anything goes. From it and the song's
+measurements the app compiles a **score**: curves at 60 values a second and dated events (`PerformanceStage`).
+Both renderers draw the score and decide nothing.
+
+| Picture | What plays | What it answers |
+|---|---|---|
+| Character, **Silk** | Up to six long strips, one for each instrument | Its own loudness and pitch; light runs along a strip when its instrument sets in |
+| Character, **Relay** | Two banks of ten frequency bands with falling bars and hanging peaks | The whole song, all instruments together, or one stem for each bank |
+| Character, **Automatic** | Hands over between the two with the music | Drops, peaks and instrumental parts bring the bars; no effect leads three scenes in a row |
+| Artwork | Warm light from lamps and windows painted in the picture, haze, distant light in an open night sky | Voice, chords, pads and changes of the arrangement |
+
+- **Head.** A figure eight whose corners fall on the beat, a sway, a nod, or stillness. It shrinks where the beat is
+  unsure, rests before a change, and halves its pace above 150 beats a minute. Mouth, eyes and expression stay with the character.
+- **A whole song.** Loud parts take turns in colour and dance. With *Automatic* and at least moderate creativity they grow
+  from one to the next, and the last climax is the largest and brings ribbons and bars together.
+- **Character over artwork.** Its dance ends where the picture's lettering begins. Where it stands is the *Placement* setting.
+- **Artwork** always fills its frame. Up to two clear subjects may breathe inside their own outline; lettering and edges
+  never move, though light falls on them. Lamps, sky and subjects are found automatically (`StageArtwork`). What is not
+  sure stays still and dark. Fireworks need an open night sky and a song that sings of them.
+- **Stems.** Each keeps its own name. Without stems the low and high ends of the mix lead strips and claim to be no instrument.
+- **Effects one by one** (`EffectChoices`). Each effect can be left out or drawn up to twice as strong. *Absurdity* raises
+  the reach of all of them and bends the picture with the `motion` effect. These are factors in the recipe: they make no new
+  plan and no new score. With ribbons or bars turned off, the plan is made for the other alone.
+- **Motion & light** (`MotionStage`) can run beside the director, behind the character. It is off until somebody asks for it,
+  so older songs keep their picture.
+- **Lettering** taller than two fifths of the artwork is not believed. The detector once took spotted fur for one enormous letter.
+- **Controls.** Intensity sets how far and how bright, creativity how often effects and colours change, aesthetic the
+  colours, and the profile the manner of it all. A moderate Cinematic song with Silk or Relay has the looks as the owner accepted them.
+- **Reduced motion** leaves about a quarter of the dance and no events. **Reduced flashing** keeps light at the accepted level.
+- **Saved** with the project: plan, seed, score and settings. An opened song draws the score it was saved with, whatever
+  a later version would make of it. The height, baseline and reach of the bars are constants of the recipe and need no new score.
+
+Earlier arrangements (`e54`, `e27`, `e26`, `classic`) stay as they are until somebody regenerates them or chooses a performance.
+
+## Profiles and the stage of `e54`
+
+A profile sets the three controls and also how the stage behaves (`Director.stages` in `DirectorStage.swift`):
+
+| Profile | Camera | Push on the beat | Light |
+|---|---|---|---|
+| Precision Karaoke | still | none | almost none |
+| Gentle Motion | slow endless path | none | soft |
+| Cinematic | endless path, slow approach | light, once a bar | soft, a few beams |
+| Electronic | faster path | every beat | beams, colour shifts |
+| Party Hard | widest path, lean | strong, every beat | most beams and light on the beat |
+
+Intensity scales all of it, and the role of each section gates it: about 30 % in quiet passages, all of it in
+drops. Movement and light follow the song's own beats, bass and transients, and stems where the song has them.
+In the songs measured, the brightness of the whole picture made no change of 10 % or more in under a second.
+
+Artwork with **Moves and lights up** travels as one flat piece. When it has lettering near its edges it stands
+a little smaller on a stage of its own colours, so the lettering stays in the picture. **Lights up only** and
+**Stays still** keep it in place.
+
+The numbers are written into the plan (version 3, `directorGeneration: e54`).
+
 ## How the composition responds
 
 - Scene depth follows the section role: a quiet passage gets little choreography, a build accumulates

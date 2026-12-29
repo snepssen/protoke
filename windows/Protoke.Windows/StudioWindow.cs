@@ -47,7 +47,7 @@ public sealed partial class StudioWindow : Window
             player.Changed += () => studio!.PlaybackChanged();
             return player;
         });
-        preview = new PreviewView(studio, ChooseAudio, ToggleFocus, ShowProof);
+        preview = new PreviewView(studio, () => ImportFiles(), ToggleFocus, ShowProof);
         activity = Ui.Button("", () => { });
         activityPopup = new Popup { PlacementTarget = activity, Child = activityBody, StaysOpen = false, AllowsTransparency = true };
         activity.Click += (_, _) => activityPopup.IsOpen = true;
@@ -55,7 +55,8 @@ public sealed partial class StudioWindow : Window
         activityBody.SetResourceReference(Border.BorderBrushProperty, "ControlStrokeColorDefaultBrush");
 
         header.Children.Add(Side(HorizontalAlignment.Left,
-            Ui.Menu("\uE710", "Add songs", ("Add Audio…", ChooseAudio), ("Add Folder or Project…", ChooseFolder), ("Save Portable Project…", SaveProject)), activity));
+            Ui.Menu("\uE710", "Add songs", ("Add Song / Stems…", () => ImportFiles()), ("Add Artwork…", () => ChooseAsset("cover")), ("Add Lyrics…", () => ChooseAsset("lyrics")),
+                ("Open Project…", ChooseProject), ("Save Portable Project…", SaveProject)), activity));
         header.Children.Add(tabs);
         header.Children.Add(Side(HorizontalAlignment.Right, primary, Ui.Menu("\uE713", "Settings",
             ("Render Settings…", ShowSettings), ("Statistics & Presets…", ShowStatistics), ("Diagnostics…", () => ShowDiagnostics()),
@@ -82,6 +83,7 @@ public sealed partial class StudioWindow : Window
         studio.PreviewChanged += UpdatePreview;
         studio.Moved += () => { preview.Moved(); timeline?.InvalidateVisual(); };
         studio.FilesMissing += Relink;
+        studio.ImportUnclear += ImportFiles;
         Loaded += async (_, _) => await OpenAsync();
         StateChanged += (_, _) => studio.Hidden = WindowState == WindowState.Minimized;
         Closing += Leave;
@@ -204,7 +206,7 @@ public sealed partial class StudioWindow : Window
     }
 
     private string ExportTitle => studio.ExportCount == 0 ? "Skip Conflicts"
-        : $"{(studio.Job?.Status == "cancelled" ? "Resume" : "Export")} {studio.ExportCount} {(studio.ExportCount == 1 ? "Video" : "Videos")}";
+        : $"{(studio.Job?.Status == "cancelled" ? "Resume" : studio.ExportsAgain ? "Export Again" : "Export")} {studio.ExportCount} {(studio.ExportCount == 1 ? "Video" : "Videos")}";
 
     /// <summary>The one line that says where the queue stands.</summary>
     private string StatusText
@@ -282,7 +284,7 @@ public sealed partial class StudioWindow : Window
             case Key.Space when !alt && !control && Keyboard.FocusedElement is not (TextBoxBase or ComboBox or ComboBoxItem): studio.TogglePlayback(); break;
             case Key.F11: ToggleFocus(); break;
             case Key.Escape when focused: ToggleFocus(); break;
-            case Key.O when control: ChooseAudio(); break;
+            case Key.O when control: ImportFiles(); break;
             case Key.S when control: SaveProject(); break;
             case >= Key.D1 and <= Key.D4 when control: _ = studio.ChangeStageAsync((Stage)(key - Key.D1)); break;
             case Key.L when alt: studio.TogglePlayback(word: true); break;
@@ -302,7 +304,12 @@ public sealed partial class StudioWindow : Window
     protected override void OnDrop(DragEventArgs e)
     {
         base.OnDrop(e);
-        if (!studio.Locked && e.Data.GetData(DataFormats.FileDrop) is string[] paths) _ = studio.AddSongsAsync(paths);
+        if (studio.Locked || e.Data.GetData(DataFormats.FileDrop) is not string[] paths) return;
+        // Artwork and lyrics alone go to the song on screen.
+        string Kind(string path) => Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        if (studio is { Editable: true, Previewed: not null } && paths.All(path => Ui.Images.Contains(Kind(path)) || Ui.Lyrics.Contains(Kind(path))))
+            foreach (var path in paths) studio.ChooseAsset(Ui.Images.Contains(Kind(path)) ? "cover" : "lyrics", path);
+        else _ = studio.AddSongsAsync(paths);
     }
 
     private void ToggleFocus()
@@ -354,14 +361,22 @@ public sealed partial class StudioWindow : Window
         return Ui.Row(Ui.Text(label), choose, path is null ? null : Ui.Icon("\uE711", $"Clear {label.ToLowerInvariant()}", () => { change(null); Refresh(); }));
     }
 
-    private void ChooseAudio()
+    /// <summary>Asks what files are before they become songs.</summary>
+    private void ImportFiles(params string[] paths)
     {
-        if (studio.Locked) return;
-        if (Ui.PickFiles(this, "Add audio", Ui.Audio, several: true) is { Length: > 0 } files) _ = studio.AddSongsAsync(files);
+        if (!studio.Open || studio.Locked) return;
+        if (!studio.Editable) studio.Tell("Start a new queue in Export before adding songs.");
+        else new ImportWindow(this, studio, paths).ShowDialog();
     }
 
-    private void ChooseFolder()
+    private void ChooseAsset(string asset)
     {
-        if (!studio.Locked && Ui.PickFolder(this, "Add a folder or project") is { } folder) _ = studio.AddSongsAsync([folder]);
+        if (studio.Locked || !studio.Editable) return;
+        if (Ui.PickFiles(this, asset == "cover" ? "Add artwork" : "Add lyrics", asset == "cover" ? Ui.Images : Ui.Lyrics) is [var file, ..]) studio.ChooseAsset(asset, file);
+    }
+
+    private void ChooseProject()
+    {
+        if (!studio.Locked && Ui.PickFolder(this, "Open a saved project") is { } folder) _ = studio.AddSongsAsync([folder]);
     }
 }

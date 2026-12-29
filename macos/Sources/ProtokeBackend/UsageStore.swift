@@ -1,4 +1,5 @@
 import Foundation
+import ProtokeCore
 import ProtokeDirector
 import ProtokeProject
 #if canImport(SQLite3)
@@ -83,8 +84,13 @@ actor UsageStore {
             try run(db, "BEGIN")
             defer { sqlite3_exec(db, "COMMIT", nil, nil, nil) }
             func json(_ text: String) throws -> OrderedJSON { try OrderedJSON.parse(Data(text.utf8)) }
+            /// Says "lines" for a look that was saved with them, so applying it leaves Fixed Focus.
+            func whole(_ text: String) throws -> OrderedJSON {
+                guard case .object(let fields) = try json(text), !fields.contains(where: { $0.0 == "lyricDisplay" }) else { return try json(text) }
+                return .object(fields + [("lyricDisplay", .string("lines"))])
+            }
             let looks = try rows(db, "SELECT id, settings, uses FROM looks WHERE uses > 0 ORDER BY uses DESC, last_used DESC, id")
-                .map { (id: $0[0], settings: try json($0[1]), count: Int($0[2]) ?? 0) }
+                .map { (id: $0[0], settings: try whole($0[1]), count: Int($0[2]) ?? 0) }
             let effects = try rows(db, "SELECT effect, uses FROM effects ORDER BY uses DESC, effect")
             let presets = try rows(db, "SELECT presets.name, looks.settings FROM presets JOIN looks ON looks.id = presets.look_id ORDER BY presets.name")
             let recent = try rows(db, "SELECT recent.at, looks.settings, recent.effects FROM recent JOIN looks ON looks.id = recent.look_id ORDER BY recent.id DESC LIMIT 8")
@@ -103,8 +109,8 @@ actor UsageStore {
                 ("popular", .array(looks.prefix(6).map { .object([("id", .string($0.id)), ("settings", $0.settings), ("count", .integer($0.count))]) })),
                 ("choices", .array(ranked.map { counted($0.key, $0.count) })),
                 ("effects", .array(effects.map { counted($0[0], Int($0[1]) ?? 0) })),
-                ("presets", .array(try presets.map { .object([("name", .string($0[0])), ("settings", try json($0[1]))]) })),
-                ("recent", .array(try recent.map { .object([("at", .string($0[0])), ("settings", try json($0[1])), ("effects", try json($0[2]))]) })),
+                ("presets", .array(try presets.map { .object([("name", .string($0[0])), ("settings", try whole($0[1]))]) })),
+                ("recent", .array(try recent.map { .object([("at", .string($0[0])), ("settings", try whole($0[1])), ("effects", try json($0[2]))]) })),
             ])
         }
     }
@@ -128,6 +134,8 @@ actor UsageStore {
             let quiet: Set = ["automationPreset", "automationIntensity", "automationRoutes", "acousticQuality", "stemMode"]
             look = PyDict(look.keys.filter { !quiet.contains($0) }.map { ($0, look[$0]!) })
         }
+        // A look with lines stays the look it was before there was a choice.
+        if settings["lyricDisplay"]?.string == "focus" { for key in WorkspaceRules.focusKeys { if let value = settings[key] { look[key] = value } } }
         let data = try PyValue.dict(look).canonical()
         return (FileIdentity.sha256(of: data), String(decoding: data, as: UTF8.self))
     }

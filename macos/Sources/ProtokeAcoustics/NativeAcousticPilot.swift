@@ -77,6 +77,10 @@ public enum NativeAcousticPilot {
         public let masterRate: Int
         public let masterSamples: Int64
         public let occurrenceCount: Int
+        /// Present only when a decision file replaced the qualified thresholds.
+        public let decisionSHA256: String?
+        /// Present only when a syllable file is named. The single sounds stay as they are.
+        let syllables: PilotSyllables.Units?
         let words: [PilotProtectedPresentation.Word]
         let diagnostic: PilotPronunciationAnalysis.Diagnostic?
     }
@@ -92,7 +96,7 @@ public enum NativeAcousticPilot {
     public static func analyse(audio: URL, voice: URL? = nil, lane: String = "lead",
                                weights: URL? = nil, cache: URL? = nil, chunk: Int = 1024,
                                diagnostic: Bool = false,
-                               ownership: URL? = nil, wordInput: URL? = nil, espeak: URL? = nil,
+                               ownership: URL? = nil, wordInput: URL? = nil, espeak: URL? = nil, decision: URL? = nil, syllables: URL? = nil,
                                progress: (String,Double) -> Void = { _,_ in }) throws -> Result {
         let start = ProcessInfo.processInfo.systemUptime
         let mix = try AVAudioFile(forReading: audio)
@@ -193,7 +197,12 @@ public enum NativeAcousticPilot {
             let input = PilotOccurrenceFeatures(x:data.features,p:scores.direct,z:scores.continuity,context:scores.context,
                                                 rate:rate,hop:data.hop,sampleCount:Int(mix.length))
             progress("Independent acoustic occurrences",0.84)
-            let occurrences = try PilotOccurrences.analyse(input,model:model,chunk:window)
+            let settings = try decision.map(PilotDecision.load) ?? .qualified
+            let occurrences = try PilotOccurrences.analyse(input,model:model,chunk:window,decision:settings)
+            let units = try syllables.map { file in
+                try PilotSyllables.load(file,ownership:CoreMLPhonemeModel.fileDigest(ownership))
+                    .units(occurrences,model:model,chunk:window,identity:CoreMLPhonemeModel.fileDigest(file))
+            }
             var lattice = PilotPronunciationLattice(espeak:espeak,reductions:model.reductions)
             progress("Protected pronunciation and display",0.94)
             let routes = try words.map { try lattice.routes($0) }
@@ -202,7 +211,8 @@ public enum NativeAcousticPilot {
             projection = Projection(source:"fresh-native",audioSHA256:audioKey,
                 weightsSHA256:try CoreMLPhonemeModel.fileDigest(ownership),spectralWeightsSHA256:modelKey,inputRate:inputRate,
                 wordInputSHA256:CoreMLPhonemeModel.hex(SHA256.hash(data:dataIn)),masterRate:rate,masterSamples:mix.length,
-                occurrenceCount:occurrences.observations.count,words:result.words,diagnostic:result.diagnostic)
+                occurrenceCount:occurrences.observations.count,decisionSHA256:try decision.map(CoreMLPhonemeModel.fileDigest),syllables:units,
+                words:result.words,diagnostic:result.diagnostic)
             cost["ownershipAndPronunciation"] = ProcessInfo.processInfo.systemUptime-tick
         }
         cost["total"] = ProcessInfo.processInfo.systemUptime-start
@@ -250,7 +260,7 @@ public enum NativeAcousticPilot {
         let result = try PilotPronunciationAnalysis.run(evidence,words:r.words,lattices:routes,preferred:r.preferred,
                                                        rules:model.spelling,diagnostic:true,allowClipped:r.archived != nil)
         return Projection(source:"fixture-replay",audioSHA256:"",weightsSHA256:try CoreMLPhonemeModel.fileDigest(weights),
-            spectralWeightsSHA256:"",inputRate:Double(r.rate),wordInputSHA256:"",masterRate:r.rate,masterSamples:Int64(r.sampleCount),occurrenceCount:evidence.observations.count,
+            spectralWeightsSHA256:"",inputRate:Double(r.rate),wordInputSHA256:"",masterRate:r.rate,masterSamples:Int64(r.sampleCount),occurrenceCount:evidence.observations.count,decisionSHA256:nil,syllables:nil,
             words:result.words,diagnostic:result.diagnostic)
     }
 

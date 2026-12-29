@@ -45,7 +45,10 @@ final class LinuxStudio {
     var facePresets: [FacePreset] = []
     var savedLooks: [Statistics.Preset] = []
     var settings: StudioSettings = [:]
-    var restoreSongAutomation = true
+    /// Songs open with the look they were saved with, unless a saved look was chosen for them.
+    var restoresSavedLook = true
+    /// The open song still carries a retired musical preset.
+    var olderAutomation = false
     var songs: [Song] = []
     var previewSongID: String?
     var previewSong: Song? { songs.first { $0.id == previewSongID } ?? songs.first }
@@ -62,6 +65,8 @@ final class LinuxStudio {
 
     var playback: SyncPlayback?
     var playbackRate = 1.0
+    /// How finely the live preview is drawn: 0 follows the computer, 1 is the window's own pixels.
+    var previewScale = UserDefaults.standard.double(forKey: "previewScale") { didSet { UserDefaults.standard.set(previewScale, forKey: "previewScale") } }
     var playbackEnd = Double.infinity
     var vocals = false
     var cursor = 0.0
@@ -81,7 +86,6 @@ final class LinuxStudio {
     var liveRevision = 0
     var liveSequence = 0
     var livePending = false
-    var livePatch: JSONValue?
     var previewBusy = false
     var previewQueued = false
     /// A problem while an older picture is still shown.
@@ -113,7 +117,19 @@ final class LinuxStudio {
 
     var exportIndices: [Int] {
         guard let job else { return [] }
-        return job.review.indices.filter { job.review[$0]?.state == (retryExports ? "failedRender" : "ready") }
+        func songs(_ states: [String]) -> [Int] { job.review.indices.filter { job.review[$0]?.state.map(states.contains) ?? false } }
+        if retryExports { return songs(["failedRender"]) }
+        // Once every song has its video, they may all get another one.
+        let waiting = songs(["ready"])
+        return waiting.isEmpty && !job.running ? songs(["exported", "skipped"]) : waiting
+    }
+    /// Whether the next export makes videos again that are there already.
+    var exportsAgain: Bool { !retryExports && !exportIndices.isEmpty && exportIndices.allSatisfy { ["exported", "skipped"].contains(job?.review[$0]?.state) } }
+    /// Where a song's video goes: the folder on screen, or beside the song.
+    func outputPath(_ index: Int) -> String? {
+        guard let known = job?.review[index]?.output else { return nil }
+        let folder = settings["outputDir"]?.text ?? (songs.indices.contains(index) ? URL(fileURLWithPath: songs[index].audio).deletingLastPathComponent().path : nil)
+        return folder.map { URL(fileURLWithPath: $0).appendingPathComponent(URL(fileURLWithPath: known).lastPathComponent).path } ?? known
     }
     var exportCount: Int { exportIndices.filter { choices[$0] != "skip" }.count }
     var hasConflicts: Bool { exportIndices.contains { needsChoice($0) && choices[$0] == nil } }
@@ -200,14 +216,45 @@ final class LinuxStudio {
 
     // MARK: Songs
 
-    func chooseAudio() {
-        guard editable, !busy else { return }
-        pick(window, title: "Choose audio", multiple: true, extensions: Self.audio) { [weak self] in self?.addSongs($0) }
+    /// Asks what files are before they become songs.
+    func importFiles(_ paths: [String] = []) {
+        guard api != nil, editable, !busy else { return }
+        ImportPanel(studio: self, paths: paths).present()
     }
 
-    func chooseFolder() {
+    func openProject() {
         guard editable, !busy else { return }
-        pick(window, title: "Choose a folder or a saved project", folders: true) { [weak self] in self?.addSongs($0) }
+        pick(window, title: "Choose a saved project", folders: true) { [weak self] in self?.addSongs($0) }
+    }
+
+    /// Artwork or lyrics for the song on screen, chosen by hand.
+    func chooseAsset(_ asset: Song.Asset) {
+        guard editable, !busy else { return }
+        guard let song = previewSong else { return showError("Add a song first.") }
+        pick(window, title: asset == .cover ? "Choose artwork" : "Choose lyrics", extensions: asset == .cover ? Self.images : Self.lyrics) { [weak self] in
+            guard let path = $0.first else { return }
+            self?.change(song) { $0.choose(asset, path) }
+            self?.refresh()
+        }
+    }
+
+    func addFound(_ found: [Song]) {
+        var seen = Set(songs.map(\.id))
+        let new = found.filter { seen.insert($0.id).inserted }
+        songs += new
+        if let first = new.first { previewSongID = first.id }
+        stage = .media
+        refresh()
+    }
+
+    /// What was dropped on the window. Artwork and lyrics alone go to the song on screen.
+    func drop(_ paths: [String]) {
+        func kind(_ path: String) -> String { (path as NSString).pathExtension.lowercased() }
+        if editable, let song = previewSong, paths.allSatisfy({ (Self.images + Self.lyrics).contains(kind($0)) }) {
+            for path in paths { change(song) { $0.choose(Self.images.contains(kind(path)) ? .cover : .lyrics, path) } }
+            return refresh()
+        }
+        addSongs(paths)
     }
 
     /// Audio files, folders of them, and saved projects.
@@ -222,6 +269,9 @@ final class LinuxStudio {
             guard let self else { return }
             self.imports = imports
             switch found {
+            case .unclear(let paths, let opened):
+                addFound(opened)
+                onGTK { self.importFiles(paths) }
             case .missing(let manifest, let missing): RelinkPanel(studio: self, manifest: manifest, missing: missing).present()
             case .songs(let found):
                 var seen = Set(songs.map(\.id))
@@ -257,9 +307,8 @@ final class LinuxStudio {
 
     func applyLook(_ values: StudioSettings) {
         guard !locked else { return }
-        settings.removeValue(forKey: "automationRoutes")
-        settings.merge(values) { _, selected in selected }
-        if values["automationPreset"] != nil { restoreSongAutomation = false }
+        settings.merge(WorkspaceRules.withoutAutomation(values)) { _, selected in selected }
+        if values["automationPreset"] != nil { restoresSavedLook = false }
         settings["extremeMode"] = .bool(false)
         if !songs.isEmpty { stage = .studio }
         if track != nil {
@@ -275,7 +324,7 @@ final class LinuxStudio {
         var command = settings
         command["tracks"] = .array(songs.map(\.input))
         command["interruptible"] = .bool(true)
-        command["visualOverride"] = .bool(!restoreSongAutomation)
+        command["visualOverride"] = .bool(!restoresSavedLook)
         command["recognise"] = .bool(recognise)
         begin("prepare", command: command, api: api)
     }
@@ -350,7 +399,7 @@ final class LinuxStudio {
         if let index { command["track"] = .number(Double(index)) }
         if let cover {
             command["cover"] = .string(cover)
-            if let index, songs.indices.contains(index) { songs[index].cover = cover }
+            if let index, songs.indices.contains(index) { songs[index].choose(.cover, cover) }
         }
         for key in ["engine", "mwCmd", "reuseJson"] { command[key] = settings[key] }
         begin("retry-prepare", command: command, api: api)
@@ -368,7 +417,7 @@ final class LinuxStudio {
             retryExports = false
             if !keepSongs {
                 songs = []
-                restoreSongAutomation = true
+                restoresSavedLook = true
             }
             stage = .media
         }
@@ -410,6 +459,7 @@ final class LinuxStudio {
             job = status
             trackIndex = index
             liveIntensity = track.settings["automationIntensity"]?.number ?? 1
+            olderAutomation = WorkspaceRules.hasOlderAutomation(track.settings)
             for key in WorkspaceRules.songKeys { settings[key] = track.settings[key] }
             (appliedLook, appliedDirection) = (liveLook, liveDirection)
             vocals = track.vocalPreview && vocals
@@ -500,7 +550,7 @@ final class LinuxStudio {
     }
 
     func needsChoice(_ index: Int) -> Bool {
-        guard let destination = job?.review[index]?.output else { return false }
+        guard let destination = outputPath(index) else { return false }
         let files = FileManager.default
         return files.fileExists(atPath: destination) || (try? files.destinationOfSymbolicLink(atPath: destination)) != nil
     }
@@ -513,13 +563,15 @@ final class LinuxStudio {
             choices[index].map { (String(index), JSONValue.string($0)) }
         })
         var command: StudioSettings = ["jobId": .string(jobID), "protectOutputs": .bool(true), "outputs": .object(output),
-                                       "retryFailed": .bool(retryExports), "renderer": settings["renderer"] ?? .string("automatic")]
+                                       "retryFailed": .bool(retryExports), "renderer": settings["renderer"] ?? .string("automatic"),
+                                       "outputDir": settings["outputDir"] ?? .null, "again": .bool(exportsAgain)]
         // The look on screen, whether or not its preview has been drawn.
         if track != nil {
             command.merge(liveCommand()) { _, value in value }
             command["track"] = .number(Double(trackIndex))
         }
         retryExports = false
+        choices = [:]
         begin("render", command: command, api: api)
     }
 }

@@ -676,6 +676,7 @@ dependencies = [
  "bytemuck",
  "cc",
  "image",
+ "naga",
  "pollster",
  "serde",
  "serde_json",

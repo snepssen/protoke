@@ -9,7 +9,7 @@ class LiveLookTests(unittest.TestCase):
     def test_live_keys_are_presentation_only(self):
         preparation = {"engine", "mwCmd", "separateVocals", "separationQuality", "keepVocalStem",
                        "stemMode", "acousticQuality", "format", "bpm", "lyricsFile", "reuseJson",
-                       "extremeMode", "outputDir", "renderer"}
+                       "outputDir", "renderer"}
         self.assertFalse(preparation & set(app.LIVE_LOOK_KEYS))
         # Every live key is a setting the renderer already understands.
         for key in app.LIVE_LOOK_KEYS:
@@ -91,11 +91,12 @@ class NativeRulesMirrorTests(unittest.TestCase):
         import re
         from pathlib import Path
         source = (Path(__file__).resolve().parents[1] / "macos/Sources/ProtokeCore/WorkspaceRules.swift").read_text()
-        body = re.search(rf"static let {name} = \[(.*?)\]", source, re.S).group(1)
+        body = re.search(rf"static let {name} = (?:\w+ \+ )*\[(.*?)\]", source, re.S).group(1)
         return re.findall(r'"([^"]+)"', body)
 
     def test_live_and_visor_keys_match(self):
-        self.assertEqual(self.swift_list("liveLookKeys"), list(app.LIVE_LOOK_KEYS))
+        self.assertEqual(self.swift_list("focusKeys"), list(app.FOCUS_KEYS))
+        self.assertEqual(self.swift_list("barKeys") + self.swift_list("effectKeys") + self.swift_list("focusKeys") + self.swift_list("liveLookKeys"), list(app.LIVE_LOOK_KEYS))
         self.assertEqual(self.swift_list("visorKeys"), list(app.VISOR_KEYS))
 
     def test_direction_keys_are_settings_and_never_live(self):

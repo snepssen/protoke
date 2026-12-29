@@ -5,7 +5,7 @@ using Protoke.Engine;
 
 namespace Protoke.Windows;
 
-/// <summary>What opens over the workspace: missing files, saving, diagnostics, statistics and musical automation.</summary>
+/// <summary>What opens over the workspace: missing files, saving, diagnostics and statistics.</summary>
 public sealed partial class StudioWindow
 {
     private void ShowSettings()
@@ -110,33 +110,5 @@ public sealed partial class StudioWindow
                 if (await studio.RunAsync(async () => paths = (await studio.Api.RequestAsync<Settings>("api/diagnostics/recover", new { })).Texts("paths"))) await studio.AddSongsAsync(paths);
                 break;
         }
-    }
-
-    private async void ChangeMusicPreset()
-    {
-        if (await studio.AutomationAsync() is not { } state) return;
-        var chosen = state.Text("automationPreset") ?? "off";
-        if (Ui.Ask(this, "Music Preset", Ui.Field("Preset", Ui.Choice(Presets.Select(name => (name, Ui.Title(name))), chosen, name => chosen = name)), "Apply") is not null)
-            await studio.SwitchMusicPresetAsync(chosen);
-    }
-
-    private async void EditRoutes()
-    {
-        if (await studio.AutomationAsync() is not { } state) return;
-        var routes = state.Rows("automationRoutes");
-        if (routes.Length == 0) { studio.Tell("This look has no modulation routes."); return; }
-        var overall = state.Number("automationIntensity") ?? 1;
-        var editor = new ContentControl { Focusable = false };
-        void Show(int index)
-        {
-            var route = routes[index];
-            editor.Content = Ui.Column(8, Ui.Field("Strength", Ui.Number(route.Number("amount") ?? 1, -8, 8, "0.###", value => route.Put("amount", value))),
-                Ui.Toggle("Enabled", route.Flag("enabled") ?? true, on => route.Put("enabled", on)));
-        }
-        Show(0);
-        var action = Ui.Ask(this, "Edit Modulation", Ui.Column(9,
-            Ui.Field("Route", Ui.Choice(routes.Select((route, index) => (index.ToString(), $"{route.Text("source")} · {route.Text("feature")} → {route.Text("parameter")}")), "0", key => Show(int.Parse(key)))),
-            editor, Ui.Field("Overall intensity", Ui.Number(overall, 0, 1.5, "0.##", value => overall = value))), "Apply", "Save with Song");
-        if (action is { } chosen) await studio.ApplyRoutesAsync(routes, overall, save: chosen == 1);
     }
 }

@@ -313,6 +313,30 @@ import Testing
         _ = try? await work.value
     }
 
+    /// A model without a public address: nothing to download, unless someone names where it is.
+    @Test func anUnpublishedModelInstallsOnlyFromANamedAddress() async throws {
+        let staged = PinnedModel(id: "test", title: "test model", repository: "test", revision: "1.0.0", licence: "MIT", staging: "TEST_SOURCE", files: model.files)
+        #expect(!store().isOffered(staged) && store().isOffered(model))
+        await #expect(throws: ModelStore.Failure("The test model is not published yet, so it cannot be downloaded.")) { try await store().install(staged) }
+        await #expect(throws: ModelStore.Failure("TEST_SOURCE must be an https address.")) { try await store(nil, ["TEST_SOURCE": "http://example.com/m"]).install(staged) }
+        let server = try await ModelServer(files: ["/m/config.json": small, "/m/onnx/big.bin": big], faults: [])
+        let named = store(nil, ["TEST_SOURCE": "http://127.0.0.1:\(server.port)/m"])
+        #expect(named.isOffered(staged))
+        #expect(try await named.install(staged).state == .ready)
+        // Installed, it needs no address any more.
+        #expect(store().status(staged).state == .ready)
+        #expect(try store().remove(staged).state == .absent)
+    }
+
+    @Test func theSoundTimingModelCarriesItsCreditsAndComesFromItsOwnRelease() throws {
+        let model = ModelCatalogue.wordSounds, files = model.files
+        #expect(Set(files.map(\.name)) == ["word-sounds.json", "manifest.json", "NOTICE.txt", "CC-BY-4.0.txt", "CC0-1.0.txt"])
+        let plain = ModelStore(root: root, environment: [:]), named = ModelStore(root: root, environment: ["PROTOKE_WORD_SOUNDS_SOURCE": "https://example.com/m"])
+        #expect(plain.isOffered(model))
+        #expect(try plain.address(model, files[0]).absoluteString == "https://github.com/snepssen/protoke/releases/download/sound-timing-\(model.revision)/word-sounds.json")
+        #expect(try named.address(model, files[0]).absoluteString == "https://example.com/m/word-sounds.json")
+    }
+
     @Test func anOverrideComesFirstAndPlainAddressesAreRefused() async throws {
         let folder = try shared()
         #expect(store(nil, ["TEST_MODEL_DIR": folder.path, "HF_HOME": "/nowhere"]).status(model).folder.path == folder.path)

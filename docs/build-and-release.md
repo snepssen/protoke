@@ -30,7 +30,15 @@ swift test --package-path macos
 python3 scripts/release.py build macos-arm64 dist/release
 ```
 
-On an Intel Mac substitute `macos-x64` in the last command. Choose a native shell on Apple silicon. The app finds FFmpeg on the host. To put it inside the app, run `python3 scripts/media_tools.py EMPTY_FOLDER` and build with `PROTOKE_MEDIA_TOOLS=EMPTY_FOLDER`. That FFmpeg is GPL, so check the terms before you publish such an app.
+On an Intel Mac substitute `macos-x64` in the last command. Choose a native shell on Apple silicon. A local build finds FFmpeg and eSpeak NG on the host. A release needs its own, built from pinned sources for macOS 14. This needs CMake, and nasm on an Intel Mac:
+
+```sh
+python3 scripts/media_tools.py build MEDIA_FOLDER --sources SOURCE_FOLDER --download
+PROTOKE_MEDIA_TOOLS=MEDIA_FOLDER ./macos/build.sh
+python3 scripts/media_tools.py sources Protoke-2.0.0-media-tools-source.tar --sources SOURCE_FOLDER
+```
+
+FFmpeg with x264 and eSpeak NG are GPL programs. Whoever publishes such an app must publish that source archive beside it. The release workflow does this and refuses to assemble a release without it.
 
 ### Windows
 
@@ -39,7 +47,7 @@ Install Swift 6.2.4, Rust 1.91.1, the .NET SDK pinned in [global.json](../global
 ```powershell
 $env:PROTOKE_ONNX_LIBRARY = python scripts/fetch_runtime.py windows-x64 onnx
 C:\msys64\usr\bin\pacman.exe -Sy --needed mingw-w64-ucrt-x86_64-libass
-python scripts/windows_libass.py libass
+python scripts/windows_libass.py libass --sources Protoke-2.0.0-windows-libass-source.tar
 $env:PROTOKE_LIBASS_FOLDER = "$PWD\libass"
 $env:PATH += ";$PWD\libass"
 .\windows\start.bat
@@ -91,7 +99,7 @@ Python CI uses architecture-specific wheels and an OS-, architecture- and lock-b
 
 1. Run comprehensive CI on the intended revision, review platform smoke results and scan the [dependency inventory](../release/THIRD-PARTY-NOTICES.md). Use a new version in `pyproject.toml` and create the matching `vMAJOR.MINOR.PATCH` tag on a commit in the default branch history.
 2. Push that tag explicitly. To retry an existing tag use **Actions → draft release → Run workflow** on the default branch and supply the tag. The workflow rejects mismatched versions and tags outside the default branch history.
-3. Review the draft, its four verified archives and `SHA256SUMS`. Each archive includes `BUILD.json`, a CycloneDX SBOM for bundled code, notices and startup instructions. Update the release notes with user-facing changes and verify the downloads on the intended systems before publishing manually. [GitHub Releases](https://github.com/snepssen/protoke/releases).
+3. Review the draft, its four verified archives, the two source archives and `SHA256SUMS`. Each archive includes `BUILD.json`, a CycloneDX SBOM for bundled code, notices and startup instructions. Update the release notes with user-facing changes and verify the downloads on the intended systems before publishing manually. [GitHub Releases](https://github.com/snepssen/protoke/releases).
 4. Keep the prior downloadable assets available. If a package regresses, restore the prior download recommendation and tag a corrected version without moving the original tag.
 
 Release build and verification jobs use read-only repository access. The final job alone receives write permission to create a draft. The same packaging commands can prepare a signed draft independently on trusted build hosts.
@@ -102,13 +110,17 @@ Release build and verification jobs use read-only repository access. The final j
 | Windows | Unsigned | Install SignTool from the Windows SDK and make a trusted code-signing certificate and key accessible in the user's signing store. Set `PROTOKE_AUTHENTICODE_THUMBPRINT`. The packager signs, timestamps and verifies the executable. [Microsoft SignTool](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool) |
 | Linux | Unsigned | The release provides SHA-256 integrity hashes. |
 
-Hosted workflows create the default signature types. The optional credential hooks are available on trusted local build hosts. Hosting signed builds later requires a protected signing environment and provisioned key material.
+The release workflow signs and notarizes the Mac apps by itself once these repository secrets exist. Without them it signs ad hoc, as before. macOS then refuses a downloaded copy until its owner allows it. [install.sh](../install.sh) checks the download and removes that mark, and says so. It reads the newest published release, so publish the draft soon after the merge: the website already names the script.
 
-## Version 2.0 migration checklist
+| Secret | What it holds |
+| --- | --- |
+| `MACOS_CERTIFICATE_P12` | The Developer ID Application certificate with its private key, exported from Keychain Access as `.p12` and encoded with `base64` |
+| `MACOS_CERTIFICATE_PASSWORD` | The password chosen for that export |
+| `NOTARY_KEY_P8` | The text of an App Store Connect API key (`.p8`) with the Developer role |
+| `NOTARY_KEY_ID`, `NOTARY_ISSUER_ID` | The key's ID and the issuer ID shown beside it |
 
-- [ ] Define a versioned composition model that can round-trip existing Sync projects, timing locks and unresolved spans in each frontend.
-- [ ] Move processing behind replaceable local service interfaces. Keep Python compatibility jobs until the native path covers the existing inputs.
-- [ ] Measure the native renderer against the orientation, syllable timing, audio sync and offline acceptance fixtures. Confirm hardware acceleration per target on real devices.
-- [ ] Move audio analysis and inference independently. Validate model identity, licensing, cache compatibility and opt-in installation for each provider.
-- [ ] Package runtimes with documented origins and licence texts. Keep FFmpeg available until native export reaches equivalent format and playback coverage.
-- [ ] Test a signed installation on clean target machines. Remove the Python prerequisite only after startup, project editing and offline export pass without an installed Python interpreter.
+A Developer ID certificate needs a paid Apple Developer membership. An Apple Development certificate cannot sign an app for other people. Checks of branches and pull requests never receive these secrets.
+
+## Before version 2.0
+
+The native migration is done: the app runs without Python on macOS and Linux, and the Windows package contains none. What is left is listed in [research/RELEASE-2.0.md](../research/RELEASE-2.0.md).

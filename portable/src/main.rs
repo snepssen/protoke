@@ -2,6 +2,7 @@ mod ass;
 mod composition;
 mod gpu;
 mod preview;
+mod stage;
 mod tiles;
 mod visor;
 

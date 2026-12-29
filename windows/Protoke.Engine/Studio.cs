@@ -45,13 +45,15 @@ public sealed partial class Studio : IAsyncDisposable
     public event Action<PreviewFrame>? FrameReady;
     /// <summary>These project files have to be pointed out before it opens.</summary>
     public event Action<string, MissingFile[]>? FilesMissing;
+    /// <summary>These could be songs or stems. Somebody has to say which.</summary>
+    public event Action<string[]>? ImportUnclear;
 
     /// <param name="openAudio">Opens a sound file, given its length, position and rate.</param>
     public Studio(Func<string, double, double, double, IPlayback> openAudio) => this.openAudio = openAudio;
 
     public RenderService Api => service ?? throw new StudioException("Protoke's engine is unavailable.");
     public bool Open => service is not null;
-    public WindowRules Rules { get; private set; } = new([], [], [], [], [], [], []);
+    public WindowRules Rules { get; private set; } = new([], [], [], [], [], [], [], [], []);
     public Settings Defaults { get; private set; } = [];
     public Settings Graphics { get; private set; } = [];
     public FacePreset[] Faces { get; set; } = [];
@@ -63,7 +65,10 @@ public sealed partial class Studio : IAsyncDisposable
     public List<Song> Songs { get; } = [];
     public string? PreviewSong { get; set; }
     public Song? Previewed => Songs.Find(song => song.Audio == PreviewSong) ?? Songs.FirstOrDefault();
-    public bool RestoreSongAutomation { get; set; } = true;
+    /// <summary>Songs open with the look they were saved with, unless a saved look was chosen for them.</summary>
+    public bool RestoresSavedLook { get; set; } = true;
+    /// <summary>The open song still carries a retired musical preset.</summary>
+    public bool OlderAutomation { get; private set; }
 
     public StudioJob? Job { get; private set; }
     public string? JobId { get; private set; }
@@ -84,8 +89,18 @@ public sealed partial class Studio : IAsyncDisposable
     public bool Locked => Busy || Running;
     public bool Editable => JobId is null;
     public bool CanPrepare => Ffmpeg && Songs.Count > 0 && Editable && !Busy && Songs.All(song => FileIssue(song) is null);
-    public int[] ExportIndices => Job is null ? [] : [.. Enumerable.Range(0, Job.Review.Length)
-        .Where(index => Job.Review[index]?.State == (RetryExports ? "failedRender" : "ready"))];
+    private int[] InState(params string[] states) => Job is null ? [] : [.. Enumerable.Range(0, Job.Review.Length).Where(index => Job.Review[index]?.State is { } state && states.Contains(state))];
+    /// <summary>What the next export draws. Once every song has its video, they may all get another one.</summary>
+    public int[] ExportIndices => RetryExports ? InState("failedRender") : InState("ready") is { Length: > 0 } waiting ? waiting : Job?.Running == true ? [] : InState("exported", "skipped");
+    /// <summary>Whether the next export makes videos again that are there already.</summary>
+    public bool ExportsAgain => !RetryExports && ExportIndices is { Length: > 0 } songs && songs.All(index => Job?.Review[index]?.State is "exported" or "skipped");
+    /// <summary>Where a song's video goes: the folder on screen, or beside the song.</summary>
+    public string? OutputPath(int index)
+    {
+        if (Job?.Review[index]?.Output is not { } known) return null;
+        var folder = Settings.Text("outputDir") ?? (index < Songs.Count ? Path.GetDirectoryName(Songs[index].Audio) : null);
+        return folder is null ? known : Path.Combine(folder, Path.GetFileName(known));
+    }
     public int ExportCount => ExportIndices.Count(index => Choices.GetValueOrDefault(index) != "skip");
     public bool HasConflicts => ExportIndices.Any(index => NeedsChoice(index) && !Choices.ContainsKey(index));
 
@@ -162,11 +177,40 @@ public sealed partial class Studio : IAsyncDisposable
         await RunAsync(async () =>
         {
             found = await Api.RequestAsync<FoundSongs>("window/open", new { paths = paths.Select(Path.GetFullPath).ToArray() });
-            foreach (var song in found.Songs ?? [])
-                if (Songs.All(known => known.Audio != song.Audio)) Songs.Add(song);
-            if (found.Songs is not null) Stage = Stage.Media;
+            if (found.Songs is not null) Add(found.Songs);
         });
+        if (found?.Unclear is { Length: > 0 } unclear) ImportUnclear?.Invoke(unclear);
         if (found is { Manifest: { } manifest, Missing: { } missing }) FilesMissing?.Invoke(manifest, missing);
+    }
+
+    private void Add(IEnumerable<Song> found)
+    {
+        foreach (var song in found)
+            if (Songs.All(known => known.Audio != song.Audio)) Songs.Add(song.Discovered());
+        Stage = Stage.Media;
+    }
+
+    public Task<ImportPlan> PlanImportAsync(IEnumerable<string> paths, string mode, string source) =>
+        Api.RequestAsync<ImportPlan>("window/import-plan", new { paths = paths.Select(Path.GetFullPath).ToArray(), mode, source });
+    public Task<ImportPlan> AddToImportAsync(ImportPlan import, IEnumerable<string> paths) =>
+        Api.RequestAsync<ImportPlan>("window/import-plan", new { plan = import.Plan, paths = paths.Select(Path.GetFullPath).ToArray() });
+    public Task<ImportPlan> AnswerImportAsync(ImportPlan import, bool together) => Api.RequestAsync<ImportPlan>("window/import-plan", new { plan = import.Plan, together });
+    public Task<ImportPlan> CorrectImportAsync(ImportPlan import, string file, string? role = null, string? song = null) =>
+        Api.RequestAsync<ImportPlan>("window/import-plan", new { plan = import.Plan, file, role, song });
+    public async Task ImportAsync(ImportPlan import)
+    {
+        var found = await Api.RequestAsync<FoundSongs>("window/import-songs", new { plan = import.Plan });
+        Add(found.Songs ?? []);
+        Changed?.Invoke();
+    }
+
+    /// <summary>Artwork or lyrics that somebody chose for the song on screen.</summary>
+    public void ChooseAsset(string asset, string path)
+    {
+        if (!Editable) return;
+        if (Previewed is not { } song) { Tell("Add a song first."); return; }
+        song.Choose(asset, path);
+        Changed?.Invoke();
     }
 
     /// <summary>Points a project at a file that moved. Returns what is still missing.</summary>
@@ -208,9 +252,9 @@ public sealed partial class Studio : IAsyncDisposable
     public async Task ApplyLookAsync(Settings look)
     {
         if (Locked) return;
-        Settings.Remove("automationRoutes");
-        foreach (var (key, value) in look) Settings[key] = value;
-        if (look.ContainsKey("automationPreset")) RestoreSongAutomation = false;
+        // The musical presets in older looks are retired: nothing in the window could change them any more.
+        foreach (var (key, value) in look) if (!key.StartsWith("automation", StringComparison.Ordinal)) Settings[key] = value;
+        if (look.ContainsKey("automationPreset")) RestoresSavedLook = false;
         Settings.Put("extremeMode", false);
         if (Songs.Count > 0) Stage = Stage.Studio;
         Changed?.Invoke();
@@ -227,10 +271,11 @@ public sealed partial class Studio : IAsyncDisposable
         var command = new Settings(Settings);
         command.Put("tracks", Songs.Select(song => new
         {
-            audio = song.Audio, cover = song.Cover, lyrics = song.Lyrics, vocals = song.Vocals, lyricsText = song.LyricsText, face = song.Face, project = song.Project
+            audio = song.Audio, cover = song.Cover, lyrics = song.Lyrics, vocals = song.Vocals, lyricsText = song.LyricsText, face = song.Face, project = song.Project,
+            stems = song.Stems, cleared = song.Cleared
         }));
         command.Put("interruptible", true);
-        command.Put("visualOverride", !RestoreSongAutomation);
+        command.Put("visualOverride", !RestoresSavedLook);
         command.Put("recognise", recognise);
         return BeginAsync("prepare", command);
     }
@@ -310,7 +355,7 @@ public sealed partial class Studio : IAsyncDisposable
         command.Put("jobId", JobId);
         command.Put("track", index);
         command.Put("cover", cover);
-        if (cover is not null && index is { } song && song < Songs.Count) Songs[song].Cover = cover;
+        if (cover is not null && index is { } song && song < Songs.Count) Songs[song].Choose("cover", cover);
         return BeginAsync("retry-prepare", command);
     }
 
@@ -326,7 +371,7 @@ public sealed partial class Studio : IAsyncDisposable
             Choices.Clear();
             if (keepSongs) return;
             Songs.Clear();
-            RestoreSongAutomation = true;
+            RestoresSavedLook = true;
         });
     }
 
@@ -355,6 +400,7 @@ public sealed partial class Studio : IAsyncDisposable
             LeaveTrack();
             (Job, TrackIndex) = (status, index);
             LiveIntensity = track.Settings.Number("automationIntensity") ?? 1;
+            OlderAutomation = EffectRules.HasOlderAutomation(track.Settings);
             foreach (var key in Rules.Song) Settings.Put(key, track.Settings.Find(key));
             (appliedLook, appliedDirection) = (LiveLook, LiveDirection);
             Vocals = track.VocalPreview && Vocals;
@@ -379,7 +425,7 @@ public sealed partial class Studio : IAsyncDisposable
 
     // Export
 
-    public bool NeedsChoice(int index) => Job?.Review[index]?.Output is { } output && (File.Exists(output) || Directory.Exists(output) || new FileInfo(output).LinkTarget is not null);
+    public bool NeedsChoice(int index) => OutputPath(index) is { } output && (File.Exists(output) || Directory.Exists(output) || new FileInfo(output).LinkTarget is not null);
 
     public async Task ExportAsync()
     {
@@ -392,8 +438,11 @@ public sealed partial class Studio : IAsyncDisposable
         command.Put("protectOutputs", true);
         command.Put("outputs", ExportIndices.Where(Choices.ContainsKey).ToDictionary(index => index.ToString(), index => Choices[index]));
         command.Put("retryFailed", RetryExports);
+        command.Put("outputDir", Settings.Text("outputDir"));
+        command.Put("again", ExportsAgain);
         command.Put("renderer", Settings.Text("renderer") ?? "automatic");
         RetryExports = false;
+        Choices.Clear();
         await BeginAsync("render", command);
     }
 

@@ -6,12 +6,33 @@ import ProtokeProject
 /// Exports: which songs, where to, and what happens when one fails or someone
 /// stops them (`app.studio_render`, `app.studio_render_plan`).
 extension SongQueue {
+    /// Moves every song's video to a folder somebody chose for this export, or back beside the song. Without the choice nothing changes.
+    func chooseDestination(_ body: PyValue) throws {
+        guard let chosen = body["outputDir"] else { return }
+        let folder = chosen.ifTruthy?.string
+        if let folder {
+            var isFolder: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: folder, isDirectory: &isFolder), isFolder.boolValue, FileManager.default.isWritableFile(atPath: folder) else {
+                throw Failure("The export folder is not available. Choose another one.")
+            }
+        }
+        func place(_ song: PreparedState) -> String { folder ?? (song.audio as NSString).deletingLastPathComponent }
+        let names = songs.values.map { TrackDiscovery.join(place($0.song), $0.song.outputName).lowercased() }
+        guard Set(names).count == names.count else { throw Failure("Two of these songs have the same name. Export them to different folders.") }
+        for (index, open) in songs {
+            open.song.settings["outputDir"] = folder.map(PyValue.str) ?? PyValue.none
+            open.song.outputFolder = place(open.song)
+            board.update(index, board.row(index).text("state"), PyDict([("output", open.song.outputPath.map(PyValue.str) ?? .none)]))
+        }
+    }
+
+    /// - `again` in the request: songs that have their video already may get another one, for a look that has changed since.
     func exportPlan(_ body: PyValue) throws -> [(index: Int, policy: String)] {
-        let given = body["outputs"] ?? .dict(PyDict()), failedOnly = body["retryFailed"] == .bool(true)
+        let given = body["outputs"] ?? .dict(PyDict()), failedOnly = body["retryFailed"] == .bool(true), again = body["again"] == .bool(true)
         guard let choices = given.dictValue else { throw Failure("Choose how to handle existing outputs.") }
         let plan = try songs.keys.sorted().compactMap { index -> (index: Int, policy: String)? in
             let state = board.row(index).text("state")
-            guard !["exported", "skipped"].contains(state), (state == "failedRender") == failedOnly else { return nil }
+            guard again || !["exported", "skipped"].contains(state), (state == "failedRender") == failedOnly else { return nil }
             let policy = choices["\(index)"] ?? .str(body["protectOutputs"] == .bool(true) ? "protect" : "replace")
             guard let policy = policy.string, ["protect", "replace", "keep", "skip"].contains(policy) else { throw Failure("Unknown export conflict choice.") }
             if policy == "protect", let output = songs[index]!.song.outputPath, (try? FileManager.default.attributesOfItem(atPath: output)) != nil {
@@ -104,9 +125,12 @@ struct Exporter {
         try check()
         board.set(("stage", "styling"))
         let timeline = try song.published(), shown = song.presented(timeline), direction = try open.composer.direct(timeline)
-        // These stay beside the video, for other players and for looking into.
+        // Beside the song these stay, for other players and for looking into. A folder somebody chose gets the video alone.
+        let isHome = ProjectManifest.realPath((output as NSString).deletingLastPathComponent) == ProjectManifest.realPath((song.audio as NSString).deletingLastPathComponent)
+        let aside = isHome ? nil : try folder("tracks-", in: open.folder)
+        defer { if let aside { try? FileManager.default.removeItem(atPath: aside) } }
         func beside(_ data: Data, _ suffix: String) throws -> String {
-            let path = PythonPath.replacingSuffix(output, with: suffix)
+            let path = PythonPath.replacingSuffix(aside.map { TrackDiscovery.join($0, (output as NSString).lastPathComponent) } ?? output, with: suffix)
             try data.write(to: URL(fileURLWithPath: path))
             return path
         }
@@ -143,6 +167,7 @@ struct Exporter {
             if context.renderer != nil { board.log("Using the compatibility renderer. \(problem)") }
         }
         if published == nil {
+            try open.composer.listen()
             let analysis = MusicAnalysis(song.analysis, song)
             var scene = FlatScene(audio: song.audio, duration: song.duration, format: format, cover: song.cover, direction: direction?.plan, lyrics: lyrics, face: face,
                                   words: shown.words, analysis: analysis, preset: settings.text("preset", "medium"), automated: automated, problem: problem)

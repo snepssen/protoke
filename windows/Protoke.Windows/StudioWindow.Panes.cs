@@ -31,11 +31,14 @@ public sealed partial class StudioWindow
                 Ui.Enable(Ui.Icon("\uE74D", $"Remove {song.Name} from the queue", () => studio.Remove(song)), studio.Editable));
             var pasted = song.LyricsText is { Length: > 0 };
             var files = Ui.Enable(Ui.Row(
-                FileRow("Artwork", song.Cover, Ui.Images, studio.Settings.Text("cover") is null ? "Procedural" : "Shared", path => song.Cover = path),
-                FileRow("Lyrics", song.Lyrics, Ui.Lyrics, pasted ? "Pasted" : studio.Settings.Text("lyricsFile") is null ? "Transcribe" : "Shared", path => song.Lyrics = path),
-                FileRow("Vocal stem", song.Vocals, Ui.Audio, "Find or separate", path => song.Vocals = path),
+                FileRow(song.IsFound("cover") ? "Artwork (found)" : "Artwork", song.Cover, Ui.Images, studio.Settings.Text("cover") is null ? "Add Artwork…" : "Shared", path => song.Choose("cover", path)),
+                FileRow(song.IsFound("lyrics") ? "Lyrics (found)" : "Lyrics", song.Lyrics, Ui.Lyrics, pasted ? "Pasted" : studio.Settings.Text("lyricsFile") is null ? "Add Lyrics…" : "Shared", path => song.Choose("lyrics", path)),
+                song.Stems.Length == 0 ? FileRow("Vocal stem", song.Vocals, Ui.Audio, "Find or separate", path => song.Choose("vocals", path))
+                    : Ui.Hint(Ui.Button("Use Only the Master", () => { (song.Stems, song.Notes) = ([], []); Refresh(); }), "Leave the supplied stems out"),
                 Ui.Button(pasted ? "Edit Lyrics…" : "Paste Lyrics…", () => WriteLyrics(song))), studio.Editable);
-            list.Children.Add(Ui.Pad(Ui.Column(6, title, files, Alternatives(song), new Separator()), new Thickness(0, 0, 0, 6)));
+            list.Children.Add(Ui.Pad(Ui.Column(6, [title, files,
+                song.Stems.Length > 0 ? Ui.Note("Stems · " + string.Join(" · ", song.Stems.Select(stem => studio.Rules.StemRole(stem.Role)))) : null,
+                .. song.Notes.Select(text => Ui.Note(text)), Alternatives(song), new Separator()]), new Thickness(0, 0, 0, 6)));
         }
         return list;
     }
@@ -45,12 +48,12 @@ public sealed partial class StudioWindow
         if (!studio.Editable || song.Alternatives is null) return null;
         Grid? Row(string key, string title, string? chosen, Action<string?> change) =>
             song.Alternatives.TryGetValue(key, out var files) && files.Length > 0
-                ? Ui.Field(title, Ui.Choice([("", "Automatic"), .. files.Select(file => (file, Path.GetFileName(file)))], chosen ?? "", file => { change(file.Length == 0 ? null : file); Refresh(); }))
+                ? Ui.Field(title, Ui.Choice([("", "None"), .. files.Select(file => (file, Path.GetFileName(file)))], chosen ?? "", file => { change(file.Length == 0 ? null : file); Refresh(); }))
                 : null;
         UIElement?[] rows =
         [
-            Row("cover", "Artwork", song.Cover, path => song.Cover = path), Row("lyrics", "Written lyrics", song.Lyrics, path => song.Lyrics = path),
-            Row("vocals", "Isolated vocals", song.Vocals, path => song.Vocals = path)
+            Row("cover", "Artwork", song.Cover, path => song.Choose("cover", path)), Row("lyrics", "Written lyrics", song.Lyrics, path => song.Choose("lyrics", path)),
+            Row("vocals", "Isolated vocals", song.Vocals, path => song.Choose("vocals", path))
         ];
         if (rows.All(row => row is null)) return null;
         var found = Ui.Column(4, [Ui.Note("More than one file could belong to this song."), .. rows]);
@@ -98,7 +101,7 @@ public sealed partial class StudioWindow
                     Ui.Toggle("Detect tempo automatically", tempo == 0, on => { settings.Put("bpm", on ? 0 : 120); Refresh(); }),
                     tempo > 0 ? Ui.Field("Tempo (BPM)", Ui.Number(tempo, 40, 240, "0", value => settings.Put("bpm", value))) : null,
                     Flag("Keep the isolated vocal beside the song", "keepVocalStem"), Flag("Reuse existing word-timed transcripts", "reuseJson")),
-                settings.Text("automationPreset") is not (null or "off")
+                EffectRules.CanSkipLyrics(settings)
                     ? Ui.Button("Prepare Without Recognising Lyrics", () => _ = studio.PrepareAsync(recognise: false), enabled: studio.CanPrepare) : null
             ], "Prepare recognises and aligns lyrics, then analyses music, stems and artwork."));
         pane.Children.Add(Ui.Enable(parts, studio.Editable));
@@ -191,6 +194,8 @@ public sealed partial class StudioWindow
         {
             song.Add(Ui.Text(summary.Analysis));
             song.Add(Ui.Note($"{summary.Unresolved} uncertain or absent · {summary.Added ?? 0} added · {summary.Repeated ?? 0} repeated · {summary.Fragments ?? 0} vocal fragments"));
+            if (summary.Lyrics is { IsDoubtful: true }) song.Add(Ui.Note(LyricCheck.Doubt, warning: true));
+            else if (summary.Lyrics?.Text is { } check) song.Add(Ui.Note(check));
         }
         else song.Add(Ui.Text($"{track.Summary.Remaining ?? 0} {(track.Summary.Remaining == 1 ? "word" : "words")} to review"));
         if (track.CanCompareSource == true)
@@ -203,6 +208,7 @@ public sealed partial class StudioWindow
 
         (string, Func<LyricWord, bool>)[] passages =
         [
+            ("Heard differently", word => word.Heard is not null), ("Without timing", word => word.TimingReliable == false),
             ("Provisional timings", word => word.TimingStatus == "provisional"), ("Added words", word => word.Kind == "added"),
             ("Repetitions", word => word.Kind == "repeated"), ("Word-only highlighting", word => word.Presentation == "word")
         ];
@@ -211,9 +217,13 @@ public sealed partial class StudioWindow
         {
             var found = Enumerable.Range(0, track.Words.Length).Where(index => belongs(track.Words[index])).ToArray();
             if (found.Length == 0) continue;
-            review.Add(Group($"{title} ({found.Length})", [.. found.Take(24).Select(index => Ui.Button($"{track.Words[index].Text} · {Ui.Clock(track.Words[index].Start)}", () => _ = studio.SelectWordAsync(index))),
+            review.Add(Group($"{title} ({found.Length})", [.. found.Take(24).Select(index => Ui.Button($"{track.Words[index].Text}{(track.Words[index].Heard is { } heard ? $" · heard “{heard}”" : "")} · {Ui.Clock(track.Words[index].Start)}", () => _ = studio.SelectWordAsync(index))),
                 found.Length > 24 ? Ui.Note("The first 24 are listed.") : null]));
         }
+        if (track.Summary.Performance?.Lyrics?.Unwritten is { Length: > 0 } unwritten)
+            review.Add(Group($"Heard, but not in the lyrics ({unwritten.Length})", [.. unwritten.Take(24).Select(word => Ui.Button($"{word.Text} · {Ui.Clock(word.Start)}", () => studio.Scrub(word.Start)))]));
+        if (track.Summary.Performance?.Lyrics?.Omitted is { Length: > 0 } omitted)
+            review.Add(Group($"Lines not found in the recording ({omitted.Length})", [.. omitted.Take(24).Select(line => Ui.Note(line))]));
         if (review.Count > 0) pane.Children.Add(Ui.Section("Review passages", review));
 
         List<UIElement?> inspection = [];
@@ -261,13 +271,14 @@ public sealed partial class StudioWindow
                     _ = studio.RefreshPreviewAsync();
                 })),
                 Ui.Note(hardware ?? studio.Graphics.Text("problem") ?? "No native renderer was found. Videos export through Compatibility.")
-            ], "Native GPU renders what the preview shows. Compatibility uses FFmpeg and the flat face; frame warps and Extreme Strobe need it."),
-            Ui.Section("Destination", [Ui.Enable(FileRow("Folder", studio.Settings.Text("outputDir"), null, "Beside each song", path => studio.Settings.Put("outputDir", path)), studio.Editable)],
+            ], "Native GPU renders exactly what the preview shows, with every effect. Compatibility is slower: it uses FFmpeg, without the director and with the flat face."),
+            Ui.Section("Destination", [Ui.Enable(FileRow("Folder", studio.Settings.Text("outputDir"), null, "Beside each song", path => { studio.Settings.Put("outputDir", path); Refresh(); }), !studio.Running),
+                studio.ExportIndices is { Length: > 0 } waiting && studio.OutputPath(waiting[0]) is { } place ? Ui.Note(place) : null],
                 "Existing files are never overwritten without a choice in the queue."),
             Ui.Section("",
             [
                 studio.Job is null ? Ui.Note("Prepare the queue in Media first.") : null,
-                studio.Job is not null && studio.ExportIndices.Length == 0 ? Ui.Button("Start a New Queue", () => _ = studio.ResetAsync(keepSongs: false)) : null,
+                studio.Job is not null && (studio.ExportIndices.Length == 0 || studio.ExportsAgain) ? Ui.Button("Start a New Queue", () => _ = studio.ResetAsync(keepSongs: false)) : null,
                 studio.HasConflicts ? Ui.Note("Choose what to do with existing files in the queue.", warning: true) : null,
                 Ui.Hint(Ui.Button("Save Portable Project…", SaveProject, enabled: studio.Track is not null), "Save the song, timing, look, direction and seeds as a project that reopens exactly")
             ]));

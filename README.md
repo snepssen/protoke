@@ -12,22 +12,44 @@ The studios for macOS (SwiftUI), Linux (GTK) and Windows (WPF) share one native
 engine and need no Python. A browser studio and a command-line renderer, written
 in Python, run on all three as well.
 
-![Protoke's studio with a night landscape and a lyric line in the preview, and the Auto Director controls beside it](docs/img/studio-direction.png)
+![Protoke's studio with a glowing face between frequency bars and a lyric line in the preview, and the Auto Director controls and effects beside it](docs/img/studio-direction.png)
 
 | Studio | Status |
 | --- | --- |
 | macOS 14 or later | The most tested one, on Apple silicon |
-| Linux | Tested in virtual machines, on Intel/AMD and ARM. Not yet tried on a physical graphics card |
-| Windows | Opens, edits, previews and exports projects on a hosted Windows machine with software graphics. Nobody has used its window by hand yet |
+| Linux (preview) | Tested in virtual machines, on Intel/AMD and ARM. Not yet tried on a physical graphics card |
+| Windows (preview) | Opens, edits, previews and exports projects on a hosted Windows machine with software graphics. Nobody has used its window by hand yet |
 
-[What works where](research/e35/PARITY.md) · [Musical automation](docs/musical-automation.md) ·
+[What works where](research/e35/PARITY.md) · [Stems and music analysis](docs/stems-and-music.md) ·
 [Rendering on Mac](docs/native-rendering.md) · [Rendering on Windows and Linux](docs/portable-rendering.md)
 
 [Explore the studio workflow and screenshots](https://snepssen.github.io/protoke/#app).
 
-[Build from source or prepare a release](docs/build-and-release.md) · [Published downloads](https://github.com/snepssen/protoke/releases)
+## Install
 
-## Requirements
+On macOS and Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/snepssen/protoke/main/install.sh | sh
+```
+
+[The script](install.sh) downloads the newest release, checks it against the
+published checksums and puts Protoke in Applications, or in your home folder on
+Linux. It never asks for a password. On a Mac it also removes the download mark:
+Protoke is signed ad hoc and not notarised by Apple yet, so macOS would refuse to
+open it otherwise. If you would rather do that yourself, download the ZIP and
+allow Protoke under System Settings, Privacy & Security.
+
+On Windows, download the ZIP from [Releases](https://github.com/snepssen/protoke/releases),
+extract all of it and run `Run-Protoke.cmd`. It is not signed, so Windows may warn
+you. It needs FFmpeg: `winget install Gyan.FFmpeg`.
+
+The Mac app brings FFmpeg and eSpeak NG. On Linux the script names what is still
+missing. Speech models are downloaded from **Settings**, after you confirm.
+
+[Build from source or prepare a release](docs/build-and-release.md)
+
+## Requirements to build it, or for the browser studio
 
 - Python 3.10 or newer, for the browser studio, the command-line renderer and the build scripts.
   The desktop studios do not use it
@@ -419,10 +441,12 @@ the estimate; `--no-face-vocals` turns the whole feature off.
   or use **Shuffle** and tick the effects to include. Shuffle blends motions
   over two beats. The crest travels through the whole frame with a soft
   gradient, and a selected VHS slip plays once when there is a usable beat.
+- The app shows all of them in the live preview and exports them with the graphics
+  card. With **Auto Director** on, **Motion & light** is a switch of its own.
 
 The **Extreme strobe** switch adds
-beat-aligned full-frame flashes, RGB channel separation, spectrum trails, and
-a scrolling audio-reactive wash across the artwork. It is
+beat-aligned full-frame flashes, RGB channel separation, and, with the equaliser
+on, a wash in the colours of the spectrum. You can turn it on at any time. It is
 off by default and carries an in-app photosensitivity warning because the
 result can trigger seizures. Any published output using it should include a
 prominent photosensitivity warning.
@@ -446,23 +470,90 @@ Only completed exports count toward the statistics.
 
 The composition preview and its transport stay in place in every workspace.
 
-1. **Media** accepts songs, folders and saved projects. Check each song's artwork,
-   lyrics and stems. **Prepare** separates the voice, recognises and times the
-   words, and analyses music and artwork. Finished stages are kept, so preparing
-   again only repeats what changed.
+1. **Media** takes songs, stems and saved projects. Artwork and lyrics with the
+   song's name are found beside it, marked **found**, and can be replaced or taken
+   away. **Prepare** separates the voice, recognises and times the words, and
+   analyses music and artwork. Finished stages are kept, so preparing again only
+   repeats what changed.
 2. **Sync** puts waveform, playhead and words on one timeline. Drag a word, trim
    an edge or type its times. The side panel lists uncertain words, and says
    which analysis stages ran and which did not.
 3. **Studio** sets the look: composition, lyrics, Auto Director, character and
    effects. Changes show in the preview and never repeat the analysis. Each song
    keeps its own look.
-4. **Export** renders the queue. Existing videos are only replaced after you
-   choose so. Stop and continue at any time, or save everything as a portable
+4. **Export** renders the queue, beside each song or into a folder you choose.
+   Existing videos are only replaced after you choose so, and a song can be
+   exported again after a change. Stop and continue at any time, or save everything as a portable
    project that opens on another computer.
 
 The browser studio follows the older Files, Look, Sync and Review stages.
 
+### Adding songs and stems
+
+**Add Song / Stems** asks two things: whether the files are a **single song** or a
+**batch**, and whether you bring a **master** or **your own stems**.
+
+- **Stems of one song** become one song, never one song each. Protoke reads the
+  parts from the file names, and you can correct any of them. A lead vocal stem is
+  used as it is, so nothing is separated again.
+- **With a master**, its clock counts. Stems are compared with it and lined up when
+  they start early or late. Without one, Protoke mixes the stems into a master.
+- **A batch of stems** is grouped into songs by folder and name. When the groups are
+  not clear, Protoke asks before it adds anything.
+- **Add Artwork** and **Add Lyrics** are separate. When several files match a song,
+  you choose; nothing is guessed.
+
+### Auto Director
+
+The director plays your song like a stage show. Behind a character it hands over
+between **Silk**, long ribbons that each follow one instrument, and **Relay**, two banks
+of frequency bars. Choose one of them yourself, or leave it on **Automatic**. The
+character's head moves on the beat in a figure eight, sways or nods. Over artwork,
+lamps and windows in the picture light up with the voice, and a night sky answers when
+the music changes.
+
+Profiles set the manner, from **Precision Karaoke**, which hardly moves, to
+**Party Hard**. Quiet parts stay calm and drops open up.
+
+![The same moment of a song in both looks: long glowing ribbons in Silk, tall frequency bars on both sides of the face in Relay](docs/img/director-looks.jpg)
+
+Everything about it is in **Studio › Effects**. Each effect has its own switch, and opens
+to show its strength. **Bars** also sets how high, where and how far they reach, and what
+each side listens to. **Absurdity** takes all of it past good taste: the picture bends,
+figures wobble, and bars and ribbons overreach.
+
+Artwork always fills its frame, and its lettering is never bent or moved. Songs saved
+earlier keep their arrangement until you press **Regenerate**.
+
+### Fixed Focus lyrics
+
+**Studio › Look › Display** has two ways to show lyrics. **Lines** shows whole
+lines with the sung word highlighted. **Fixed Focus** keeps the sung word in one
+place, so the eyes can rest there: each word replaces the last at the same spot.
+
+![Fixed Focus in the studio: the sung word stands in its own box, with the next three words smaller to its right](docs/img/studio-focus.png)
+
+- **Two boxes on one line.** The sung text has a box of its own, and the upcoming
+  text starts after it. Neither moves when words are longer or shorter. The longest
+  word of the song has to fit the first box, so a wider box allows larger text.
+- **Upcoming text** is off, or shows one to five segments or words, to the right or
+  below, in a row or a stack. It has its own size, opacity, spacing and colour.
+- **Place both** by dragging them in the preview, or with the sliders. Places are
+  shares of the picture, so they hold in every video size.
+- **Highlighting** works as in Lines: by word, syllable, sound or automatically.
+  Text shows only while it is sung. **Linger** keeps it a little longer and never
+  delays the next word.
+- **Effects** still light the text with the music. Those that would move it change
+  its glow instead.
+
+Songs saved before Fixed Focus open in Lines, as they were.
+
 ## Correct lyrics
+
+In the desktop studios, supplied lyrics own the words: every one of them is shown as
+you wrote it, and recognition only decides when. **Sync** says how many words were
+heard differently, could not be timed, or were heard but are not in the lyrics.
+Words without a time stay readable and are not highlighted.
 
 An optional `.rtf`, `.txt`, or `.md` sheet can replace transcription mistakes
 while retaining word timing. Separate tracks with a line of three or more

@@ -19,12 +19,17 @@ import tomllib
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-#: What recognition on a Mac runs on. The app opens without them, so only a check here notices.
+MEDIA_TOOLS = ("Helpers/ffmpeg", "Helpers/ffprobe", "Helpers/espeak-ng", "Frameworks/Media/libass.9.dylib", "Resources/espeak-ng-data/phontab", "Resources/media-tools.json")
+#: What a Mac app runs on besides macOS. It opens without them, so only a check here notices.
 MAC_RUNTIME = {
-    "macos-arm64": {"PROTOKE_ONNX_LIBRARY": ("Frameworks/libonnxruntime.dylib",),
+    "macos-arm64": {"PROTOKE_ONNX_LIBRARY": ("Frameworks/libonnxruntime.dylib",), "PROTOKE_MEDIA_TOOLS": MEDIA_TOOLS,
                     "PROTOKE_MLX_SWIFT": ("MacOS/protokehear", "Resources/mlx-swift_Cmlx.bundle/Contents/Resources/default.metallib")},
-    "macos-x64": {"PROTOKE_ONNX_LIBRARY": ("Frameworks/libonnxruntime.dylib",)},
+    "macos-x64": {"PROTOKE_ONNX_LIBRARY": ("Frameworks/libonnxruntime.dylib",), "PROTOKE_MEDIA_TOOLS": MEDIA_TOOLS},
 }
+#: Sources of the GPL programs inside the Mac app, published beside it.
+MEDIA_SOURCE = "Protoke-{}-media-tools-source.tar"
+#: The same for the libraries beside the Windows renderer, from scripts/windows_libass.py.
+WINDOWS_SOURCE = "Protoke-{}-windows-libass-source.tar"
 MAC_TOOLS = ("ProtokeMac", "protoke", "protokealign", "protokerender")
 ONNX_RUNTIME = "1.24.2"
 TARGETS = {
@@ -95,6 +100,23 @@ def require_runtime(contents, target):
     found = json.loads(run(contents / "MacOS/protoke", "runtime", capture=True, env=clean))
     if found.get("version") != ONNX_RUNTIME:
         raise ValueError(f"The app needs ONNX Runtime {ONNX_RUNTIME} and found {found.get('version') or 'none that opens'}.")
+    run(contents / "Helpers/ffmpeg", "-version", capture=True, env=clean)
+    run(contents / "Helpers/espeak-ng", "-q", "--ipa", "-v", "en-us", "ready", capture=True, env={**clean, "ESPEAK_DATA_PATH": str(contents / "Resources/espeak-ng-data")})
+
+
+def require_system(contents):
+    """Every program and library must run on the oldest macOS that the app says it runs on."""
+    promised = run("plutil", "-extract", "LSMinimumSystemVersion", "raw", contents / "Info.plist", capture=True)
+
+    def number(text):
+        return tuple(map(int, text.split(".")))
+    late = []
+    for code in (*contents.glob("MacOS/*"), *contents.glob("Helpers/*"), *contents.glob("Frameworks/**/*.dylib")):
+        asked = re.findall(r"^\s*(?:minos|version) (\d+(?:\.\d+)+)$", re.split(r"LC_BUILD_VERSION|LC_VERSION_MIN_MACOSX", run("otool", "-l", code, capture=True), maxsplit=1)[-1], re.M)
+        if not asked or number(asked[0]) > number(promised):
+            late.append(f"{code.name} ({asked[0] if asked else 'unknown'})")
+    if late:
+        raise ValueError(f"The app promises macOS {promised}. These need a later one: " + ", ".join(sorted(late)) + ".")
 
 
 def acoustic_pilot(app, signature):
@@ -147,13 +169,15 @@ def macos(stage, target):
     run("codesign", "--force", "--sign", identity, *opts, app)
     run("codesign", "--verify", "--deep", "--strict", app)
     require_runtime(contents, target)          # the signed library must still open
+    require_system(contents)
     signature = "ad-hoc" if identity == "-" else "developer-id"
     qualification = acoustic_pilot(app, signature)
     if profile:
         with tempfile.TemporaryDirectory() as work:
             submission = Path(work) / "notarization.zip"
             run("ditto", "-c", "-k", "--keepParent", app, submission)
-            run("xcrun", "notarytool", "submit", submission, "--keychain-profile", profile, "--wait")
+            keychain = os.getenv("PROTOKE_NOTARY_KEYCHAIN")
+            run("xcrun", "notarytool", "submit", submission, "--keychain-profile", profile, *(("--keychain", keychain) if keychain else ()), "--wait")
         run("xcrun", "stapler", "staple", app)
         run("xcrun", "stapler", "validate", app)
         signature = "developer-id-notarized"
@@ -341,12 +365,13 @@ def shell_notices(stage, target, signature, tools, facts):
     if (contents / "Frameworks/libonnxruntime.dylib").is_file() or (stage / "Licenses/onnxruntime").is_dir():
         bundled.append(library("ONNX Runtime", "MIT", ONNX_RUNTIME))
     if (tools_inside := contents / "Resources/media-tools.json").is_file():
-        # FFmpeg with x264 is GPL software: whoever passes this archive on must offer its source.
-        bundled.extend(library(part, "see Resources/Licenses/Media", number)
-                       for part, number in json.loads(tools_inside.read_text())["parts"].items())
+        # FFmpeg with x264 and eSpeak NG are GPL software: their source is published beside this archive.
+        bundled.extend({"type": "library", "name": part, "version": about["version"], "licenses": [{"license": {"name": about["licence"]}}],
+                        "externalReferences": [{"type": "source-distribution", "url": about["source"]}]}
+                       for part, about in json.loads(tools_inside.read_text())["parts"].items())
     if (drawing := stage / "Licenses/libass/libass.json").is_file():
-        bundled.extend({"type": "library", "name": part, "version": number, "licenses": [{"license": {"name": "see Licenses/libass"}}]}
-                       for part, number in json.loads(drawing.read_text(encoding="utf-8"))["parts"].items())
+        bundled.extend({"type": "library", "name": part, "version": about["version"], "licenses": [{"license": {"name": about["licence"]}}]}
+                       for part, about in json.loads(drawing.read_text(encoding="utf-8"))["parts"].items())
     if (contents / "MacOS/protokehear").is_file():
         bundled.extend([library("MLX Swift", "MIT", "0.32.3"), library("MLX", "MIT"), library("MLX C", "MIT"),
                         library("fmt", "MIT"), library("JSON for Modern C++", "MIT"), library("metal-cpp", "Apache-2.0"),
@@ -359,7 +384,7 @@ def shell_notices(stage, target, signature, tools, facts):
              "externalRuntime": ["FFmpeg with libass and libx264", "FFprobe",
                                  *(("libass",) if mac else ()), "eSpeak NG (optional: sounds inside words)"], **facts}
     if (contents / "Resources/media-tools.json").is_file():
-        build["externalRuntime"] = ["eSpeak NG (optional: sounds inside words)"]
+        build["externalRuntime"] = []
     if target.startswith(("windows", "linux")):
         build["externalRuntime"].append("GPU path: a graphics driver" if target.startswith("windows") else
                                         "GPU path: system libass, graphics loader and a supported driver")
@@ -455,6 +480,8 @@ def verify(artifact, target):
                 verify_mac(archive, entries, metadata, target)
     if private := sorted(entry for entry in entries if "pilot" in PurePosixPath(entry).name.lower() and not target.startswith("macos")):
         raise ValueError(f"The experimental pilot is not for release: {private}")
+    if unpublished := sorted(entry for entry in entries if "/WordSounds/" in entry):
+        raise ValueError(f"The sound timing model is installed from Settings and is never part of a package: {unpublished}")
     if not target.startswith("macos") and not any(entry.startswith("Protoke/Licenses/rust/") for entry in entries):
         raise ValueError("The archive lacks the licences of the portable renderer's crates.")
     if python := sorted(entry for entry in entries if entry.endswith(".py")):
@@ -483,11 +510,21 @@ def digest(path):
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def assemble(inputs, output, tag):
+def assemble(inputs, output, tag, media_source):
     validate_tag(tag)
+    if media_source.name != MEDIA_SOURCE.format(version()) or not media_source.is_file():
+        raise ValueError(f"The Mac apps carry GPL programs. Make {MEDIA_SOURCE.format(version())} with scripts/media_tools.py sources.")
+    windows_source = list(inputs.glob("*/" + WINDOWS_SOURCE.format(version())))
+    if len(windows_source) != 1:
+        raise ValueError(f"The Windows ZIP carries LGPL libraries. The Windows build must also give {WINDOWS_SOURCE.format(version())}.")
     output.mkdir(parents=True)
+    for source in (media_source, *windows_source):
+        shutil.copyfile(source, output / source.name)
     notes = ["# Protoke " + version(), "", "Portable preview packages. See GETTING-STARTED.md in each archive.",
-             "FFmpeg with libass is required, unless a Mac app carries its own. No package uses Python.", "", "## Package signing", ""]
+             "The Mac apps carry FFmpeg, libass and eSpeak NG. On Windows and Linux, FFmpeg with libass is installed separately. No package uses Python.",
+             "", "Windows and Linux are previews: they were built and tested on virtual machines, not yet on real computers with a graphics card.",
+             "", f"FFmpeg with x264 and eSpeak NG are under the GPL. `{media_source.name}` holds their complete source and the script that builds them.",
+             f"The Windows ZIP carries libass and libraries under the LGPL and GPL. `{windows_source[0].name}` holds their source as MSYS2 publishes it.", "", "## Package signing", ""]
     for target in PUBLISHED:
         found = list(inputs.glob("*/" + name(target)))
         if len(found) != 1:
@@ -520,6 +557,7 @@ def main():
     command.add_argument("tag")
     command.add_argument("inputs", type=Path)
     command.add_argument("output", type=Path)
+    command.add_argument("media_source", type=Path)
     commands.add_parser("version").add_argument("--tag")
     args = parser.parse_args()
     try:
@@ -528,7 +566,7 @@ def main():
         elif args.action == "verify":
             print(json.dumps(verify(args.path, args.target), indent=2))
         elif args.action == "assemble":
-            assemble(args.inputs, args.output, args.tag)
+            assemble(args.inputs, args.output, args.tag, args.media_source)
         else:
             if args.tag is not None:
                 validate_tag(args.tag)

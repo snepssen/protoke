@@ -144,7 +144,7 @@ final class SettingsPanel {
                       ask: "Protoke downloads the pinned 318 MB phoneme model and the 588 MB music-lyrics model (MIT licence) from Hugging Face."),
             component("separation", "Vocal separation", ready: "Voices are separated from the mix with MDX-Net.",
                       missing: "Optional. Downloads the pinned 67 MB MDX-Net model once. Without it, supplied stems or the full mix are used.",
-                      ask: "Protoke downloads the pinned 67 MB MDX-Net model of Ultimate Vocal Remover from GitHub. Its authors have published no licence for the model."),
+                      ask: "Protoke downloads the pinned 67 MB MDX-Net model of Ultimate Vocal Remover from GitHub. Its developers let other apps use their models with credit, but state no licence for this one."),
         ]
         append(body, section("Recognition components", rows, footer: "Downloaded parts are kept and reused offline. A download that stops continues where it was."))
 

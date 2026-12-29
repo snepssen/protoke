@@ -110,6 +110,8 @@ struct PhonemePass {
     private static let ran = [StageStatus.succeeded, StageStatus.reused], noWords = "There are no words to look inside."
     let tools: PreparationTools, cache: String
     let audio: String, stem: String?, raw: [Word], lyrics: String, baseline: [Word], duration: PyValue
+    /// The lines of the supplied lyrics.
+    let written: [String]?
 
     /// - portable: the song is a project's, which keeps its timing wherever it is.
     /// - keep: holds on to a saved performance whatever it was made from.
@@ -128,13 +130,16 @@ struct PhonemePass {
             let current = release == Double(SavedPerformance.version), same = current && saved["inputSignature"]?.string == signature
             let listened = saved.flag("report") || Self.ran.contains(saved.text("phonemes"))
             let deferred = model != nil && !silent && !saved.flag("report")
-            let edited = try TrackDiscovery.isFile(edits) && !TimingDraft(path: edits, lines: saved["lines"]!, duration: duration).edits.order.isEmpty
+            let edited = try TrackDiscovery.isFile(edits) && !TimingDraft(path: edits, lines: saved["lines"]!, duration: duration, earlier: saved["earlier"]?.dictValue).edits.order.isEmpty
             if current && saved["key"]?.string == key && !deferred || edited || portable && same || model == nil && same && listened || keep {
                 log("Reusing the saved performance.")
                 if listened { stages.report("phonemes", StageStatus.reused, "From this song's saved timing.", SavedPerformance.sounds(saved["lines"])) }
                 else if silent { stages.report("phonemes", StageStatus.notNeeded, Self.noWords) }
                 else { stages.report("phonemes", StageStatus.kept, "The saved timing was made without this stage and stays as it was.") }
-                return (saved, edits)
+                guard let restored = SavedPerformance.restored(saved, written: written, edits: edits, observed: raw) else { return (saved, edits) }
+                try writeAtomically(PyValue.dict(restored).dumped(), toPath: SavedPerformance.sidecar(audio, ".performance.json"))
+                log("The supplied lyrics' words were put back where recognised ones had taken their place.")
+                return (restored, edits)
             }
         }
 
@@ -164,8 +169,9 @@ struct PhonemePass {
         stages.report("phonemes", outcome.status, outcome.detail, [("runtime", looked ? version : .none), ("model", looked ? revision : .none)]
                       + (Self.ran.contains(outcome.status) ? SavedPerformance.sounds(performed) : []))
         guard !lines.isEmpty else { return (PyDict([("summary", .dict(summary))]), edits) }
-        let value = PyDict([("version", .int(SavedPerformance.version)), ("audioSHA256", .str(sum)), ("key", .str(key)), ("lines", performed), ("summary", .dict(summary)),
+        var value = PyDict([("version", .int(SavedPerformance.version)), ("audioSHA256", .str(sum)), ("key", .str(key)), ("lines", performed), ("summary", .dict(summary)),
                             ("report", place.map(PyValue.str) ?? .none), ("inputSignature", .str(signature)), ("phonemes", .str(outcome.status))])
+        if let restored = SavedPerformance.restored(value, written: written, edits: edits, report: report, observed: raw) { value = restored }
         try writeAtomically(PyValue.dict(value).dumped(), toPath: SavedPerformance.sidecar(audio, ".performance.json"))
         return (value, edits)
     }

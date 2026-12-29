@@ -62,6 +62,33 @@ enum SavedPerformance {
         return try pasted || project["lyrics"] == lyrics.map { try FileIdentity.known($0) }
     }
 
+    /// The performance with every word of the lyrics in its place (`WrittenWords`), or nil when it already has them.
+    /// - edits: the file with this performance's hand timing, which keeps following its words.
+    /// - observed: the recogniser's own words, when they are not saved with it.
+    static func restored(_ value: PyDict, written: [String]?, edits: String, report given: PyDict? = nil, observed: [Word]? = nil) -> PyDict? {
+        guard let written, !written.isEmpty, value["written"] == nil, let rows = value["lines"]?.listValue, !rows.isEmpty else { return nil }
+        let words = rows.flatMap { $0.listValue?.compactMap(\.dictValue) ?? [] }, source = FileIdentity.sha256(of: value["lines"]!.dumpedSorted())
+        let saved = readTable(edits), report = given ?? value["report"]?.string.map { readTable($0) } ?? PyDict()
+        var edited = Set((saved["kept"]?.listValue ?? []).compactMap(\.integer))
+        if saved["source"]?.string == source { edited.formUnion((saved["edits"]?.dictValue?.keys ?? []).compactMap { Int($0) }) }
+        let found = WrittenWords.restore(words, written: written, events: report["performance"]?["events"]?.listValue ?? [], rate: report["sampleRate"]?.number ?? 16_000, edited: edited,
+                                         observed: observed ?? value["refined"]?["words"]?.listValue?.compactMap(\.dictValue) ?? [])
+        let now = found.lines.flatMap { $0 }
+        // A song whose words were right keeps its lines too.
+        guard given != nil || now.count != words.count || !zip(now, words).allSatisfy({ same($0.text, $1.text) }) else { return nil }
+        var result = value, summary = value["summary"]?.dictValue ?? PyDict()
+        summary["unresolved"] = found.summary["untimed"]!
+        for (name, status) in [("provisional", "timingStatus"), ("repeated", "kind"), ("added", "kind")] { summary[name] = .int(now.count { $0[status]?.string == name }) }
+        summary["lyrics"] = .dict(found.summary)
+        result["lines"] = PerformedTiming.value(found.lines)
+        result["summary"] = .dict(summary)
+        result["written"] = .int(WrittenWords.version)
+        let kept = edited.filter { found.places[$0].map { now[$0]["kind"]?.string == "observation" } ?? false }.sorted()
+        result["earlier"] = .dict(PyDict([("source", .str(source)), ("places", .dict(PyDict(found.places.sorted { $0.key < $1.key }.map { (String($0.key), .int($0.value)) }))),
+                                          ("kept", .list(kept.map(PyValue.int)))]))
+        return result
+    }
+
     /// How many words carry measured sounds, for the stage record.
     static func sounds(_ lines: PyValue?) -> [(String, PyValue)] {
         let words = (lines?.listValue ?? []).flatMap { $0.listValue ?? [] }

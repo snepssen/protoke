@@ -16,8 +16,8 @@ None open. The last P0, a crash on the first face change during playback caused 
 
 | # | Issue | Evidence | Planned |
 |---|---|---|---|
-| 1 | The acoustic pilot cannot be part of a release: some of its weights come from NUS-48E, which is for research only | `research/e9/REPORT.md` | Leave it out of 2.0, or train it again on data that may be used |
-| 2 | FFmpeg with x264 is GPL. An app that carries it may only be published under terms that allow it | `scripts/media_tools.py` | The user's decision, before 2.0 |
+| 1 | The acoustic pilot cannot be part of a release: every learned part reaches NUS-48E, Suno output or a voice made from it | `research/e36/LEDGER.md` | Left out of 2.0. E36 is training replacements; they beat it on real singers but not yet on produced songs Increment 3: `real-3` is an opt-in profile on the research branch. It is still behind the pilot on the songs. Increment 4: joining sounds into syllables works on licensed voices but not on the songs, where edges are missed before joining. Most missed edges are smooth sung transitions or sit under close backing voices. Increment 5: training on slowed speech and added harmony did not find more of them; real sung words are next. Increment 6: real sung words brought `real-6` to 64.8 / 62.1 on the songs, but it splits one held note too many and proposes too many edges, so `real-3` stays. Increment 7: `real-7` keeps long notes whole but loses the gain on singing; `real-3` stays, by the user's decision. Increment 8: the models tend to put both edges of overlapping sounds at one instant although the bands show two, and slow voiced transitions are never proposed. Judging proposals does not solve either. Next: separate starts and ends, and slow evidence |
+| 2 | Closed in E51. FFmpeg with x264 and eSpeak NG are GPL. The Mac app carries them with their licences, and their complete source is published beside it | `scripts/media_tools.py` | Done |
 | 3 | eSpeak NG is not part of the Linux package. Without it there are no sounds inside words | `research/e35/REPORT.md` | E35 packaging |
 | 4 | Nobody has used the Windows window by hand. Recognition, model downloads and sound have not been tried there | `research/e35/REPORT.md` | Needs a tester |
 | 5 | The portable renderer has not run on a physical Linux or Windows graphics card | `research/e35/REPORT.md` | Needs a tester |
@@ -111,7 +111,7 @@ None open. The last P0, a crash on the first face change during playback caused 
 - Fixed: Songs with hand-corrected timing got no vocal evidence for the face and director.
 - Fixed: A missing or failed analysis stage was silent. Each song now lists its stages.
 - Fixed: The performance and phoneme caches did not record the ONNX Runtime version.
-- P2: Every file opened from Finder adds a tab, and macOS restores them at the next launch. All tabs share one song and each has its own preview (ten tabs in one check). Since at least E28: `WindowGroup` with one shared `StudioModel` in `ProtokeApp.swift`. A single `Window` scene would fix it.
+- Fixed in E51: every file opened from Finder added a tab, and macOS restored them at the next launch. The app has one window now.
 - Fixed before release of this pass: the recognition stage sent its runtime as an object, and the Mac app could not read any freshly prepared song. The service now refuses a wrongly typed record, and a Swift test decodes a real packaged song.
 - P2: After a second voice finishes, the held word beneath it is not highlighted again.
 - P2: Vocal events need the music model to be installed, although the activity detector itself does not use it. A song without the model loses the events too.
@@ -183,7 +183,7 @@ None open. The last P0, a crash on the first face change during playback caused 
 - Fixed, in both languages: A repeated phrase over published words stopped the preparation.
 - Fixed natively: Saving a song that was never measured kept only its voice stem and lost the drums and bass.
 - Fixed natively: Separating a song not mastered to full level left music in the voice. The Python separator still does.
-- P1: The publisher of the MDX-Net separation model states no licence. It is only downloaded on request. Clear it or replace it before 2.0.
+- P2 (was P1): The MDX-Net separation model has no stated licence. Its developers let other apps use their models with credit, so it stays an optional, credited download (E51). A clear answer from them would be better.
 - P2: Drums, bass and other instruments cannot be separated natively.
 - P2: Separation runs on the CPU: about 20 s for a 30 s song. Core ML was up to twice as fast in a trial and is not used.
 - P2: Downloading the separation model from GitHub through the store was not tried. The installed copy was used.
@@ -193,10 +193,10 @@ None open. The last P0, a crash on the first face change during playback caused 
 ## E34 increment 8 additions
 - Fixed: The Mac app contained the Python service and fell back to it.
 - Fixed: Scenes made by the director before E26, MacWhisper and the built-in checks needed Python.
-- P2: Without eSpeak NG the phoneme pass and the acoustic pilot do not run. A clean Mac does not have it. It is GPL and part of the pilot's qualification.
+- Fixed in E51 for the phoneme pass: the Mac app brings eSpeak NG. The acoustic pilot stays tied to the installed copy it was qualified with.
 - P2: MacWhisper was tested with stand-ins only, not with the real program.
 - P2: Demucs has no native version. A native one needs an ONNX model whose weights have clear terms.
-- P2: `media_tools.py` finds no licence text for glib and leptonica.
+- Fixed in E51: `media_tools.py` found no licence text for glib and leptonica. The app no longer contains them.
 - P3: An unknown operation on a song answers that preparing is not possible, which is the wrong message. The Mac app never sends one.
 - Fixed: On a Mac without Homebrew, Set Up for acoustic recognition stopped at eSpeak NG before it downloaded the music model, so word timing stayed rougher. The models come first now, and the message says what is missing.
 - P3: The app's MLX library contains source paths of the build folder, used in its error messages. They name no person.
@@ -206,3 +206,50 @@ None open. The last P0, a crash on the first face change during playback caused 
 - P2: Pinned models depend on repositories others can rewrite or remove. Consider a mirror for 2.0, where the licences allow it. The separation model states none.
 - Fixed: Settings said "Model not installed" for the acoustic pilot, which nobody can install. It now says that it is not part of this version.
 - P2: The app was not tried on another Mac, or in a real account on a Mac without Homebrew.
+
+## E47 additions
+- P1: macOS splits accented letters in program arguments, so eSpeak reads words like "på" wrongly in the existing phoneme pass (`ESpeakPhonemizer`) and in the pilot's lattice. Words with accents get wrong sounds, which can affect ordinary word timing. Fix by writing to eSpeak's input, as `WordSounds` does. Measure timing first; the pilot's helper is qualified and must not change on the way.
+- Done: Experimental sound timing was checked by ear on 100 words from eight songs (result). A test on unused material remains.
+- P2: In 38 of those 100 words the E3 hand timing starts before the word does (34 to 50 ms in the middle). The app's word correction was judged against such timings; check that reference before relying on it again.
+- P2: Experimental sound timing is macOS only.
+- P3: The English letter fallback has no independent check.
+
+## E48 additions
+- P2: Over half of the wrong cuts belong to dictionary sounds the speaker did not make. Needs evidence that a sound is there at all (E46).
+- P2: Sound timing with the app's own word edges on songs nobody has used is untested.
+
+## E49 additions
+- Fixed: Highlighting could draw parts shorter than two frames, and a sound could take the place of a syllable.
+- P3: The learned judgement of cuts gains nothing where the wrong sounds are not the dictionary's usual ones. Do not spend the 35 sealed speakers of module 2 or Lem on it. Better evidence that a sound is there at all remains the open question (E46).
+- P2: What was learned on Norwegian speech shows no visible gain on 100 marked words of English singing. Needs singing with marks of what was really sung, free to teach with.
+- P3: Repeated word starts are found too rarely to be shown (40 % at 1 % false alarms).
+- Done: Lem was read without `pyarrow` (parquet50.py).
+
+## E50 additions
+- Fixed: a word cut short by the next one could keep a last part of 10 ms, too short for one picture.
+- P2: With the lyrics of another song, the ordinary matching keeps only a few words (7 of 174) and says nothing about it in Media. Warn when most heard words find no place.
+- P2: Sound timing on lyrics sung by unseen singers, with edges the app finds itself, is untested. Lem is used up.
+- P3: In *Adaptive*, a syllable just under four frames can give way to a clear sound beside it (6 of 804 cuts).
+- Fixed in E51: sounds are looked up as English in every song, so cuts inside words of other languages were guesses. Words that are not surely English stay whole.
+- P3: The app and the research code agree less on singing (96.2 % of cuts within 10 ms) than on speech (98.6 %), without a difference in accuracy.
+
+## E51 additions
+- P1: The present code, the Intel media tools and the signing step have never run on GitHub's machines. Needs the owner's yes to push.
+- P1: Nobody has started the app on a real macOS 14 or 15. Every file in it asks for 14.0.
+- P2: 4 % of English words lose their sound timing because their language was not sure.
+- P3: Sounds in other languages could be looked up in their own language, which eSpeak NG can do. The timing was only tested with English and Norwegian.
+
+## E52 to E54 additions
+- P2: Sync cannot change a word's text. Corrections go through the lyrics (Edit Lyrics).
+- P2: A word in a stretch the recogniser joined gets an estimated share of it, marked provisional.
+- P3: Fixed Focus boxes run left to right, also for right-to-left lyrics. In portrait the default box makes long words small.
+
+## E58 and E59 additions
+- P2: In *Artwork with character* the face can stand on the cover's title. Its place is only the *Placement* setting.
+- P2: Without a graphics card a performance draws 2 to 3 frames a second (four cores), so the preview is not smooth there.
+- P2: Section detection depends on the master's loudness.
+- P2: Right after a fresh preparation the face track differs very slightly from the one a saved project gives.
+- P2: Preparing a saved project again draws a new colour seed, and with it another order of *Shuffle*.
+- P3: A section of many minutes keeps one arrangement. The saved score of a long song is large, 17 MB for 18 minutes.
+- P3: The strobe's scrolling spectrum is a still wash in the native renderers.
+- P3: The engine still answers `automation-*` requests, for older songs and the parity checks.

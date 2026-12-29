@@ -54,6 +54,12 @@ jobs:
     with:
       comprehensive: true
       revision: ${{ needs.identify.outputs.revision }}
+    secrets:
+      MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+      NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+      NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+      NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
 
   assemble:
     needs: [identify, required]
@@ -74,7 +80,10 @@ jobs:
       - name: Verify contents and assemble checksums
         env:
           TAG: ${{ needs.identify.outputs.tag }}
-        run: python scripts/release.py assemble "$TAG" "$RUNNER_TEMP/platform-packages" "$RUNNER_TEMP/release-bundle"
+        run: |
+          source="$RUNNER_TEMP/Protoke-${TAG#v}-media-tools-source.tar"
+          python scripts/media_tools.py sources "$source" --sources "$RUNNER_TEMP/media-sources" --download
+          python scripts/release.py assemble "$TAG" "$RUNNER_TEMP/platform-packages" "$RUNNER_TEMP/release-bundle" "$source"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-bundle
@@ -104,4 +113,4 @@ jobs:
           sha256sum --strict -c SHA256SUMS
           [[ "$(gh api "repos/$GH_REPO/commits/$TAG" --jq .sha)" == "$REVISION" ]]
           gh release create "$TAG" --draft --verify-tag --title "Protoke $TAG" --notes-file release-notes.md \
-            ./*.zip ./*.tar.gz ./SHA256SUMS
+            ./*.zip ./*.tar.gz ./*.tar ./SHA256SUMS

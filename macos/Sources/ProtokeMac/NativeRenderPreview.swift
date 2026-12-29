@@ -63,10 +63,6 @@ struct DirectorResponse: Decodable {
     let plan: String?
 }
 
-struct AutomationResponse: Decodable {
-    let patch: Composition.AutomationPatch?
-}
-
 /// The permanent composition preview: actual output geometry, letterboxed,
 /// never stretched. Before preparation it shows a labelled layout sketch.
 struct PreviewStage: View {
@@ -79,6 +75,7 @@ struct PreviewStage: View {
                 let composition = proof.compositor.composition
                 MetalSurface(proof: proof, studio: studio)
                     .aspectRatio(Double(composition.width) / Double(composition.height), contentMode: .fit)
+                    .overlay { FocusHandles(studio: studio) }
                     .accessibilityLabel("Composition preview")
                     .accessibilityValue(composition.activeCue(at: Int64(studio.cursor * 1_000_000))?.activeText ?? "")
             } else if studio.track != nil, let fallback = studio.proofFallback {
@@ -93,7 +90,7 @@ struct PreviewStage: View {
                 .padding(30)
                 .frame(maxWidth: 440)
             } else if !studio.songs.isEmpty {
-                CompositionPreview(studio: studio) { Color.clear }
+                CompositionPreview(studio: studio) { FocusHandles(studio: studio) }
                     .overlay(alignment: .topLeading) {
                         Text(studio.job?.running == true ? "Preparing · the rendered composition appears when it finishes"
                              : "Layout sketch · the rendered composition appears after preparation")
@@ -106,12 +103,9 @@ struct PreviewStage: View {
                 ContentUnavailableView {
                     Label("Add a song", systemImage: "music.note")
                 } description: {
-                    Text("Drop audio, a folder or a saved Protoke project here. Artwork, lyrics and stems beside the song are found automatically.")
+                    Text("Drop a song, its stems or a saved Protoke project here. Artwork and lyrics with the song's name are found beside it.")
                 } actions: {
-                    Button("Add Audio…") {
-                        let paths = FilePicker.choose(FilePicker.audio, multiple: true)
-                        Task { await studio.addSongs(paths) }
-                    }
+                    Button("Add Song / Stems…") { studio.importFiles() }
                     .buttonStyle(.borderedProminent)
                 }
                 .environment(\.colorScheme, .dark)
@@ -165,6 +159,14 @@ struct TransportBar: View {
             }
             .labelsHidden().fixedSize().controlSize(.small)
             .help("Playback speed")
+            Picker("Preview resolution", selection: $studio.previewScale) {
+                Text("Automatic").tag(0.0)
+                Text("Full").tag(1.0)
+                Text("Half").tag(0.5)
+                Text("Quarter").tag(0.25)
+            }
+            .labelsHidden().fixedSize().controlSize(.small)
+            .help("Preview resolution. Automatic draws more coarsely while playing when this computer cannot keep up. Exports are always full size.")
             Button {
                 studio.toggleFocusPreview()
             } label: {
@@ -202,7 +204,7 @@ private struct MetalSurface: NSViewRepresentable {
         surface.compositor = proof.compositor
         surface.generation = proof.generation
         surface.intensity = studio.intensity
-        surface.revision = studio.automationRevision
+        surface.detail = studio.previewScale
         surface.parkedTime = Int64(studio.cursor * 1_000_000)
         surface.suspended = studio.job?.running == true
         surface.report = { message in Task { @MainActor in studio.previewIssue = message } }
@@ -216,10 +218,13 @@ private struct MetalSurface: NSViewRepresentable {
         var compositor: MetalCompositor? { didSet { if compositor !== oldValue { invalidate() } } }
         var generation = 0 { didSet { if generation != oldValue { invalidate() } } }
         var intensity = 1.0 { didSet { if intensity != oldValue { invalidate() } } }
-        var revision = 0 { didSet { if revision != oldValue { invalidate() } } }
+        /// The chosen part of the window's pixels, or 0 to follow the computer.
+        var detail = 0.0 { didSet { if detail != oldValue { (pace, slow, eased) = (0, 0, 1); invalidate() } } }
+        /// What *Automatic* has come to while playing: how long a frame takes, for how many it was too long, and the part it draws now.
+        private var pace = 0.0, slow = 0, eased = 1.0
         var parkedTime: Int64 = 0 { didSet { if !playing && parkedTime != oldValue { invalidate() } } }
         var suspended = false { didSet { if suspended != oldValue { updateRunning(); invalidate() } } }
-        var playing = false { didSet { if playing != oldValue { updateRunning(); invalidate() } } }
+        var playing = false { didSet { if playing != oldValue { if !playing { (pace, slow, eased) = (0, 0, 1) }; updateRunning(); invalidate() } } }
         weak var player: AVPlayer?
         var report: ((String) -> Void)?
 
@@ -274,13 +279,20 @@ private struct MetalSurface: NSViewRepresentable {
             return composition.frameRate.time(for: min(composition.frameCount - 1, max(0, frame)))
         }
 
+        /// Halves the picture when half a second of frames has taken longer than there is time for. It stays so until playback stops.
+        private func follow(_ seconds: Double, _ rate: Composition.Rate) {
+            pace += (seconds - pace) * 0.1
+            slow = pace > 0.9 * Double(rate.denominator) / Double(rate.numerator) ? slow + 1 : 0
+            if slow > 30, eased > 0.25 { (eased, pace, slow) = (eased / 2, 0, 0) }
+        }
+
         override func draw(_ dirtyRect: CGRect) {
             guard let compositor, bounds.width > 0, bounds.height > 0, !suspended else { return }
             let composition = compositor.composition
             let width = Double(composition.width)
             let height = Double(composition.height)
             let backing = convertToBacking(bounds)
-            let scale = min(1, backing.width / width, backing.height / height)
+            let part = detail > 0 ? detail : playing ? eased : 1, scale = min(1, backing.width / width, backing.height / height) * part
             let target = CGSize(width: max(2, (width * scale).rounded()), height: max(2, (height * scale).rounded()))
             let time = currentTime(composition)
             if !stale && target == lastTarget && time == lastFrame { return }
@@ -294,6 +306,7 @@ private struct MetalSurface: NSViewRepresentable {
                 try compositor.render(time: time, into: drawable.texture, drawable: drawable, intensity: intensity)
                 metrics.record(start: start, gpu: compositor.metrics.gpuSeconds - gpu,
                                target: target, unique: time != lastFrame, playing: playing)
+                if playing, detail == 0 { follow(ProcessInfo.processInfo.systemUptime - start, composition.frameRate) }
                 lastFrame = time
                 lastTarget = target
                 stale = false

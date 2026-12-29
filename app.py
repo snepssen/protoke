@@ -102,6 +102,10 @@ DEFAULTS = {
     "lineCount": 2,          # stable lyric lines visible together
     "lyricPosition": "lower",  # lower | center
     "lineGap": 1.2,
+    "lyricDisplay": "lines",  # lines | focus. Only the native composer draws Fixed Focus
+    "focusX": 0.3, "focusWidth": 0.44, "focusY": 0.74, "focusAlign": "center", "focusSize": 0.12,
+    "focusAhead": "words", "focusCount": 3, "focusFlow": "horizontal", "focusNextPlace": "right",
+    "focusNextX": 0.0, "focusNextY": 0.0, "focusNextSize": 0.42, "focusSpacing": 0.3, "focusOpacity": 0.7, "focusLinger": 0.0,
     "visualMode": "ambient",  # still | ambient | party
     "partyEffect": "shuffle",
     "lyricPalette": "custom",
@@ -145,7 +149,19 @@ DEFAULTS = {
     "directorAesthetic": "elegant",
     "directorSeed": 0,              # 0: derived from the recording; Auto draws a new one
     "directorReducedMotion": False,
-    "directorGeneration": "e27",
+    "directorGeneration": "e58",
+    # The native director's performance. Python keeps the choices and draws none of it.
+    "directorLook": "auto",
+    "directorDance": "automatic",
+    "directorSubjects": "independent",
+    "directorBankLeft": "master",
+    "directorBankRight": "master",
+    "directorBarHeight": .48,
+    "directorBarBaseline": .661,
+    "directorBarReach": .351,
+    "directorMotion": False,       # Motion & light together with the director
+    "directorAbsurdity": 0.,       # how far past their usual reach the effects go
+    "directorEffects": {},         # {"ribbons": {"on": true, "amount": 1}, …}, for what somebody changed
     "compositionMode": "auto",
     "artworkFraming": "auto",
     "compositionSide": "auto",
@@ -160,9 +176,20 @@ DEFAULTS = {
 
 #: Settings the browser sends and the renderer understands. Kept in one place
 #: so a new control cannot be silently dropped between the two.
+#: Choices of the native director's performance (generation "e58"), and how its bars stand.
+PERFORMANCE_KEYS = {"directorLook": ("auto", "silk", "relay"), "directorDance": ("automatic", "infinity", "sway", "nod", "still"),
+                    "directorSubjects": ("independent", "collective", "lighting")}
+BANK_KEYS = ("directorBankLeft", "directorBankRight")
+BAR_RANGES = {"directorBarHeight": (.05, 1.5), "directorBarBaseline": (.05, .98), "directorBarReach": (.05, 1.5)}
+EFFECT_KEYS = ("directorMotion", "directorAbsurdity", "directorEffects")
+DIRECTOR_EFFECTS = ("ribbons", "bars", "backdrop", "glow", "lamps", "subjects", "sky", "snow", "haze")
+FOCUS_KEYS = ("lyricDisplay", "focusX", "focusY", "focusAlign", "focusWidth", "focusSize", "focusAhead", "focusCount", "focusFlow", "focusNextPlace",
+              "focusNextX", "focusNextY", "focusNextSize", "focusSpacing", "focusOpacity", "focusLinger")
+FOCUS_RANGES = {"focusX": (.05, .95), "focusY": (.05, .95), "focusWidth": (.1, .95), "focusSize": (.04, .4), "focusNextX": (-.9, .9), "focusNextY": (-.9, .9),
+                "focusNextSize": (.2, .9), "focusSpacing": (0, 1.5), "focusOpacity": (.1, 1), "focusLinger": (0, 2)}
 SETTING_KEYS = (
     "accent", "active", "inactive", "activeColors", "font", "sizeMode", "smartSize",
-    "spacing", "lineCount", "lyricPosition", "lineGap", "visualMode",
+    "spacing", "lineCount", "lyricPosition", "lineGap", *FOCUS_KEYS, *BAR_RANGES, *EFFECT_KEYS, "visualMode",
     "lyricPalette", "partyEffect", "motionControls",
     "extremeMode", "waveform", "effectColors", "bpm", "mwCmd", "engine", "face", "faceColor",
     "facePlacement", "faceScale", "faceGlow", "faceMotion", "faceVocals", "faceSound",
@@ -174,16 +201,16 @@ SETTING_KEYS = (
 
 DIRECTOR_KEYS = ("director", "directorIntensity", "directorCreativity", "directorAesthetic",
                  "directorSeed", "directorReducedMotion", "directorGeneration", "directorProfile", "directorPitch",
-                 "directorArtwork", "directorReducedFlashing", "directorLocks")
+                 "directorArtwork", "directorReducedFlashing", "directorLocks", *PERFORMANCE_KEYS, *BANK_KEYS)
 VISOR_KEYS = ("faceVisor", "visorPerformance", "visorSeed", "visorControls")
 COMPOSITION_KEYS = ("compositionMode", "artworkFraming", "compositionSide", "compositionFace")
 APPEARANCE_KEYS = COMPOSITION_KEYS + ("lineCount","facePlacement","faceScale") + VISOR_KEYS
 #: Presentation settings the workspace may change on a prepared song. They
 #: only affect styling, the character track and the composition recipe, so a
 #: change reuses the recognised timing and cached evidence. Analysis settings
-#: (engine, separation, stems, format, BPM) and Extreme Strobe stay with
+#: (engine, separation, stems, format, BPM) stay with
 #: preparation.
-LIVE_LOOK_KEYS = ("font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount",
+LIVE_LOOK_KEYS = tuple(BAR_RANGES) + EFFECT_KEYS + ("extremeMode",) + FOCUS_KEYS + ("font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount",
                   "accent", "active", "inactive", "activeColors", "lyricPalette", "effectColors",
                   "waveform", "motionControls", "partyEffect", "faceStyle", "faceColumns", "faceColor",
                   "faceGlow", "faceMotion", "faceBlink", "faceDials", "faceExpression", "faceSound",
@@ -193,7 +220,7 @@ LIVE_LOOK_KEYS = ("font", "sizeMode", "smartSize", "spacing", "lyricPosition", "
 #: each one changed and compares bytes), so they are left out of the face
 #: track's cache identity. A change that also moves the director plan still
 #: rebuilds the face, because the plan is part of that identity.
-LYRIC_ONLY_KEYS = ("font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount",
+LYRIC_ONLY_KEYS = tuple(BAR_RANGES) + EFFECT_KEYS + ("extremeMode",) + FOCUS_KEYS + ("font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount",
                    "active", "inactive", "activeColors", "lyricPalette", "effectColors",
                    "waveform", "motionControls", "partyEffect")
 AUTOMATION_KEYS = ("automationPreset", "automationIntensity", "automationRoutes",
@@ -250,16 +277,38 @@ def normalise_settings(settings):
     seed = settings.get("directorSeed")
     settings["directorSeed"] = seed if isinstance(seed, int) and not isinstance(seed, bool) and 0 <= seed < 2 ** 31 else 0
     settings["directorReducedMotion"] = settings.get("directorReducedMotion") is True
-    for key,options in (("directorGeneration",("e27","e26","classic")),("directorProfile",tuple(director_inputs.PROFILES)),
+    for key,options in (("directorGeneration",("e58","e54","e27","e26","classic")),("directorProfile",tuple(director_inputs.PROFILES)),
                         ("directorPitch",director_inputs.PITCH),("directorArtwork",director_inputs.ART)):
         if settings.get(key) not in options:
             settings[key] = DEFAULTS[key]
+    for key, options in PERFORMANCE_KEYS.items():
+        if settings.get(key) not in options:
+            settings[key] = DEFAULTS[key]
+    for key in BANK_KEYS:
+        if not isinstance(settings.get(key), str) or not settings[key]:
+            settings[key] = "master"
+    settings["directorMotion"] = settings.get("directorMotion") is True
+    settings["directorAbsurdity"] = face_performance.number(settings.get("directorAbsurdity"), 0., 0, 1)
+    chosen = settings.get("directorEffects")
+    settings["directorEffects"] = {
+        name: {"on": row["on"] if isinstance(row.get("on"), bool) else True, "amount": face_performance.number(row.get("amount"), 1., 0, 2)}
+        for name in DIRECTOR_EFFECTS if isinstance(chosen, dict) and isinstance(row := chosen.get(name), dict)}
+    for key, (low, high) in BAR_RANGES.items():
+        settings[key] = face_performance.number(settings.get(key), DEFAULTS[key], low, high)
     for key,options in (("compositionMode",director.COMPOSITIONS),("artworkFraming",director.FRAMING),
                         ("compositionSide",("auto","left","right"))):
         if settings.get(key) not in options:
             settings[key] = DEFAULTS[key]
     count = settings.get("lineCount")
     settings["lineCount"] = int(visual_automation.number(count,2,1,5))
+    for key, options in (("lyricDisplay", ("lines", "focus")), ("focusAlign", ("left", "center", "right")),
+                         ("focusAhead", ("none", "segments", "words")), ("focusFlow", ("horizontal", "vertical")),
+                         ("focusNextPlace", ("right", "below"))):
+        if settings.get(key) not in options:
+            settings[key] = DEFAULTS[key]
+    settings["focusCount"] = int(visual_automation.number(settings.get("focusCount"), 3, 1, 5))
+    for key, (low, high) in FOCUS_RANGES.items():
+        settings[key] = face_performance.number(settings.get(key), DEFAULTS[key], low, high)
     settings["faceScale"] = face_performance.number(settings.get("faceScale"),.62,.15,1.2)
     if not isinstance(settings.get("facePlacement"),str) or settings["facePlacement"] not in face_render.PLACEMENTS:
         settings["facePlacement"] = face_render.DEFAULT_PLACEMENT
@@ -1288,6 +1337,8 @@ def item_settings(item, settings, workspace=None):
         # retain their original framing until switched explicitly.
         if "compositionMode" not in project:
             settings["compositionMode"] = "legacy"
+        if "lyricDisplay" not in project:
+            settings["lyricDisplay"] = "lines"
     if (project or {}).get("director") and not settings.get("_visualOverride"):
         for key in DIRECTOR_KEYS:
             if key in project:

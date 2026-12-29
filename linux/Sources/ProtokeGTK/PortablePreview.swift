@@ -64,16 +64,10 @@ final class PreviewRenderer: @unchecked Sendable {
         buffered.append(contentsOf: chunk.prefix(count))
     }
 
-    func render(id: Int, time: Int, width: Int, height: Int, intensity: Double, patch: JSONValue?,
+    func render(id: Int, time: Int, width: Int, height: Int, intensity: Double,
                 complete: @escaping (Result<PreviewFrame, Error>) -> Void) {
         queue.async { [self] in
             let result = Result {
-                if let patch {
-                    let reply = try transact(["op": .string("patch"), "id": .number(Double(id)), "patch": patch])
-                    guard reply["patched"]?.flag == true else {
-                        throw StudioAPI.Failure.request("The renderer declined the modulation update.")
-                    }
-                }
                 let header = try transact(["op": .string("frame"), "id": .number(Double(id)),
                                           "size": .array([.number(Double(width)), .number(Double(height))]),
                                           "time": .number(Double(time)), "intensity": .number(intensity)])

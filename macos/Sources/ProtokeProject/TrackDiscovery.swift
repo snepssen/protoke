@@ -47,13 +47,13 @@ public enum TrackDiscovery {
         return String(String.UnicodeScalarView(stem.unicodeScalars.filter(PythonText.isWord)))
     }
 
-    static func hasExtension(_ name: String, _ extensions: [String]) -> Bool {
+    package static func hasExtension(_ name: String, _ extensions: [String]) -> Bool {
         let lower = name.lowercased()
         return extensions.contains { lower.hasSuffix($0) }
     }
 
     /// Directory entries sorted as `sorted(os.listdir(folder), key=str.casefold)`.
-    static func sortedEntries(_ folder: String) -> [String] {
+    package static func sortedEntries(_ folder: String) -> [String] {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.isEmpty ? "." : folder) else { return [] }
         return names.map { (PythonText.casefold($0), $0) }
             .enumerated()
@@ -83,6 +83,15 @@ public enum TrackDiscovery {
             if PythonText.casefold(PythonText.splitExtension(name).stem) == exact { strict.append(path) }
         }
         return strict.isEmpty ? matched : strict
+    }
+
+    /// Artwork and lyrics named after a song in another folder: the only match, or all of several.
+    public static func companions(named name: String, in folder: String) -> (cover: (String?, [String]?), lyrics: (String?, [String]?)) {
+        func only(_ extensions: [String]) -> (String?, [String]?) {
+            let paths = companionCandidates(join(folder, name), extensions)
+            return paths.count == 1 ? (paths[0], nil) : (nil, paths.isEmpty ? nil : paths)
+        }
+        return (only(imageExtensions), only(lyricExtensions))
     }
 
     /// A sibling vocal-only render of this track, if separation was already done.

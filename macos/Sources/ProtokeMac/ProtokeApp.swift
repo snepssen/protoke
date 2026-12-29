@@ -8,8 +8,14 @@ struct ProtokeApp: App {
     @NSApplicationDelegateAdaptor(StudioDelegate.self) private var delegate
     @State private var studio = StudioModel()
 
+    init() {
+        // Windows saved by an earlier version, which could have many, could leave this one without any.
+        UserDefaults.standard.register(defaults: ["ApplePersistenceIgnoreState": true])
+    }
+
     var body: some Scene {
-        WindowGroup {
+        // One song, one window: a group would add a tab for every file opened from Finder.
+        Window("Protoke", id: "studio") {
             StudioWindow(studio: studio)
                 .onAppear {
                     delegate.studio = studio
@@ -21,13 +27,14 @@ struct ProtokeApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("Add Audio…") {
-                    let paths = FilePicker.choose(FilePicker.audio, multiple: true)
-                    Task { await studio.addSongs(paths) }
-                }
-                .keyboardShortcut("o", modifiers: .command)
-                .disabled(studio.api == nil || !studio.canEditFiles)
-                Button("Open Folder or Project…") {
+                Button("Add Song / Stems…") { studio.importFiles() }
+                    .keyboardShortcut("o", modifiers: .command)
+                    .disabled(studio.api == nil || !studio.canEditFiles)
+                Button("Add Artwork…") { studio.choose(.cover) }
+                    .disabled(studio.previewSong == nil || !studio.canEditFiles)
+                Button("Add Lyrics…") { studio.choose(.lyrics) }
+                    .disabled(studio.previewSong == nil || !studio.canEditFiles)
+                Button("Open Project…") {
                     if let path = FilePicker.choose(folders: true).first { Task { await studio.addFolder(path) } }
                 }
                 .keyboardShortcut("o", modifiers: [.command, .shift])

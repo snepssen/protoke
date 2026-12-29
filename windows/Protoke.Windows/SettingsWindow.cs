@@ -110,7 +110,7 @@ internal sealed class SettingsWindow
                     "Protoke downloads the pinned 318 MB phoneme model and the 588 MB music-lyrics model (MIT licence) from Hugging Face."),
                 Component("separation", "Vocal separation", "Voices are separated from the mix with MDX-Net.",
                     "Optional. Downloads the pinned 67 MB MDX-Net model once. Without it, supplied stems or the full mix are used.",
-                    "Protoke downloads the pinned 67 MB MDX-Net model of Ultimate Vocal Remover from GitHub. Its authors have published no licence for the model.")
+                    "Protoke downloads the pinned 67 MB MDX-Net model of Ultimate Vocal Remover from GitHub. Its developers let other apps use their models with credit, but state no licence for this one.")
             ], "Downloaded parts are kept and reused offline. A download that stops continues where it was.")
         ];
         var analysis = new[] { ("music", "Music-aware timing"), ("phonemes", "Sounds inside words") }.Where(stage => stages.Text(stage.Item1) is not null)

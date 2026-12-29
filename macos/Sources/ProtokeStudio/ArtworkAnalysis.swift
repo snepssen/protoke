@@ -26,7 +26,7 @@ struct ArtworkAnalysis {
             // The same picture may have moved since.
             if protection.flag("originalAsset") { protection["plate"] = .str(own); known["protection"] = .dict(protection) }
             let made = ["plate", "overlay", "safeMotion"].compactMap { protection[$0]?.ifTruthy?.string } + ["subject", "background"].compactMap { known[$0]?.ifTruthy?.string } + (known["rim"]?.listValue ?? []).compactMap(\.string)
-            if made.allSatisfy(TrackDiscovery.isFile) { return .dict(known) }
+            if made.allSatisfy(TrackDiscovery.isFile), finder == nil || protection.flag("searched") { return .dict(known) }
         }
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         let result = try ArtworkAnalysis(path: path, folder: folder, ffmpeg: ffmpeg).run(identity, finder, own)
@@ -71,15 +71,17 @@ struct ArtworkAnalysis {
 
         // The subject.
         var mask: [Float]?, confidence = 0.0, method = "none", faces: [PyValue] = [], salient: [PyValue] = [], text: [PyValue] = []
+        var isSearched = false
         if let finder {
             let place = folder + "/.found-\(UUID().uuidString)"
             try FileManager.default.createDirectory(atPath: place, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(atPath: place) }
-            // What it reported before failing still counts.
-            _ = try? HelperProcess(URL(fileURLWithPath: finder), ["artwork-mask", "--image", path, "--mask", place + "/mask.png", "--report", place + "/report.json"], timeout: 28).runAndWait()
+            // What it reported before failing still counts. The first search after an installation can take half a minute.
+            _ = try? HelperProcess(URL(fileURLWithPath: finder), ["artwork-mask", "--image", path, "--mask", place + "/mask.png", "--report", place + "/report.json"], timeout: 150).runAndWait()
             if let data = FileManager.default.contents(atPath: place + "/report.json") {
                 let found = try PyValue.parse(data)
                 (faces, salient, text) = (found["faces"]?.listValue ?? [], found["salient"]?.listValue ?? [], found["textPolygons"]?.listValue ?? [])
+                isSearched = found["textPolygons"] != nil
                 if TrackDiscovery.isFile(place + "/mask.png"), found["instances"]?.number ?? 0 > 0 {
                     let grey = try pixels(place + "/mask.png", size, grey: true)
                     mask = grey.map { Float($0) / 255 }
@@ -127,6 +129,8 @@ struct ArtworkAnalysis {
         result["quietBands"] = .list(bands.map { .float(pyRound($0, 5)) })
         result["textDetector"] = text.isEmpty ? "fallback protection bands" : "Vision line and character geometry"
         protection["originalAsset"] = .bool(protection["plate"]?.string == own)
+        // No lettering found is only an answer when somebody looked.
+        protection["searched"] = .bool(isSearched)
         result["protection"] = .dict(protection)
         result["assetIdentity"] = identity
         result["regions"] = .dict(PyDict([("faces", .list(faces)), ("supportingObjects", .list(salient)), ("brandingAndTypography", .list(text)),

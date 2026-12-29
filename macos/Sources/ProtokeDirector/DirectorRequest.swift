@@ -36,6 +36,14 @@ public enum DirectorRequest {
         c.profile = try text("profile", c.profile)
         c.artwork = try text("artwork", c.artwork)
         c.pitch = try text("pitch", c.pitch)
+        c.generation = try text("generation", c.generation)
+        if c.generation == "e58" {
+            c.look = try text("look", c.look)
+            c.dance = try text("dance", c.dance)
+            c.subjects = try text("subjects", c.subjects)
+            c.tier = try text("tier", c.tier)
+            c.banks = [try text("bankLeft", c.banks[0]), try text("bankRight", c.banks[1])]
+        }
         guard case .int(let seed) = controlsIn.get("seed", .int(1)) else { throw DirectorError("The seed must be an integer.") }
         c.seed = seed
         c.reducedMotion = controlsIn.get("reducedMotion", .bool(false)).truthy

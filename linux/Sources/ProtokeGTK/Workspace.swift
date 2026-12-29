@@ -22,8 +22,10 @@ extension LinuxStudio {
 
         let header = gtk_header_bar_new()!
         gtk_header_bar_pack_start(gtkOpaque(header), menuButton("list-add-symbolic", "Add songs", [
-            ("Add Audio…", { [weak self] in self?.chooseAudio() }),
-            ("Add Folder or Project…", { [weak self] in self?.chooseFolder() }),
+            ("Add Song / Stems…", { [weak self] in self?.importFiles() }),
+            ("Add Artwork…", { [weak self] in self?.chooseAsset(.cover) }),
+            ("Add Lyrics…", { [weak self] in self?.chooseAsset(.lyrics) }),
+            ("Open Project…", { [weak self] in self?.openProject() }),
             ("Save Portable Project…", { [weak self] in self?.savePortableProject() }),
         ]))
         let status = horizontal(4)
@@ -88,7 +90,7 @@ extension LinuxStudio {
             if last == 0 { return studio.dropped.append(String(cString: path)) }
             let paths = studio.dropped
             studio.dropped = []
-            onGTK { studio.addSongs(paths) }
+            onGTK { studio.drop(paths) }
         }, ref)
         gtk_window_present(gtkTyped(window))
     }
@@ -105,7 +107,7 @@ extension LinuxStudio {
         case GDK_KEY_space where !control && !alt: togglePlayback()
         case GDK_KEY_F11: toggleFocus()
         case GDK_KEY_Escape where focused: toggleFocus()
-        case GDK_KEY_o where control: chooseAudio()
+        case GDK_KEY_o where control: importFiles()
         case GDK_KEY_s where control: savePortableProject()
         case GDK_KEY_1...GDK_KEY_4 where control:
             let target = Stage.allCases[Int(key - GDK_KEY_1)]
@@ -222,7 +224,7 @@ extension LinuxStudio {
     }
 
     var exportTitle: String {
-        exportCount == 0 ? "Skip Conflicts" : "\(job?.status == "cancelled" ? "Resume" : "Export") \(exportCount) \(exportCount == 1 ? "Video" : "Videos")"
+        exportCount == 0 ? "Skip Conflicts" : "\(job?.status == "cancelled" ? "Resume" : exportsAgain ? "Export Again" : "Export") \(exportCount) \(exportCount == 1 ? "Video" : "Videos")"
     }
 
     /// The one line that says where the queue stands.

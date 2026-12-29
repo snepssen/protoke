@@ -24,7 +24,9 @@ public struct StudioEnvironment: Sendable {
         let given = Paths.list(base.first { $0.key.uppercased() == "PATH" }?.value)
         #if os(macOS)
         // The Finder gives an app a bare PATH.
-        let folders = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] + given
+        // The app's own eSpeak NG comes last: the acoustic pilot was qualified with an installed one.
+        let helpers = executables?.deletingLastPathComponent().appendingPathComponent("Helpers").path
+        let folders = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"] + given + [helpers].compactMap { $0 }.filter { files.isExecutableFile(atPath: $0 + "/espeak-ng") }
         #elseif os(Windows)
         // The installer of eSpeak NG does not add it to PATH.
         let folders = given + ["ProgramFiles", "ProgramFiles(x86)"].compactMap { base[$0].map { Paths.normalised($0) + "/eSpeak NG" } }
@@ -58,6 +60,16 @@ public struct StudioEnvironment: Sendable {
     /// A tool named by its variable, if it can run.
     func tool(_ variable: String) -> URL? {
         variables[variable].flatMap { !$0.isEmpty && FileManager.default.isExecutableFile(atPath: $0) ? URL(fileURLWithPath: $0) : nil }
+    }
+
+    /// The installed model for experimental timing inside words. Only macOS measures sounds this way.
+    var wordSoundsModel: String? {
+        #if os(macOS)
+        let found = ModelStore(environment: variables).status(ModelCatalogue.wordSounds)
+        return found.state == .ready ? found.folder.appendingPathComponent("word-sounds.json").path : nil
+        #else
+        return nil
+        #endif
     }
 
     /// `shutil.which`.

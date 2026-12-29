@@ -41,9 +41,9 @@ public struct DirectorCompiler {
     ]
     static let spinning: Set<String> = ["rings", "arcs", "rays", "rays-soft", "orbs", "petals", "shards"]
 
-    private let r: Request
-    private var out = Composition()
-    private var times: [Double] = []
+    let r: Request
+    var out = Composition()
+    var times: [Double] = []
 
     private init(_ request: Request) { r = request }
 
@@ -55,7 +55,7 @@ public struct DirectorCompiler {
 
     // MARK: Assets, layers and signals
 
-    private mutating func asset(_ name: String, key: [PyValue], draw function: String, _ arguments: [PyValue]) -> PyValue {
+    mutating func asset(_ name: String, key: [PyValue], draw function: String, _ arguments: [PyValue]) -> PyValue {
         let digest = FileIdentity.sha256(of: PyValue.list(key).dumpedASCII()).prefix(20)
         let path = PyValue.str((r.cache as NSString).appendingPathComponent("\(name)-\(digest).png"))
         if !out.assets.contains(where: { $0["path"] == path }) {
@@ -64,17 +64,17 @@ public struct DirectorCompiler {
         return path
     }
 
-    private mutating func signal(_ name: String, _ values: [Double], _ tolerance: Double = 0.01) -> PyValue {
+    mutating func signal(_ name: String, _ values: [Double], _ tolerance: Double = 0.01) -> PyValue {
         out.signals.append(.dict(PyDict([("id", .str(name)), ("stem", "master"), ("feature", .str(name)),
                                          ("values", Self.simplify(times, values, tolerance))])))
         return .str(name)
     }
 
-    private mutating func add(_ kind: String, _ fields: [(String, PyValue)]) {
+    mutating func add(_ kind: String, _ fields: [(String, PyValue)]) {
         out.layers.append(.dict(PyDict([("kind", .str(kind))] + fields)))
     }
 
-    private static func route(_ signal: PyValue, _ parameter: String, _ amount: PyValue) -> PyValue {
+    static func route(_ signal: PyValue, _ parameter: String, _ amount: PyValue) -> PyValue {
         .dict(PyDict([("signal", signal), ("parameter", .str(parameter)), ("combine", "add"), ("amount", amount)]))
     }
 
@@ -408,9 +408,18 @@ public struct DirectorCompiler {
         func colours(_ list: [[Double]]) -> PyValue { .list(list.map { .list($0.map { .float($0) }) }) }
         func vignette(_ amount: Double) -> PyValue { .dict(PyDict([("vignette", .float(amount))])) }
 
+        if let given = p["stage"]?.dictValue {
+            try drawStage(.init(settings: given, scenes: scenes, drives: p["scenes"]!.listValue!.map { $0["drive"]?.number ?? 0.5 }, channels: ch, duration: duration, frequency: frequency,
+                                exposure: maxExposureStep, width: W, height: H, rect: rect, framed: framed, treatment: ctl["artwork"]?.string ?? "protect", composition: composition, level: level,
+                                reducedMotion: reducedMotion, seed: seed, palettes: palettes, plate: path(protection.get("plate")) ?? r.cover.map { .str($0) },
+                                overlay: path(protection.get("overlay")), subject: subject, text: protection["text"]?.listValue ?? [], isSearched: protection["searched"] == .bool(true) || protection.get("text").truthy, points: art["lightPoints"]?.listValue ?? [],
+                                hasFace: face != nil, visor: layout["visor"]?.listValue?.compactMap(\.number) ?? [], fall: p["themes"]?.listValue?.first?["fall"]?.number))
+        }
+        let performance = p["performance"]?.dictValue, isStaged = p["stage"] != nil || performance != nil
+
         // Background
         let background = path(protection.get("plate")) ?? path(art.get("background")) ?? r.cover.flatMap { $0.isEmpty ? nil : .str($0) }
-        if framed, let background {
+        if isStaged {} else if framed, let background {
             if stationary {
                 if !pyEquals(artRect, whole) && !karaoke {
                     if modern {
@@ -467,7 +476,7 @@ public struct DirectorCompiler {
         }
 
         // Light around features of the artwork
-        if stationary && !still && level >= 1 && (!modern || r.artwork.truthy && protection.get("overlay").truthy) {
+        if !isStaged && stationary && !still && level >= 1 && (!modern || r.artwork.truthy && protection.get("overlay").truthy) {
             var points = art["lightPoints"]?.listValue ?? []
             if !points.isEmpty && pyMod(seed, 2) != 0 { points.reverse() }
             let (fraction, mix, strength, travel): (Double, Double, Double, Double) = [
@@ -494,7 +503,7 @@ public struct DirectorCompiler {
         }
 
         // Motifs
-        if level >= 1 && !stationary && composition != "protogen" {
+        if !isStaged && level >= 1 && !stationary && composition != "protogen" {
             var motifs: [(String, Int)] = []
             for s in scenes where s.motif != "none" && !motifs.contains(where: { $0 == (s.motif, s.palette) }) {
                 motifs.append((s.motif, s.palette))
@@ -535,7 +544,7 @@ public struct DirectorCompiler {
         }
 
         // Foreground subject and rim light
-        if let subject, framed {
+        if !isStaged, let subject, framed {
             var parallax = PyDict()
             if !stationary {
                 let lead = reducedMotion ? 1.0 : 1.2
@@ -570,7 +579,7 @@ public struct DirectorCompiler {
         }
 
         // Particles
-        if level > 0 && !still && !reducedMotion && (!modern || !framed) && !(composition == "protogen" && level < 2) {
+        if !isStaged && level > 0 && !still && !reducedMotion && (!modern || !framed) && !(composition == "protogen" && level < 2) {
             let fall = p["themes"]?.listValue?.first?["fall"]
                 ?? .float(["simple": 0.0, "elegant": -0.4, "lovely": -0.25, "wild": 1.0][aesthetic]!)
             let alpha = stationary ? ["simple": 0.16, "elegant": 0.22, "lovely": 0.36, "wild": 0.52][aesthetic]! : 0.42
@@ -581,7 +590,7 @@ public struct DirectorCompiler {
         }
 
         // Wordless vocal sound: an abstract glyph, never text
-        if r.acoustic, let unlabelled = ch["unlabelledVocal"], !modern || level > 0 && !reducedMotion && !framed {
+        if r.acoustic, performance == nil, !(isStaged && face != nil), let unlabelled = ch["unlabelledVocal"], !modern || level > 0 && !reducedMotion && !framed {
             let activity = ch["vocalActivity"] ?? unlabelled
             var voice = zip(unlabelled, activity).map { $0 * min(max($1, 0), 1) }
             if modern {
@@ -602,7 +611,7 @@ public struct DirectorCompiler {
         // Protected artwork text, face and lyrics
         let overlay = path(protection.get("overlay"))
         if modern {
-            if let overlay { add("image", [("asset", overlay), ("rect", artRect)]) }
+            if let overlay, !isStaged { add("image", [("asset", overlay), ("rect", artRect)]) }
             if !karaoke, lyrics != nil, let box = layout["lyrics"]?.listValue?.compactMap(\.number), box.count == 4 {
                 let panel = asset("reading-panel", key: [2], draw: "slate", [])
                 add("image", [("asset", panel), ("rect", .list([box[0] - 0.025, box[1] - 0.042, box[2] + 0.050, box[3] + 0.084].map { .float($0) })),
@@ -626,6 +635,8 @@ public struct DirectorCompiler {
                 textRoutes.append(Self.route(pitch, "y", modern ? (ctl["pitch"]?.string == "expressive" ? -0.016 : -0.008)
                                              : .float(pyRound(-0.025 * min(1, depth + 0.2), 4))))
             }
+            if performance != nil { textRoutes.append(Self.route(pulses, "glow", .float(pyRound(0.8 * (performance!["light"]?.number ?? 1), 4)))) }
+            else if isStaged { textRoutes.append(Self.route("stage.flash", "glow", p["stage"]!["glow"] ?? 0)) }
             add("text", [("asset", .str(Self.resolved(lyrics))), ("routes", .list(textRoutes))])
         }
     }

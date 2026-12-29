@@ -38,14 +38,17 @@ struct ExportInspector: View {
                     UserDefaults.standard.set(value, forKey: "renderBackend")
                     if studio.isPrepared { Task { await studio.refreshPreview() } }
                 }
-                Text("Native GPU renders what the preview shows, with hardware encoding. Compatibility uses FFmpeg and the flat face; frame warps and Extreme Strobe need it.")
+                Text("Native GPU renders exactly what the preview shows, with every effect. Compatibility is slower: it uses FFmpeg, without the director and with the flat face.")
                     .font(.caption).foregroundStyle(.secondary)
             } header: { Text("Rendering") }
             Section {
                 PathControl(title: "Folder", path: Binding(get: { studio.settings["outputDir"]?.text },
                                                            set: { studio.settings["outputDir"] = $0.map { .string($0) } }),
                             folders: true, empty: "Beside each song")
-                    .disabled(studio.batchID != nil)
+                    .disabled(studio.job?.running == true)
+                if let index = studio.exportIndices.first, let path = studio.outputPath(index) {
+                    Text(path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).lineLimit(3)
+                }
                 if studio.batchID != nil {
                     Text("Existing files are never overwritten without a choice in the queue.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -66,6 +69,7 @@ struct ExportInspector: View {
                     if studio.unresolvedConflicts {
                         Text("Choose what to do with existing files in the queue.").font(.caption).foregroundStyle(.orange)
                     }
+                    if studio.exportsAgain { Button("Start a New Queue") { Task { await studio.reset(keepSongs: false) } } }
                 } else if studio.job != nil {
                     Button("Start a New Queue") { Task { await studio.reset(keepSongs: false) } }
                 } else {

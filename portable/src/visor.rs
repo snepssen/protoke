@@ -74,7 +74,7 @@ pub struct Visor {
     pub masks: Vec<u8>,
 }
 
-fn base64(text: &str) -> Option<Vec<u8>> {
+pub fn base64(text: &str) -> Option<Vec<u8>> {
     let text = text.trim_end_matches('=').as_bytes();
     let mut out = Vec::with_capacity(text.len() / 4 * 3 + 3);
     for group in text.chunks(4) {

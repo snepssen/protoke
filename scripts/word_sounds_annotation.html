@@ -1,0 +1,102 @@
+<!doctype html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Protoke sounds inside words</title>
+<style>
+body{margin:0;font:14px system-ui;background:#f4f4ef;color:#182128}
+header{display:flex;gap:1rem;align-items:center;padding:.6rem 1rem;background:#172e36;color:#eef4f2}
+header button{background:#2c4a54;color:white;border-color:#4d6c75}
+.grow{flex:1}#saved{opacity:.7;font-size:.85rem}#status{color:#ffc560}
+main{max-width:1180px;margin:0 auto;padding:.6rem 1rem}
+#strip{display:flex;gap:2px;margin:.3rem 0 .6rem}#strip div{flex:1;height:12px;background:#cbd6d6;cursor:pointer;border-radius:2px}
+#strip div.done{background:#3c9a6b}#strip div.cur{outline:2px solid #e08a1e;outline-offset:1px}
+h1{font-size:1.9rem;margin:.2rem 0}h1 small{font-size:.95rem;font-weight:400;color:#4d5a60;margin-left:.6rem}
+canvas{display:block;width:100%;background:#0f1f25;border-radius:6px;cursor:crosshair;touch-action:none}
+.row{display:flex;gap:.45rem;align-items:center;flex-wrap:wrap;margin:.45rem 0}
+button{font:inherit;padding:.28rem .6rem;border:1px solid #9fb0b0;border-radius:5px;background:white;color:inherit;cursor:pointer}
+button.on{background:#172e36;color:white;border-color:#172e36}button.primary{background:#3c9a6b;color:white;border-color:#3c9a6b}
+#parts{position:relative;height:2.3rem;margin-top:.35rem}#parts input{position:absolute;box-sizing:border-box;text-align:center;font:600 1rem system-ui;padding:.25rem 0;border:1px solid #9fb0b0;border-radius:4px;min-width:26px}
+kbd{background:#e5e8e3;border-radius:3px;padding:0 .3rem;font-size:.8em;color:#4d5a60}
+details{margin:.6rem 0}
+</style>
+<header><b>Sounds inside words</b><span id="pos"></span><span class="grow"></span><span id="status"></span><span id="saved"></span><button id="export">Download marks</button></header>
+<main>
+<div id="strip"></div>
+<h1><span id="word"></span><small id="line"></small></h1>
+<div class="row">Listen to <button data-src="lead">Voice <kbd>1</kbd></button><button data-src="mix">Song <kbd>2</kbd></button>
+ &nbsp;Speed <button data-speed="1">1×</button><button data-speed="0.5">0.5× <kbd>D</kbd></button>
+ &nbsp;Picture <button data-view="short">sharp in time</button><button data-view="long">sharp in pitch <kbd>V</kbd></button>
+ &nbsp;<button id="playword">▶ Word <kbd>Space</kbd></button><button id="before">▶ up to the mark <kbd>Q</kbd></button><button id="after">▶ from the mark <kbd>W</kbd></button></div>
+<canvas id="c" width="2200" height="560"></canvas>
+<div id="parts"></div>
+<div class="row">Selected mark: <button data-flag="gradual">gradual <kbd>G</kbd></button><button data-flag="unsure">not sure <kbd>U</kbd></button><button data-flag="syllable">new syllable <kbd>S</kbd></button><button id="del">delete <kbd>⌫</kbd></button> <span id="where"></span></div>
+<div class="row">This word: <button data-word="repeated">sung more than once or stuttered <kbd>R</kbd></button><button data-word="layered">several voices at once <kbd>L</kbd></button><button data-word="skipped">can't judge <kbd>X</kbd></button><input type="text" id="note" placeholder="note, if you like"></div>
+<div class="row"><button id="prev">← Previous <kbd>Shift+Enter</kbd></button><button id="done" class="primary">Done, next word → <kbd>Enter</kbd></button></div>
+<details open><summary>How it works</summary><ul>
+<li><b>Click in the picture</b> where one sound turns into the next. Drag a mark to move it. The dimmed parts belong to the neighbouring words.</li>
+<li><b>Type what you hear</b> between the marks, in your own spelling: <i>b</i>, <i>oo</i>, <i>sh</i>. Only what is really sung. If a letter is not sung, leave it out. If a sound comes twice, mark it twice.</li>
+<li>If a sound slides slowly into the next, put the mark in the middle and press <kbd>G</kbd>. <kbd>[</kbd> and <kbd>]</kbd> make the range narrower or wider.</li>
+<li><kbd>←</kbd> <kbd>→</kbd> move the mark 5 ms, with <kbd>Alt</kbd> 1 ms. <kbd>Tab</kbd> goes to the next mark. <kbd>⌘Z</kbd> undoes.</li>
+<li>A word with only one sound needs no marks. Your work stays in this browser. Press <b>Download marks</b> when you stop; you can continue later.</li></ul></details>
+</main>
+<script src="words.js"></script>
+<script>
+const $=id=>document.getElementById(id),W=1100,H=280,TOP=16,cv=$('c'),g=cv.getContext('2d');g.scale(2,2);
+const KEY='protoke-word-sounds-'+D.id;let S=null;try{S=JSON.parse(localStorage.getItem(KEY))}catch(e){}
+if(!S)S={idx:0,words:D.items.map(()=>({done:false,marks:[],parts:[''],repeated:false,layered:false,skipped:false,note:''}))};
+let sel=null,src='lead',speed=1,view='short',undo=[],playing=null,drag=null,pic=null,buffers={},ctx=null;
+const it=()=>D.items[S.idx],w=()=>S.words[S.idx],x=t=>t/it().seconds*W,tx=p=>p/W*it().seconds,clamp=(v,a,b)=>Math.min(b,Math.max(a,v));
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S));$('saved').textContent='saved '+new Date().toLocaleTimeString()}catch(e){$('status').textContent='This browser cannot save. Download often.'}}
+function snap(){undo.push([S.idx,JSON.stringify(w())]);if(undo.length>200)undo.shift()}
+function colour(v){const s=[[15,31,37],[30,110,110],[120,200,140],[255,226,122]],p=v*3,i=Math.min(2,Math.floor(p)),f=p-i;return s[i].map((c,k)=>c+(s[i+1][k]-c)*f)}
+function paint(){const n=it().cols,h=it().bands,raw=atob(it().spec[view]);pic=document.createElement('canvas');pic.width=n;pic.height=h;const c=pic.getContext('2d'),m=c.createImageData(n,h);
+ for(let i=0;i<raw.length;i++){const q=colour(raw.charCodeAt(i)/255);m.data.set([...q,255],i*4)}c.putImageData(m,0,0)}
+async function sound(name){const k=S.idx+name;if(!buffers[k]){ctx=ctx||new AudioContext();const b=atob(it().audio[name]),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);buffers[k]=ctx.decodeAudioData(u.buffer)}return buffers[k]}
+async function play(a,b){stop();const r=speed,buf=await sound(src+(r===1?'':'Slow'));if(ctx.state!=='running')await ctx.resume();const n=ctx.createBufferSource(),v=ctx.createGain(),d=Math.max(.02,(b-a)/r),t=ctx.currentTime+.02;n.buffer=buf;n.connect(v).connect(ctx.destination);
+ v.gain.setValueAtTime(0,t);v.gain.linearRampToValueAtTime(1,t+.003);v.gain.setValueAtTime(1,t+d-.003);v.gain.linearRampToValueAtTime(0,t+d);n.start(t,a/r,d);playing={n,t,a,b,r};n.onended=()=>{if(playing&&playing.n===n)playing=null}}
+function stop(){if(playing){try{playing.n.stop()}catch(e){}playing=null}}
+const word=()=>play(Math.max(0,it().a-.03),Math.min(it().seconds,it().b+.03));
+function part(before){const m=w().marks,i=sel?m.indexOf(sel):-1;if(i<0)return word();before?play(i?m[i-1].t:it().a,sel.t):play(sel.t,i+1<m.length?m[i+1].t:it().b)}
+function draw(){g.fillStyle='#0f1f25';g.fillRect(0,0,W,H);if(pic)g.drawImage(pic,0,TOP,W,H-TOP);g.font='10px system-ui';
+ for(let k=0;k/20<it().seconds;k++){const p=x(k/20);g.fillStyle='#8fb3b0';g.fillRect(p,0,1,k%2?4:8);if(k%2===0)g.fillText(Math.round(k*50)+' ms',p+3,10)}
+ g.strokeStyle='rgba(255,255,255,.4)';g.beginPath();it().level.forEach((v,i)=>{const p=i/it().level.length*W;i?g.lineTo(p,H-2-v*60):g.moveTo(p,H-2-v*60)});g.stroke();
+ g.fillStyle='rgba(0,0,0,.55)';g.fillRect(0,TOP,x(it().a),H);g.fillRect(x(it().b),TOP,W,H);
+ for(const m of w().marks){const p=x(m.t);if(m.gradual){g.fillStyle='rgba(255,159,28,.28)';g.fillRect(x(m.t-m.wide/2),TOP,x(m.wide),H-TOP)}
+  g.setLineDash(m.unsure?[6,5]:[]);g.strokeStyle=m===sel?'#ff9f1c':'#ffffff';g.lineWidth=(m.syllable?4:2)+(m===sel?1:0);g.beginPath();g.moveTo(p,TOP);g.lineTo(p,H);g.stroke();g.setLineDash([])}
+ if(playing){const t=playing.a+(ctx.currentTime-playing.t)*playing.r;if(t>=playing.a&&t<=playing.b){g.fillStyle='#fff';g.fillRect(x(t)-1,TOP,2,H)}}
+ $('where').textContent=sel?Math.round(sel.t*1000)+' ms'+(sel.gradual?' ± '+Math.round(sel.wide*500):''):''}
+function parts(){const el=$('parts'),e=[it().a,...w().marks.map(m=>m.t),it().b];el.innerHTML='';w().parts.forEach((t,i)=>{const n=document.createElement('input');n.type='text';n.value=t;n.style.left=x(e[i])/W*100+'%';n.style.width=Math.max(2.2,(x(e[i+1])-x(e[i]))/W*100)+'%';n.setAttribute('aria-label','Sound '+(i+1));
+ n.onfocus=()=>snap();n.oninput=()=>{w().parts[i]=n.value;save()};el.append(n)})}
+function place(){const e=[it().a,...w().marks.map(m=>m.t),it().b];[...$('parts').children].forEach((n,i)=>{n.style.left=x(e[i])/W*100+'%';n.style.width=Math.max(2.2,(x(e[i+1])-x(e[i]))/W*100)+'%'})}
+function flags(){document.querySelectorAll('[data-flag]').forEach(b=>{b.classList.toggle('on',!!(sel&&sel[b.dataset.flag]));b.disabled=!sel});$('del').disabled=!sel;document.querySelectorAll('[data-word]').forEach(b=>b.classList.toggle('on',w()[b.dataset.word]))}
+function show(){$('word').textContent=it().text;$('line').textContent=it().song+(it().line?' · '+it().line:'');$('pos').textContent=`word ${S.idx+1} of ${D.items.length} · ${S.words.filter(v=>v.done).length} done`;$('note').value=w().note;
+ $('strip').innerHTML='';S.words.forEach((v,i)=>{const d=document.createElement('div');d.className=(v.done?'done ':'')+(i===S.idx?'cur':'');d.onclick=()=>go(i);$('strip').append(d)});paint();parts();flags()}
+function go(i){if(i<0||i>=D.items.length)return;stop();S.idx=i;sel=null;save();show()}
+function add(t){snap();const m={t:clamp(t,it().a+.004,it().b-.004),gradual:false,wide:.04,unsure:false,syllable:false},k=w().marks.findIndex(q=>q.t>m.t),i=k<0?w().marks.length:k;w().marks.splice(i,0,m);w().parts.splice(i+1,0,'');sel=m;save();parts();flags();return m}
+function remove(){if(!sel)return;snap();const i=w().marks.indexOf(sel),p=w().parts;w().marks.splice(i,1);p.splice(i,2,(p[i]+p[i+1]));sel=null;save();parts();flags()}
+function move(m,t){const q=w().marks,i=q.indexOf(m);m.t=clamp(t,(i?q[i-1].t:it().a)+.003,(i+1<q.length?q[i+1].t:it().b)-.003);place()}
+function flag(k){if(sel){snap();sel[k]=!sel[k];save();flags()}}function wflag(k){snap();w()[k]=!w()[k];save();flags()}
+const point=e=>{const r=cv.getBoundingClientRect();return (e.clientX-r.left)/r.width*W};
+cv.onpointerdown=e=>{const p=point(e),n=w().marks.slice().sort((a,b)=>Math.abs(x(a.t)-p)-Math.abs(x(b.t)-p))[0];cv.setPointerCapture(e.pointerId);document.activeElement.blur();if(n&&Math.abs(x(n.t)-p)<7){snap();sel=n}else{if(tx(p)<=it().a||tx(p)>=it().b)return word();add(tx(p))}drag=sel;flags()};
+cv.onpointermove=e=>{const p=point(e);if(drag)move(drag,tx(p));else cv.style.cursor=w().marks.some(m=>Math.abs(x(m.t)-p)<7)?'ew-resize':'crosshair'};cv.onpointerup=()=>{if(drag)save();drag=null};
+document.querySelectorAll('[data-src]').forEach(b=>b.onclick=()=>{src=b.dataset.src;on()});document.querySelectorAll('[data-speed]').forEach(b=>b.onclick=()=>{speed=+b.dataset.speed;on()});document.querySelectorAll('[data-view]').forEach(b=>b.onclick=()=>{view=b.dataset.view;on();paint()});
+function on(){for(const [k,v] of [['src',src],['speed',String(speed)],['view',view]])document.querySelectorAll(`[data-${k}]`).forEach(b=>b.classList.toggle('on',b.dataset[k]===v))}
+document.querySelectorAll('[data-flag]').forEach(b=>b.onclick=()=>flag(b.dataset.flag));document.querySelectorAll('[data-word]').forEach(b=>b.onclick=()=>wflag(b.dataset.word));
+$('playword').onclick=word;$('before').onclick=()=>part(true);$('after').onclick=()=>part(false);$('del').onclick=remove;$('prev').onclick=()=>go(S.idx-1);$('note').oninput=e=>{w().note=e.target.value;save()};
+function finish(){w().done=true;save();const n=S.words.findIndex((v,i)=>i>S.idx&&!v.done);if(n>=0)go(n);else{show();$('status').textContent=S.words.every(v=>v.done)?'All done. Press Download marks.':'Some earlier words are still open.'}}
+$('done').onclick=finish;document.addEventListener('click',e=>{if(e.target.tagName==='BUTTON')e.target.blur()});
+document.addEventListener('keydown',e=>{const typing=e.target.matches&&e.target.matches('input[type=text]'),k=e.key.toLowerCase();
+ if(e.key==='Enter'){e.preventDefault();if(typing)e.target.blur();return e.shiftKey?go(S.idx-1):finish()}
+ if(typing){if(e.key==='Escape')e.target.blur();return}
+ if((e.metaKey||e.ctrlKey)&&k==='z'){e.preventDefault();if(undo.length){const [i,v]=undo.pop();S.idx=i;S.words[i]=JSON.parse(v);sel=null;save();show()}return}
+ if(e.metaKey||e.ctrlKey)return;const m=w().marks;
+ if(e.code==='Space'){e.preventDefault();return playing?stop():word()}
+ if(e.key==='Tab'&&m.length){e.preventDefault();const i=m.indexOf(sel);sel=m[(i+(e.shiftKey?-1:1)+m.length)%m.length];return flags()}
+ if(k==='1'||k==='2'){src=k==='1'?'lead':'mix';return on()}if(k==='d'){speed=speed===1?.5:1;return on()}if(k==='v'){view=view==='short'?'long':'short';on();return paint()}
+ if(k==='q')return part(true);if(k==='w')return part(false);if(k==='r')return wflag('repeated');if(k==='l')return wflag('layered');if(k==='x')return wflag('skipped');
+ if(!sel)return;if(k==='g')return flag('gradual');if(k==='u')return flag('unsure');if(k==='s')return flag('syllable');if(e.key==='Backspace'||e.key==='Delete'){e.preventDefault();return remove()}
+ if(e.key==='['||e.key===']'){snap();sel.gradual=true;sel.wide=clamp(sel.wide+(e.key===']'?.01:-.01),.01,.4);save();return flags()}
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();snap();move(sel,sel.t+(e.key==='ArrowLeft'?-1:1)*(e.altKey?.001:.005));save()}});
+$('export').onclick=()=>{const out={schema:'protoke.word-sound-marks/1',id:D.id,savedAt:new Date().toISOString(),words:D.items.map((q,i)=>({id:q.id,text:q.text,...S.words[i],marks:S.words[i].marks.map(m=>({...m,song:+(q.origin+m.t).toFixed(4)}))}))};
+ const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(out,null,1)],{type:'application/json'}));a.download=`word-sounds-${D.id}.json`;a.click();$('status').textContent='Saved to your Downloads folder.'};
+on();show();(function tick(){draw();requestAnimationFrame(tick)})();
+</script>

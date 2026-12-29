@@ -62,11 +62,16 @@ def check(cli, folder):
         movie, = native["results"]
         ci_check.check_movie(movie, platform_support.find_ffmpeg(), "landscape")
 
-        batch = prepare(ready, audio, "ambient")
+        # The song keeps the look it was exported with, unless asked for another.
+        kept = ci_check.api(ready, "api/studio/gpu-preview", {**request, "jobId": prepare(ready, audio, "ambient")})
+        assert "ambient" not in kept["composition"]["layers"][0], kept
+        # Ambient drift belongs to the framing of older projects. An arranged stage has none.
+        batch = prepare(ready, audio, "ambient", visualOverride=True, compositionMode="legacy")
         preview = ci_check.api(ready, "api/studio/gpu-preview", {**request, "jobId": batch})
         assert preview["composition"]["layers"][0]["ambient"] is True, preview
-        batch = prepare(ready, audio, "party")
+        batch = prepare(ready, audio, "party", visualOverride=True, compositionMode="legacy")
         preview = ci_check.api(ready, "api/studio/gpu-preview", {**request, "jobId": batch})
+        # This drives the Python studio, which keeps FFmpeg for frame motion. The native applications draw it themselves.
         assert "Shuffle with frame motion requires Compatibility." == preview["fallback"], preview
         ci_check.api(ready, "api/studio/render", {"jobId": batch, "renderer": "automatic"})
         fallback = ci_check.result(ready, batch, {"done"})

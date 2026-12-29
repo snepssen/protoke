@@ -196,6 +196,25 @@ import Testing
         #expect(twice[0].isNone("recognised"))
     }
 
+    @Test func soundTimingThatCannotRunKeepsTheHighlighting() async throws {
+        let folder = try Folder(), audio = try folder.song()
+        var tools = PreparationTools(), stages = StageRecords()
+        func run() async throws -> (pilot: PyDict, projection: PyValue) {
+            try await WordSoundsRun.run(audio, voice: nil, folder: folder.url.path, words: [word("Hello", 1, 1.5)], tools: tools, cache: folder.path("cache"), stages: &stages, advance: { _, _ in })
+        }
+        var answer = try await run()
+        #expect(answer.pilot["status"] == "fallback" && answer.projection.isNone && stages.status("sounds") == StageStatus.runtimeAbsent)
+        (tools.aligner, tools.espeak) = ("/usr/bin/false", "/usr/bin/false")
+        answer = try await run()
+        #expect(stages.status("sounds") == StageStatus.modelAbsent)
+        tools.wordSounds = audio
+        answer = try await run()
+        #expect(stages.status("sounds") == StageStatus.runtimeAbsent)
+        tools.phonemes = .init(state: StageStatus.ready, folder: folder.url.path)
+        answer = try await run()
+        #expect(answer.pilot["method"] == "word-sounds" && stages.status("sounds") == StageStatus.modelIncompatible)
+    }
+
     // MARK: Who prepares
 
     @Test func theServicePreparesOnlyWhatItDoesBetter() throws {
@@ -219,4 +238,23 @@ import Testing
 
 private extension PyDict {
     func isNone(_ key: String) -> Bool { self[key]?.isNone ?? true }
+
+    #if os(macOS)
+    /// The app's own route with a named, sealed profile. Needs local models, so it runs only when asked:
+    /// `PROTOKE_TEST_PILOT_AUDIO`, `PROTOKE_TEST_PILOT_WORDS`, `PROTOKE_E23_CLI`, `PROTOKE_E24_MODELS`, `PROTOKE_ACOUSTIC_PROFILE`.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["PROTOKE_TEST_PILOT_AUDIO"] != nil)) func aSealedAcousticProfileRunsOnAWholeSong() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("protoke-profile-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let rows = readTable(environment["PROTOKE_TEST_PILOT_WORDS"]!)["words"]?.listValue ?? []
+        let words = rows.compactMap(\.dictValue)
+        var tools = PreparationTools(), stages = StageRecords()
+        tools.pilot = environment["PROTOKE_E23_CLI"]; tools.espeak = AcousticQualification.locate("espeak-ng")?.path
+        tools.pilotModels = AcousticQualification.defaultModels(environment: environment).path; tools.environment = environment
+        let result = try await AcousticPilotRun.run(environment["PROTOKE_TEST_PILOT_AUDIO"]!, voice: nil, folder: folder.path, words: words, recognised: [], supplied: false, tools: tools, stages: &stages)
+        #expect(result.pilot["status"]?.string == "ready" && result.pilot.flag("protectedProjection"))
+        #expect(!words.isEmpty && !(result.projection.dictValue?["words"]?.listValue ?? []).isEmpty)
+    }
+    #endif
 }

@@ -1,5 +1,6 @@
 import CGtk
 import Foundation
+import ProtokeBackend
 import ProtokeCore
 import ProtokeProject
 
@@ -7,7 +8,7 @@ import ProtokeProject
 extension LinuxStudio {
     func queueList() -> Widget {
         let list = vertical(10)
-        if songs.isEmpty { append(list, note("No songs yet. Use Add, or drop audio, a folder or a project onto the window.")) }
+        if songs.isEmpty { append(list, note("No songs yet. Use Add, or drop a song, its stems or a project onto the window.")) }
         for (index, song) in songs.enumerated() {
             let row = vertical(5), title = horizontal()
             let isPreviewed = previewSong?.id == song.id
@@ -41,15 +42,18 @@ extension LinuxStudio {
             gtk_flow_box_set_column_spacing(gtkOpaque(files), 8)
             let hasPasted = song.lyricsText?.isEmpty == false
             for item in [
-                pathRow("Artwork", song.cover, Self.images, empty: settings["cover"]?.text == nil ? "Procedural" : "Shared") { [weak self] path in
-                    self?.change(song) { $0.cover = path }
+                pathRow(song.isFound(.cover) ? "Artwork (found)" : "Artwork", song.cover, Self.images, empty: settings["cover"]?.text == nil ? "Add Artwork…" : "Shared") { [weak self] path in
+                    self?.change(song) { $0.choose(.cover, path) }
                 },
-                pathRow("Lyrics", song.lyrics, Self.lyrics, empty: hasPasted ? "Pasted" : settings["lyricsFile"]?.text == nil ? "Transcribe" : "Shared") { [weak self] path in
-                    self?.change(song) { $0.lyrics = path }
+                pathRow(song.isFound(.lyrics) ? "Lyrics (found)" : "Lyrics", song.lyrics, Self.lyrics, empty: hasPasted ? "Pasted" : settings["lyricsFile"]?.text == nil ? "Add Lyrics…" : "Shared") { [weak self] path in
+                    self?.change(song) { $0.choose(.lyrics, path) }
                 },
-                pathRow("Vocal stem", song.vocals, Self.audio, empty: "Find or separate") { [weak self] path in
-                    self?.change(song) { $0.vocals = path }
-                },
+                song.stems.isEmpty ? pathRow("Vocal stem", song.vocals, Self.audio, empty: "Find or separate") { [weak self] path in
+                    self?.change(song) { $0.choose(.vocals, path) }
+                } : hint(button("Use Only the Master") { [weak self] in
+                    self?.change(song) { ($0.stems, $0.notes) = ([], []) }
+                    onGTK { self?.refresh() }
+                }, "Leave the supplied stems out"),
                 button(hasPasted ? "Edit Lyrics…" : "Paste Lyrics…") { [weak self] in self?.writeLyrics(song) },
             ] { gtk_flow_box_insert(gtkOpaque(files), item, -1) }
             sensitive(files, editable)
@@ -58,14 +62,15 @@ extension LinuxStudio {
             let found = [("cover", "Artwork"), ("lyrics", "Written lyrics"), ("vocals", "Isolated vocals")].compactMap { key, title -> Widget? in
                 guard editable, let files = song.alternatives?[key], !files.isEmpty else { return nil }
                 let selected = key == "cover" ? song.cover : key == "lyrics" ? song.lyrics : song.vocals
-                return field(title, menu([("", "Automatic")] + files.map { ($0, filename($0)) }, selected: selected ?? "") { [weak self] file in
+                return field(title, menu([("", "None")] + files.map { ($0, filename($0)) }, selected: selected ?? "") { [weak self] file in
                     self?.change(song) {
-                        let path = file.isEmpty ? nil : file
-                        if key == "cover" { $0.cover = path } else if key == "lyrics" { $0.lyrics = path } else { $0.vocals = path }
+                        if let asset = Song.Asset(rawValue: key) { $0.choose(asset, file.isEmpty ? nil : file) }
                     }
                     onGTK { self?.refresh() }
                 })
             }
+            if !song.stems.isEmpty { append(row, note("Stems · " + song.stems.map { ImportPlan.title($0.role) }.joined(separator: " · "))) }
+            for text in song.notes { append(row, note(text)) }
             if !found.isEmpty { append(row, section("", [note("More than one file could belong to this song.")] + found)) }
             append(list, row, gtk_separator_new(GTK_ORIENTATION_HORIZONTAL))
         }
@@ -129,7 +134,7 @@ extension LinuxStudio {
         ] + (tempo > 0 ? [field("Tempo (BPM)", beats)] : []) + [
             flag("Keep the isolated vocal beside the song", "keepVocalStem"), flag("Reuse existing word-timed transcripts", "reuseJson"),
         ]))
-        if settings["automationPreset"]?.text ?? "off" != "off" {
+        if WorkspaceRules.canSkipLyrics(settings) {
             analysis.append(button("Prepare Without Recognising Lyrics", enabled: canPrepare) { [weak self] in self?.prepare(recognise: false) })
         }
         let work = section("Analysis", analysis, footer: "Prepare recognises and aligns lyrics, then analyses music, stems and artwork.")

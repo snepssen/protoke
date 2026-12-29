@@ -52,6 +52,7 @@ extension ModelComponents {
         tools.music = analysis(ModelCatalogue.musicLyrics, state)
         tools.phonemes = analysis(ModelCatalogue.phonemes, state == StageStatus.ready && espeak == nil ? StageStatus.runtimeAbsent : state)
         tools.pilot = environment.tool("PROTOKE_E23_CLI")?.path
+        tools.wordSounds = environment.wordSoundsModel
         tools.pilotModels = AcousticQualification.defaultModels(environment: environment.variables).path
         return tools
     }

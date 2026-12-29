@@ -91,6 +91,11 @@ class VisorTests(unittest.TestCase):
         self.assertEqual([baseline[0][0],baseline[-1][1]],[refined[0][0],refined[-1][1]])
         locked = face_performance.articulation([dict(q,manual=True)],projection)
         self.assertEqual([x[:3] for x in locked],[x[:3] for x in baseline])
+        # Newer sound timing lists finer cuts for the mouth than for the lyrics.
+        finer = projection | {"schema":"protoke.word-sounds.projection/2"}
+        self.assertEqual(face_performance.articulation([q],finer),refined)
+        finer["words"] = [projection["words"][0] | {"presentation":{"sound":projection["words"][0]["presentation"]["adaptive"]}}]
+        self.assertEqual(face_performance.articulation([q],finer),refined)
 
 
 if __name__ == "__main__":

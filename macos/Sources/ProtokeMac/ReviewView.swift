@@ -121,10 +121,10 @@ struct ReviewView: View {
                           item.face == true ? "Face" : (item.waveform == "off" ? nil : "Equaliser")]
                         .compactMap { $0 }.joined(separator: " · "))
                     Spacer()
-                    Text(filename(output)).lineLimit(1).help(output)
+                    Text(filename(output)).lineLimit(1).help(studio.outputPath(index) ?? output)
                 }
                 .font(.caption).foregroundStyle(.secondary)
-                if studio.exportIndices.contains(index), studio.outputExists(output) {
+                if studio.exportIndices.contains(index), let target = studio.outputPath(index), studio.outputExists(target) {
                     Picker("Existing video", selection: Binding(
                         get: { studio.outputChoices[index] ?? "" },
                         set: { studio.outputChoices[index] = $0.isEmpty ? nil : $0 }
@@ -238,6 +238,7 @@ struct JobProgress: View {
         case "matching": "Matching lyrics"
         case "acoustic": "Listening to the performance"
         case "acousticPilot": "Running the native acoustic pilot"
+        case "wordSounds": "Timing sounds inside words"
         case "direction": "Planning visual direction"
         case "articulation": "Analysing articulation"
         case "reconstructing": "Reconstructing the performance"
@@ -252,6 +253,7 @@ struct EngineSettings: View {
     @Bindable var studio: StudioModel
     @State private var advanced = false
     @State private var setup: StudioSettings = [:]
+    private var hasESpeak: Bool { setup["acoustic"]?.fields?["espeak"]?.text != nil }
     @State private var confirmSetup: String?
     @State private var confirmRemoval: String?
     @State private var musicCache: StudioSettings?
@@ -310,11 +312,17 @@ struct EngineSettings: View {
                 Divider()
                 componentRow("acoustic", title: "Acoustic recognition",
                              ready: "Music-aware word timing and vocal activity run after every recognition. Some words also get the sounds inside them.",
-                             missing: "Installs eSpeak NG, the 318 MB phoneme model and the 588 MB music-lyrics model once.")
+                             missing: "\(hasESpeak ? "Downloads" : "Installs eSpeak NG,") the 318 MB phoneme model and the 588 MB music-lyrics model once.")
                 Divider()
                 componentRow("separation", title: "Vocal separation",
                              ready: setup["separation"]?.fields?["demucs"]?.flag == true ? "Voices are separated from the mix with MDX-Net, or with Demucs when Fast is chosen." : "Voices are separated from the mix with MDX-Net when no stem is supplied.",
                              missing: "Optional. Downloads the pinned 67 MB MDX-Net model once. Without it, supplied stems or the full mix are used.")
+                if let timing = setup["soundTiming"]?.fields {
+                    Divider()
+                    componentRow("soundTiming", title: "Sound timing (experimental)",
+                                 ready: "Can highlight syllables and sounds inside words. Turn it on in Media.",
+                                 missing: timing["model"]?.flag == true ? timing["needs"]?.text ?? "" : "Optional. Downloads a 0.9 MB model once. It also needs Acoustic recognition.")
+                }
                 if !analysis.isEmpty {
                     Divider()
                     ForEach(analysis) { stage in
@@ -327,7 +335,7 @@ struct EngineSettings: View {
                 Text("Downloaded parts are kept and reused offline. A download that stops continues where it was.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            if let work {
+            if let work, work["nativeOnly"]?.flag != true || work["parts"]?.fields?.isEmpty == false {
                 StudioCard(title: "How this session ran") {
                     if work["nativeOnly"]?.flag != true {
                         Text(work["serviceRunning"]?.flag == true ? "The Python service named in PROTOKE_BACKEND is running."
@@ -391,9 +399,11 @@ struct EngineSettings: View {
                     : "Protoke installs its speech recognition runtime and downloads the pinned model from Hugging Face.")
                  : confirmSetup == "speechBackup"
                  ? "Protoke downloads the pinned 2.5 GB Parakeet model for ONNX Runtime (CC BY 4.0) from Hugging Face."
+                 : confirmSetup == "soundTiming"
+                 ? "Protoke downloads its own 0.9 MB sound timing model. It is experimental, and the credits for its training recordings come with it."
                  : confirmSetup == "separation"
-                 ? "Protoke downloads the pinned 67 MB MDX-Net model of Ultimate Vocal Remover from GitHub. Its authors have published no licence for the model."
-                 : "Protoke installs eSpeak NG with your package manager and downloads the pinned 318 MB phoneme model and the 588 MB music-lyrics model (MIT licence) from Hugging Face.")
+                 ? "Protoke downloads the pinned 67 MB MDX-Net model of Ultimate Vocal Remover from GitHub. Its developers let other apps use their models with credit, but state no licence for this one."
+                 : "Protoke \(hasESpeak ? "" : "installs eSpeak NG with your package manager and ")downloads the pinned 318 MB phoneme model and the 588 MB music-lyrics model (MIT licence) from Hugging Face.")
         }
         .confirmationDialog("Remove the downloaded files?", isPresented: Binding(
             get: { confirmRemoval != nil }, set: { if !$0 { confirmRemoval = nil } }), titleVisibility: .visible) {
@@ -428,7 +438,7 @@ struct EngineSettings: View {
                     }
                     .fixedSize()
                 }
-                if state?["ready"]?.flag != true && !(name == "acoustic" && state?["musicRuntime"]?.flag == false) {
+                if state?["ready"]?.flag != true && !(name == "acoustic" && state?["musicRuntime"]?.flag == false) && !(name == "soundTiming" && state?["model"]?.flag == true) {
                     Button("Set Up…") { confirmSetup = name }.disabled(state == nil)
                 }
             }
@@ -506,11 +516,11 @@ struct EngineSettings: View {
         guard let api = studio.api else { return }
         await studio.report {
             let found: StudioSettings = try await api.request("api/analysis-capabilities")
-            analysis = [("music", "Music-aware timing"), ("phonemes", "Sounds inside words"), ("pilot", "Acoustic pilot")].compactMap { key, title in
-                found[key]?.text.map {
-                    // The pilot's models cannot be downloaded, so there is nothing for the person to set up.
-                    AnalysisStage(stage: key, title: title, status: key == "pilot" && $0 == "model-absent" ? "not-included" : $0)
-                }
+            analysis = [("music", "Music-aware timing"), ("phonemes", "Sounds inside words"), ("pilot", "Acoustic pilot"), ("sounds", "Experimental sound timing")].compactMap { key, title in
+                guard let status = found[key]?.text else { return nil }
+                // Releases leave the pilot out, and its models cannot be downloaded: nothing to set up, so nothing to show.
+                if key == "pilot", ["model-absent", "runtime-absent"].contains(status) { return nil }
+                return AnalysisStage(stage: key, title: title, status: status)
             }
         }
     }

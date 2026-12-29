@@ -10,13 +10,12 @@ extension LinuxStudio {
 
     func studioInspector() -> Widget {
         let pane = vertical(12)
-        append(pane, segmented([("look", "Look"), ("direction", "Direction"), ("character", "Character"), ("effects", "Effects")],
+        append(pane, segmented([("look", "Look"), ("character", "Character"), ("effects", "Effects")],
                                selected: inspectorTab) { [weak self] tab in
             self?.inspectorTab = tab
             self?.refresh()
         })
         switch inspectorTab {
-        case "direction": add(pane, directionSections())
         case "character": add(pane, characterSections())
         case "effects": add(pane, effectSections())
         default: add(pane, lookSections())
@@ -45,6 +44,7 @@ extension LinuxStudio {
         if !font.isEmpty, !fonts.contains(font) { fonts.insert(font, at: 0) }
         let custom = entry(font)
         onSignal(custom, "activate") { [weak self] in self?.set("font", .string(value(custom)), rebuild: true) }
+        let focus = FocusPlacement.isOn(settings)
         let accent = field("Highlight colour", swatch("Highlight colour", "accent"))
         let colours = [
             field("Colour theme", menu(StudioPalette.names.map { ($0, $0.capitalized) }, selected: settings["lyricPalette"]?.text ?? "custom") { [weak self] name in
@@ -52,31 +52,40 @@ extension LinuxStudio {
                 StudioPalette.select(name, in: &settings)
                 recoloured()
             }),
-            field("Active line", swatch("Active line", "active")), field("Inactive lines", swatch("Inactive lines", "inactive")),
-            toggle("Vary the active line colour", settings["activeColors"]?.array?.isEmpty == false) { [weak self] on in
+            field(focus ? "Lingering text" : "Active line", swatch(focus ? "Lingering text" : "Active line", "active")),
+            field(focus ? "Upcoming text" : "Inactive lines", swatch(focus ? "Upcoming text" : "Inactive lines", "inactive")),
+            toggle(focus ? "Vary the highlight by line" : "Vary the active line colour", settings["activeColors"]?.array?.isEmpty == false) { [weak self] on in
                 guard let self else { return }
                 StudioPalette.updateSwatches(in: &settings, random: on)
                 recoloured()
             },
         ]
         for control in [accent] + colours { sensitive(control, !directed) }
-        var lyrics = [
-            field("Visible lines", menu([("1", "One"), ("2", "Two"), ("3", "Three"), ("4", "Four"), ("5", "Five")],
-                                        selected: String(Int(settings["lineCount"]?.number ?? 2))) { [weak self] lines in
+        var lyrics = [choice("Display", "lyricDisplay", [("lines", "Lines"), ("focus", "Fixed Focus")], rebuild: true)]
+        let typeface = choice("Typeface", "font", fonts.map { ($0, $0) })
+        if focus {
+            lyrics.append(typeface)
+            lyrics += focusControls()
+        } else {
+            lyrics.append(field("Visible lines", menu([("1", "One"), ("2", "Two"), ("3", "Three"), ("4", "Four"), ("5", "Five")],
+                                                      selected: String(Int(settings["lineCount"]?.number ?? 2))) { [weak self] lines in
                 self?.set("lineCount", Double(lines).map(JSONValue.number))
-            }),
-            choice("Typeface", "font", fonts.map { ($0, $0) }),
-            choice("Size", "sizeMode", [("big", "Large"), ("default", "Standard"), ("dense", "Compact")]),
-            choice("Position", "lyricPosition", [("lower", "Lower third"), ("center", "Centre")]),
-        ]
+            }))
+            lyrics.append(typeface)
+            lyrics.append(choice("Size", "sizeMode", [("big", "Large"), ("default", "Standard"), ("dense", "Compact")]))
+            lyrics.append(choice("Position", "lyricPosition", [("lower", "Lower third"), ("center", "Centre")]))
+        }
         if let track { lyrics.append(highlighting(track)) }
         lyrics.append(accent)
-        if directed { lyrics.append(ProtokeGTK.note("Auto Director chooses the lyric colours to suit the artwork. Turn it off in Direction to set your own.")) }
-        lyrics.append(group("More lyric options", colours + [
-            choice("Spacing", "spacing", [("tight", "Tight"), ("normal", "Normal"), ("wide", "Wide")]),
-            flag("Smart size", "smartSize"), field("Custom typeface", custom),
-        ]))
-        var sections = [section("Composition", composition, footer: note), section("Lyrics", lyrics)]
+        if directed { lyrics.append(ProtokeGTK.note("Auto Director chooses the lyric colours to suit the artwork. Turn it off in Effects to set your own.")) }
+        var more = colours
+        if !focus {
+            more.append(choice("Spacing", "spacing", [("tight", "Tight"), ("normal", "Normal"), ("wide", "Wide")]))
+            more.append(flag("Smart size", "smartSize"))
+        }
+        more.append(field("Custom typeface", custom))
+        lyrics.append(group("More lyric options", more))
+        var sections = [section("Composition", composition, footer: note), artworkSection(), section("Lyrics", lyrics)]
         if !savedLooks.isEmpty {
             var chosen = 0
             let looks = savedLooks
@@ -86,6 +95,43 @@ extension LinuxStudio {
             ]))
         }
         return sections
+    }
+
+    /// The controls of Fixed Focus: where the active text stands and what is shown beside it.
+    private func focusControls() -> [Widget] {
+        var controls = [
+            hint(amount("Size", "focusSize", 0.12, 0.04...0.4), "One size for the whole song."),
+            hint(amount("Box width", "focusWidth", 0.44, 0.1...0.95), "The space kept for the active text. Upcoming text starts after it, whatever the word."),
+            note("The longest word has to fit its box. A wider box allows larger text."),
+            choice("Alignment", "focusAlign", [("left", "Left"), ("center", "Centre"), ("right", "Right")]),
+            amount("Horizontal", "focusX", 0.3, 0.05...0.95),
+            amount("Vertical", "focusY", 0.74, 0.05...0.95),
+            note("You can also drag the text in the preview."),
+        ]
+        controls.append(button("Reset Position") { [weak self] in self?.place(FocusPlacement.standard, done: true) })
+        let linger = rangeField("Linger", value: settings["focusLinger"]?.number ?? 0, range: 0...2, format: { String(format: "%.1f s", $0) }) { [weak self] in
+            self?.set("focusLinger", .number($0))
+        }
+        controls.append(hint(linger, "How long text stays after its sound ends. The next text always starts on time."))
+        controls.append(choice("Upcoming text", "focusAhead", [("none", "None"), ("segments", "Segments"), ("words", "Words")], rebuild: true))
+        guard FocusPlacement.showsUpcoming(settings) else { return controls }
+        let counts = (1...5).map { (key: String($0), title: String($0)) }
+        controls.append(field("How many", menu(counts, selected: String(Int(settings["focusCount"]?.number ?? 3))) { [weak self] count in
+            self?.set("focusCount", Double(count).map(JSONValue.number))
+        }))
+        controls.append(choice("Position", "focusNextPlace", [("right", "Right of the active text"), ("below", "Below the active text")]))
+        controls.append(choice("Arrangement", "focusFlow", [("horizontal", "Row"), ("vertical", "Stack")]))
+        controls.append(group("Upcoming text style", [
+            amount("Size", "focusNextSize", 0.42, 0.2...0.9), amount("Opacity", "focusOpacity", 0.7, 0.1...1), amount("Spacing", "focusSpacing", 0.3, 0...1.5),
+            amount("Across", "focusNextX", 0, -0.9...0.9), amount("Down", "focusNextY", 0, -0.9...0.9),
+        ]))
+        return controls
+    }
+
+    /// Puts Fixed Focus lyrics somewhere else. The controls follow once that is done.
+    func place(_ places: StudioSettings, done: Bool = false) {
+        for (key, value) in places { set(key, value) }
+        if done { onGTK { [weak self] in self?.refresh() } }
     }
 
     private func swatch(_ label: String, _ key: String) -> Widget {
@@ -103,9 +149,9 @@ extension LinuxStudio {
         onGTK { [weak self] in self?.refresh() }
     }
 
-    // MARK: Direction
+    // MARK: The director
 
-    private func directionSections() -> [Widget] {
+    private func directorSections() -> [Widget] {
         var appearance = [flag("Auto Director", "director", rebuild: true)]
         if directed {
             appearance += [
@@ -119,58 +165,92 @@ extension LinuxStudio {
                      "The visual style of the treatment"),
                 hint(button("Regenerate", enabled: !directing) { [weak self] in self?.redirect() },
                      "A new seeded arrangement from the same analysis. Nothing is recognised again."),
-                note(directorSummary ?? (track != nil ? "The arrangement stays with the song until you regenerate it." : "The arrangement is made when the song is prepared.")),
+                note(directorSummary ?? WorkspaceRules.arrangementNote(settings, isPrepared: track != nil)),
             ]
         }
-        appearance += [flag("Reduced motion", "directorReducedMotion"), flag("Reduced flashing", "directorReducedFlashing")]
         if directed {
+            appearance += [flag("Reduced motion", "directorReducedMotion"), flag("Reduced flashing", "directorReducedFlashing")]
             appearance.append(group("Direction details", [
                 choice("Lyric pitch", "directorPitch", [("off", "Off"), ("subtle", "Subtle"), ("expressive", "Expressive")]),
-                choice("Artwork", "directorArtwork", [("protect", "Protected lighting"), ("depth", "Protected depth"), ("static", "Static")]),
                 lock("Keep palette when regenerating", "palette"), lock("Keep layout when regenerating", "layout"),
                 lock("Keep character direction when regenerating", "character"),
             ]))
         }
+        var sections = [section("Auto Director", appearance)]
+        if directed, settings["compositionMode"]?.text != "legacy" { sections.append(section("Director's effects", performanceControls())) }
+        sections.append(section("", [hint(amount("Absurdity", "directorAbsurdity", 0, 0...1),
+                                          "How far past good taste everything goes: the picture bends, figures wobble, ribbons and bars overreach. Lyrics stay where they are.")]))
+        return sections
+    }
+
+    private func artworkSection() -> Widget {
         let replace = horizontal()
         append(replace, button("Replace Artwork…") { [weak self] in
             guard let self else { return }
             pick(window, title: "Choose artwork", extensions: Self.images) { [weak self] in if let path = $0.first { self?.replaceArtwork(path) } }
         }, hint(button("Procedural") { [weak self] in self?.replaceArtwork(nil) }, "Use a generated background instead of the artwork"))
         sensitive(replace, track != nil)
-        var musical: [Widget] = []
-        if track != nil {
-            musical = [rangeField("Strength", value: liveIntensity, range: 0...1.5, format: percent) { [weak self] value in
-                guard let self else { return }
-                liveIntensity = value
-                requestLiveFrame(supersede: true)
-            }, button("Music Preset…") { [weak self] in self?.changeMusicPreset() }]
-            if track?.summary.acousticSources?.isEmpty == false {
-                musical.append(button("Edit Modulation Routes…") { [weak self] in self?.editModulation() })
-            }
-        } else {
-            let presets = defaults["automationPresets"]?.array?.compactMap(\.text) ?? ["off"]
-            musical = [
-                field("Preset", menu(presets.map { ($0, $0.replacingOccurrences(of: "-", with: " ").capitalized) }, selected: settings["automationPreset"]?.text ?? "off") { [weak self] in
-                    self?.settings["automationPreset"] = .string($0)
-                    self?.settings.removeValue(forKey: "automationRoutes")
-                    self?.restoreSongAutomation = false
-                }),
-                toggle("Restore saved song automation", restoreSongAutomation) { [weak self] in self?.restoreSongAutomation = $0 },
-            ]
-        }
-        return [
-            section("Appearance", appearance, footer: "Intensity, creativity and aesthetic are independent. Regenerating reuses the analysis and keeps lyric timing exactly."),
-            section("Artwork", [replace], footer: track == nil ? "Choose artwork for a song in Media before preparing." : nil),
-            section("Musical automation", musical, footer: track == nil ? "A musical preset is analysed during preparation." : "Routes from stems and musical features to visual layers."),
-        ]
+        return section("Artwork", [replace], footer: track == nil ? "Choose artwork for a song in Media before preparing." : nil)
+    }
+
+    /// Only for songs saved with a preset that Auto Director has replaced.
+    private func olderAutomationSection() -> [Widget] {
+        guard track != nil, olderAutomation, settings["director"]?.flag != true else { return [] }
+        return [section("Older musical preset", [button("Remove") { [weak self] in self?.removeOlderAutomation() }],
+                        footer: "This song keeps its look until you remove the preset.")]
     }
 
     private func lock(_ label: String, _ key: String) -> Widget {
-        toggle(label, settings["directorLocks"]?.fields?[key]?.flag == true) { [weak self] on in
-            var locks = self?.settings["directorLocks"]?.fields ?? [:]
-            locks[key] = .bool(on)
-            self?.set("directorLocks", .object(locks))
+        toggle(label, settings["directorLocks"]?.array?.contains(.string(key)) == true) { [weak self] on in
+            var locks = Set(self?.settings["directorLocks"]?.array?.compactMap(\.text) ?? [])
+            if on { locks.insert(key) } else { locks.remove(key) }
+            self?.set("directorLocks", .array(locks.sorted().map(JSONValue.string)))
         }
+    }
+
+    private var hasArtwork: Bool { (previewSong?.cover ?? settings["cover"]?.text) != nil }
+
+    /// Changes several settings with one rule, then shows what came of it.
+    private func change(_ rule: (inout StudioSettings) -> Void) {
+        rule(&settings)
+        if track != nil { if liveDirection != appliedDirection { redirect(regenerate: false) } else { schedulePreview() } }
+        onGTK { [weak self] in self?.refresh() }
+    }
+
+    /// The director's effects: a switch for each, and what can be set about it.
+    private func performanceControls() -> [Widget] {
+        var rows: [Widget] = []
+        for effect in WorkspaceRules.directorEffects(settings, hasArtwork: hasArtwork) {
+            let isOn = WorkspaceRules.isOn(effect.id, settings)
+            rows.append(hint(toggle(effect.title, isOn) { [weak self] on in self?.change { WorkspaceRules.turn(effect.id, on: on, in: &$0) } }, effect.about))
+            guard isOn else { continue }
+            var inside = [rangeField(effect.strength, value: WorkspaceRules.amount(of: effect.id, settings), range: 0...2, format: percent) { [weak self] amount in
+                guard let self else { return }
+                WorkspaceRules.setAmount(amount, of: effect.id, in: &settings)
+                set("directorEffects", settings["directorEffects"])
+            }]
+            if effect.id == "bars" {
+                let stems = WorkspaceRules.bankChoices((track?.summary.acousticSources ?? []).map { ($0.id, $0.role) }).map { (key: $0.id, title: $0.title) }
+                inside += [
+                    hint(amount("Height", "directorBarHeight", 0.48, 0.05...1.5), "How tall the loudest bar wants to be, of the picture's height"),
+                    hint(amount("Baseline", "directorBarBaseline", 0.661, 0.05...0.98), "Where the bars stand, from the top of the picture"),
+                    hint(amount("Maximum reach", "directorBarReach", 0.351, 0.05...1.5), "No bar goes further than this. Large values let them leave the picture."),
+                    choice("Left side", "directorBankLeft", stems), choice("Right side", "directorBankRight", stems),
+                ]
+            }
+            if effect.id == "subjects" { inside.append(choice("Together or apart", "directorSubjects", [("independent", "Each to their own voice"), ("collective", "Together")])) }
+            rows.append(group("\(effect.title): settings", inside))
+        }
+        if !WorkspaceRules.showsArtworkPerformance(settings, hasArtwork: hasArtwork) || settings["compositionMode"]?.text == "hybrid" {
+            rows.append(hint(choice("Head movement", "directorDance", [("automatic", "Automatic"), ("infinity", "Figure eight"), ("sway", "Sway"), ("nod", "Nod"), ("still", "Still")]),
+                             "On the song's beat. It rests where the beat is unsure. Mouth and eyes stay as they are."))
+        }
+        if WorkspaceRules.keepsOlderArrangement(settings) {
+            rows.append(note("This song keeps an earlier arrangement. Regenerate it to choose its effects one by one."))
+        } else if settings["directorArtwork"]?.text == "static" {
+            rows += [note("This profile keeps the artwork still."), button("Let the Artwork Move") { [weak self] in self?.change { $0["directorArtwork"] = .string("depth") } }]
+        }
+        return rows
     }
 
     // MARK: Character
@@ -284,25 +364,27 @@ extension LinuxStudio {
         func channel(_ label: String, _ key: String) -> Widget {
             toggle(label, motion[key]?.flag == true) { [weak self] in self?.setMotion(key, .bool($0), rebuild: true) }
         }
-        var movement = [channel("Frame motion", "frame")]
-        if motion["frame"]?.flag == true {
+        let shows = WorkspaceRules.showsMotion(settings)
+        var movement = directed ? [hint(flag("Use with the director", "directorMotion", rebuild: true), "Bends and lights everything behind the character and the lyrics, on top of the director's effects")] : []
+        if shows { movement.append(channel("Frame motion", "frame")) }
+        if shows, motion["frame"]?.flag == true {
             movement.append(choice("Effect", "partyEffect", effects.map { ($0, names[$0]?.text ?? $0) }, rebuild: true))
             if settings["partyEffect"]?.text == "shuffle" {
                 let chosen = Set(motion["enabled"]?.array?.compactMap(\.text) ?? [])
-                movement += effects.filter { $0 != "shuffle" }.map { effect in
+                movement.append(group("In the shuffle", effects.filter { $0 != "shuffle" }.map { effect in
                     toggle(names[effect]?.text ?? effect, chosen.contains(effect)) { [weak self] on in
                         guard let self else { return }
                         var selected = Set(motion["enabled"]?.array?.compactMap(\.text) ?? [])
                         if on { selected.insert(effect) } else { selected.remove(effect) }
                         setMotion("enabled", .strings(effects.filter(selected.contains)))
                     }
-                }
+                }))
             }
             movement += [field("Speed", menu([("0.5", "½×"), ("1.0", "1×"), ("2.0", "2×")], selected: String(motion["frameSpeed"]?.number ?? 1)) { [weak self] speed in
                 if let speed = Double(speed) { self?.setMotion("frameSpeed", .number(speed)) }
             }), motionSlider("Strength", "frameStrength", 0.8)]
         }
-        for (label, key, speed, strength) in [("Edge lighting", "lights", 0.75, 0.55), ("Hue shifts", "hue", 1, 0.65)] {
+        for (label, key, speed, strength) in [("Edge lighting", "lights", 0.75, 0.55), ("Hue shifts", "hue", 1, 0.65)] where shows {
             movement.append(channel(label, key))
             if motion[key]?.flag == true {
                 movement += [motionSlider("Speed", key + "Speed", speed, 0.25...2, times: true), motionSlider("Strength", key + "Strength", strength)]
@@ -316,17 +398,25 @@ extension LinuxStudio {
             }.joined(separator: "  "))
             equaliser.append(legend)
         }
-        let strobe = settings["extremeMode"]?.flag == true
-        let flash = button(strobe ? "Disable Extreme Strobe" : "Enable Extreme Strobe…", enabled: track == nil) { [weak self] in
+        let strobe = WorkspaceRules.isStrobing(settings), standard = motion
+        movement += [button(strobe ? "Disable Extreme Strobe" : "Enable Extreme Strobe…") { [weak self] in
             guard let self else { return }
-            if strobe { return set("extremeMode", .bool(false), rebuild: true) }
+            if strobe { return change { WorkspaceRules.strobe(false, in: &$0, motion: standard) } }
             showDialog(window, title: "Enable Extreme Strobe?", text: "Rapid full-frame flashes can trigger seizures. Warn viewers before sharing an export.",
-                       actions: ["Enable Extreme Strobe"]) { [weak self] _ in self?.set("extremeMode", .bool(true), rebuild: true) }
+                       actions: ["Enable Extreme Strobe"]) { [weak self] _ in self?.change { WorkspaceRules.strobe(true, in: &$0, motion: standard) } }
+        }, note("Rapid full-frame flashes on every beat, in the preview too. Seizure risk.", warning: true)]
+        return directorSections() + [section("Motion & light", movement), section("Equaliser", equaliser)] + olderAutomationSection()
+    }
+}
+
+extension LinuxStudio {
+    /// Takes a retired musical preset out of the open song.
+    func removeOlderAutomation() {
+        guard let api, let command = trackCommand()?.merging(["preset": .string("off")], uniquingKeysWith: { $1 }) else { return }
+        run({ try await api.request("api/studio/automation-switch", command, as: StudioSettings.self) }) { [weak self] _ in
+            self?.olderAutomation = false
+            self?.refreshPreview()
+            self?.refresh()
         }
-        return [
-            section("Motion & light", movement, footer: "The native renderer draws ambient motion, edge lighting and hue. Frame warps and Extreme Strobe export through Compatibility."),
-            section("Equaliser", equaliser),
-            section("Strobe", [flash, note((track == nil ? "" : "Set before preparing. ") + "Rapid full-frame flashes. Seizure risk.", warning: true)]),
-        ]
     }
 }

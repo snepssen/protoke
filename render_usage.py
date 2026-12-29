@@ -10,6 +10,8 @@ from pathlib import Path
 import sqlite3
 
 
+FOCUS_KEYS = ("lyricDisplay", "focusX", "focusY", "focusAlign", "focusWidth", "focusSize", "focusAhead", "focusCount", "focusFlow", "focusNextPlace",
+              "focusNextX", "focusNextY", "focusNextSize", "focusSpacing", "focusOpacity", "focusLinger")
 LOOK_KEYS = (
     "format", "lyricPalette", "accent", "active", "inactive", "activeColors",
     "effectColors", "font", "sizeMode", "smartSize", "spacing", "lineCount",
@@ -39,6 +41,13 @@ CREATE TABLE IF NOT EXISTS presets (
 """
 
 
+def whole(text):
+    """A saved look. One without the choice was saved with lines, and applying it leaves Fixed Focus."""
+    settings = json.loads(text)
+    settings.setdefault("lyricDisplay", "lines")
+    return settings
+
+
 class Store:
     def __init__(self, path):
         self.path = Path(path)
@@ -60,6 +69,9 @@ class Store:
         if look.get("automationPreset") in (None, "off") and not look.get("automationRoutes"):
             for key in ("automationPreset", "automationIntensity", "automationRoutes", "acousticQuality", "stemMode"):
                 look.pop(key, None)
+        if settings.get("lyricDisplay") == "focus":
+            # A look with lines stays the look it was before there was a choice.
+            look.update({key: settings[key] for key in FOCUS_KEYS if key in settings})
         data = json.dumps(look, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
         return hashlib.sha256(data.encode("utf-8")).hexdigest(), data
 
@@ -83,16 +95,16 @@ class Store:
     def snapshot(self):
         with self.connect() as db:
             db.execute("BEGIN")
-            looks = [{"id": ident, "settings": json.loads(settings), "count": uses}
+            looks = [{"id": ident, "settings": whole(settings), "count": uses}
                      for ident, settings, uses in db.execute(
                          "SELECT id, settings, uses FROM looks WHERE uses > 0 ORDER BY uses DESC, last_used DESC, id")]
             effects = [{"key": name, "count": count} for name, count in db.execute(
                 "SELECT effect, uses FROM effects ORDER BY uses DESC, effect")]
-            presets = [{"name": name, "settings": json.loads(settings)}
+            presets = [{"name": name, "settings": whole(settings)}
                        for name, settings in db.execute(
                            "SELECT presets.name, looks.settings FROM presets "
                            "JOIN looks ON looks.id = presets.look_id ORDER BY presets.name")]
-            recent = [{"at": at, "settings": json.loads(settings), "effects": json.loads(shown)}
+            recent = [{"at": at, "settings": whole(settings), "effects": json.loads(shown)}
                       for at, settings, shown in db.execute(
                           "SELECT recent.at, looks.settings, recent.effects FROM recent "
                           "JOIN looks ON looks.id = recent.look_id ORDER BY recent.id DESC LIMIT 8")]

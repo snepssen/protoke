@@ -10,7 +10,7 @@ Keep supplied lead and backing stems independently identified. Their provenance,
 
 ## Auto Director snapshots
 
-An E26 project can also carry `Direction.json` as the immutable `direction` asset in the version 1 manifest, including in referenced projects. It stores the seed, selected profile and axes, scene choices, layout, and aligned visual control channels. Opening verifies the asset’s SHA-256. A changed master, artwork or protection mask, stem content or offset, published word clock, or director control can cause the plan to be rebuilt. Media paths may change without changing the saved plan. A project without this asset opens through the existing workflow.
+An E26 project can also carry `Direction.json` as the immutable `direction` asset in the version 1 manifest, including in referenced projects. It stores the seed, selected profile and axes, scene choices, layout, and aligned visual control channels. Opening verifies the asset’s SHA-256. A changed master, artwork or protection mask, stem content or offset, published word clock, or director control can cause the plan to be rebuilt. Since E58 it also holds the song’s performance score, which is used as it is for as long as what it was made for is the same. Media paths may change without changing the saved plan. A project without this asset opens through the existing workflow.
 
 Artwork correction is optional. Place a grayscale `ArtworkName.protect.png` next to the artwork with matching dimensions. White marks areas to preserve. Protoke can pack the mask with its original artwork. The mask and director snapshot do not replace transcript or timing assets.
 

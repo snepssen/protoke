@@ -37,7 +37,10 @@ struct SongPreparer: Sendable {
         advance("preparingAudio", 0)
 
         // The song's own files.
-        let companions = TrackDiscovery.resolve(audio)
+        var companions = TrackDiscovery.resolve(audio)
+        if item.cleared.contains("cover") { companions.cover = nil }
+        if item.cleared.contains("lyrics") { companions.lyrics = nil }
+        if item.cleared.contains("vocals") || item.hasSuppliedStems { companions.vocals = nil }
         var found = try PyValue(companions.json).dictValue!
         let chosenCover = settings["cover"]?.ifTruthy?.string
         let isNeutral = chosenCover == nil && companions.cover == nil
@@ -146,7 +149,7 @@ struct SongPreparer: Sendable {
         var performance: PyDict?, performed: TimingDraft?, observation: TimingDraft?, timingSource: String?
         if !lyricFree {
             let baseline = try draft?.resolved().words ?? words, text = written?.joined(separator: "\n") ?? Self.phrases(words)
-            let pass = PhonemePass(tools: tools, cache: context.cache, audio: audio, stem: voice, raw: words, lyrics: text, baseline: baseline, duration: .float(duration))
+            let pass = PhonemePass(tools: tools, cache: context.cache, audio: audio, stem: voice, raw: words, lyrics: text, baseline: baseline, duration: .float(duration), written: written)
             var (generated, edits) = try await pass.run(portable: project != nil, keep: keepsPerformance, stages: &stages, log: log, advance: advance)
             var facts: [(String, PyValue)] = []
             if let refinement, project == nil || acoustic == nil { facts.append(("refined", .dict(refinement))) }
@@ -160,7 +163,8 @@ struct SongPreparer: Sendable {
             let saved = readTable(SavedPerformance.sidecar(audio, ".karaoke.json")), preferences = saved["audioSHA256"] == sum ? saved : PyDict()
             if let mode = preferences["presentation"]?.string, SongOpener.modes.contains(mode) { settings["karaokePresentation"] = .str(mode) }
             if generated.flag("lines"), draft?.edits.order.isEmpty ?? true, !isImported {
-                performed = try TimingDraft(path: edits, lines: generated["lines"]!, duration: .float(duration))
+                performed = try TimingDraft(path: edits, lines: generated["lines"]!, duration: .float(duration), earlier: generated["earlier"]?.dictValue)
+                if WrittenWords.isDoubtful(generated["summary"]?["lyrics"]) { log("WARNING: Few words of the lyrics were found in this recording. Check that they belong to this song.") }
                 observation = try PerformedTiming.observed(SavedPerformance.sidecar(audio, ".observation.sync.json"), raw: heard, duration: .float(duration))
                 transcript = folder + "/performed.json"
                 timingSource = preferences["source"]?.string == "observation" && observation != nil ? "observation" : "performance"
@@ -207,21 +211,33 @@ struct SongPreparer: Sendable {
             (pilot, projection) = (answer.pilot, answer.projection)
             log("Native acoustic pilot: \(answer.pilot.text("status")).")
         }
+        // Another way to the same display, for whoever asks for it. The pilot's answer comes first.
+        if request["experimentalWordSounds"] == .bool(true), pilot?["status"]?.string != "ready" {
+            if lyricFree { stages.report("sounds", StageStatus.notNeeded, "Lyrics are switched off for this song.") }
+            else {
+                advance("wordSounds", 0.97)
+                let published = try active?.resolved().words ?? transcript.map { try Transcript.load($0).words } ?? []
+                let answer = try await WordSoundsRun.run(audio, voice: voice, folder: folder, words: published, tools: tools, cache: context.cache, stages: &stages, advance: advance)
+                (pilot, projection) = (answer.pilot, answer.projection)
+                log("Experimental sound timing: \(answer.pilot.text("status")).")
+            }
+        }
         let rows = stages.rows.filter { tools.pilot != nil || $0["stage"] != "pilot" }
-        work += rows.filter { ["music", "phonemes", "pilot"].contains($0["stage"]?.string) && $0["status"]?.string == StageStatus.succeeded }.map { _ in "Acoustic analysis" }
+        work += rows.filter { ["music", "phonemes", "pilot", "sounds"].contains($0["stage"]?.string) && $0["status"]?.string == StageStatus.succeeded }.map { _ in "Acoustic analysis" }
         log(PreparedState.stageSummary(rows))
 
         // The document, in the order `prepared_song.write` keeps.
         func path(_ value: String?) -> PyValue { value.map { .dict(PyDict([("$path", .str($0))])) } ?? .none }
         func timeline(_ draft: TimingDraft?, _ lines: PyValue?) -> PyValue {
             guard let draft, let lines else { return .none }
-            return .dict(PyDict([("edits", path(draft.path)), ("lines", lines), ("duration", .float(draft === active ? pyMin(duration, length) : duration))]))
+            return .dict(PyDict([("edits", path(draft.path)), ("lines", lines), ("duration", .float(draft === active ? pyMin(duration, length) : duration))] + (draft.earlier.map { [("earlier", .dict($0))] } ?? [])))
         }
         var saved = performance
         if performed != nil { saved?["lines"] = .dict(PyDict([("$same", "performance")])) }
         if let report = performance?["report"]?.string { saved?["report"] = path(report) }
         let output = settings["outputDir"]?.ifTruthy?.string ?? (audio as NSString).deletingLastPathComponent
         let ownership = pilot != nil && TrackDiscovery.isFile(folder + "/" + PreparedSong.ownership) ? PyValue.dict(PyDict([("$file", .str(PreparedSong.ownership))])) : .none
+        let timed = projection.truthy && pilot?["method"]?.string == WordSoundsRun.method ? [("sounds", PyValue.dict(PyDict([("$file", .str(WordSoundsRun.record))])))] : []
         let stems = project?.stems ?? []
         let document = PyDict([
             ("schema", .str(PreparedSong.schema)),
@@ -240,7 +256,7 @@ struct SongPreparer: Sendable {
                 ("observation", timeline(observation, observation?.lines)), ("source", timingSource.map(PyValue.str) ?? .none),
                 ("generated", timingSource.map { .bool($0 == "performance") } ?? .none), ("saved", saved.map(PyValue.dict) ?? .none),
             ]))),
-            ("acoustic", .dict(PyDict([("pilot", pilot.map(PyValue.dict) ?? .none), ("projection", projection), ("ownership", ownership), ("shared", shared.map(PyValue.dict) ?? .none)]))),
+            ("acoustic", .dict(PyDict([("pilot", pilot.map(PyValue.dict) ?? .none), ("projection", projection), ("ownership", ownership), ("shared", shared.map(PyValue.dict) ?? .none)] + timed))),
             ("music", .dict(PyDict([("evidence", .none), ("structure", structure ?? .none), ("analysis", .dict(analysis)), ("voiceWave", voiceWave),
                                     ("stems", stems.isEmpty ? .none : .list(stems.map { .dict($0.dictValue!.with(("path", path($0["path"]?.string)))) }))]))),
             ("direction", .dict(PyDict([("snapshot", .none), ("saved", path(project?.direction)), ("artwork", .none)]))),
@@ -270,8 +286,9 @@ struct SongPreparer: Sendable {
 
     /// `app.prepare_evidence`.
     private func measure(_ settings: PyDict, _ work: inout [String]) async throws -> MusicEvidence {
-        let mode = settings.text("stemMode", "automatic"), wanted: Set<String> = mode == "two-stem" ? ["vocals", "accompaniment"] : mode == "multi-stem" ? ["vocals", "drums", "bass", "instrument"] : []
-        let stems = item.project?.stems ?? []
+        // Stems that were supplied for this song count, whatever the queue does with others.
+        let mode = item.hasSuppliedStems && settings.text("stemMode") == "master" ? "automatic" : settings.text("stemMode", "automatic"), wanted: Set<String> = mode == "two-stem" ? ["vocals", "accompaniment"] : mode == "multi-stem" ? ["vocals", "drums", "bass", "instrument"] : []
+        let stems = item.stems
         var sources = try StemSources(item.audio, mode: mode, ffprobe: context.ffprobe, vocal: stems.isEmpty ? item.vocals : nil, declared: stems.isEmpty ? nil : stems)
         var missing: String?
         if !wanted.isSubset(of: sources.tracks.map(\.role)) {
@@ -294,8 +311,29 @@ struct SongPreparer: Sendable {
         return evidence
     }
 
+    /// The lead vocals that came with the song, on the master's clock. A stem that starts at another time is copied into place.
+    private func suppliedVoice(_ duration: Double) throws -> String? {
+        guard let stem = item.supplied.first(where: { $0["role"]?.string == "vocals" }), let path = stem["path"]?.string else { return nil }
+        let offset = Double(stem["offsetUs"]?.integer ?? 0) / 1e6, isAligned = stem["checked"] == .bool(true)
+        let length = Self.seconds(path, context.ffprobe) ?? 0
+        if offset == 0, abs(length - duration) <= 0.075 { return path }
+        guard isAligned, length > 0 else { log("The lead vocals do not match the length of the song. Using the original song instead."); return nil }
+        let key = FileIdentity.sha256(of: Data("\(stem["sha256"]?.string ?? "") \(offset) \(duration)".utf8)).prefix(24), folder = context.cache + "/vocals"
+        let copy = "\(folder)/aligned-\(key).wav"
+        if !TrackDiscovery.isFile(copy) {
+            try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            try StemMix.place(path, at: offset, seconds: duration, into: copy, ffmpeg: context.ffmpeg)
+        }
+        log("Lined the lead vocals up with the song.")
+        return copy
+    }
+
     /// The voice alone, when a stem of the song's own length has it.
     private func voice(_ settings: PyDict, _ companions: TrackDiscovery.Companions, _ evidence: MusicEvidence?, _ duration: Double, _ stages: inout StageRecords, _ work: inout [String]) async throws -> String? {
+        if item.hasSuppliedStems, let voice = try suppliedVoice(duration) {
+            stages.report("vocals", StageStatus.succeeded, "The supplied lead vocals were used.")
+            return voice
+        }
         let offered = evidence != nil && settings.text("stemMode", "automatic") != "master" ? evidence!.voice : item.vocals ?? companions.vocals
         var mismatched = false
         if let offered {

@@ -16,13 +16,20 @@ on:
         type: string
         default: ""
 
+    secrets:
+      MACOS_CERTIFICATE_P12: {required: false}
+      MACOS_CERTIFICATE_PASSWORD: {required: false}
+      NOTARY_KEY_P8: {required: false}
+      NOTARY_KEY_ID: {required: false}
+      NOTARY_ISSUER_ID: {required: false}
+
 permissions:
   contents: read
 
 jobs:
   platform:
     name: ${{ matrix.target }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -72,11 +79,18 @@ jobs:
         run: choco install ffmpeg --version=7.1.1 --yes --no-progress
       - name: libass for Windows
         if: runner.os == 'Windows'
-        timeout-minutes: 10
+        timeout-minutes: 15
         shell: bash
+        env:
+          COMPREHENSIVE: ${{ inputs.comprehensive }}
         run: |
           /c/msys64/usr/bin/pacman.exe -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-libass
-          python scripts/windows_libass.py "$RUNNER_TEMP/protoke-libass"
+          sources=()
+          if [[ "$COMPREHENSIVE" == true ]]; then
+            mkdir -p "$RUNNER_TEMP/protoke-assets"
+            sources=(--sources "$RUNNER_TEMP/protoke-assets/Protoke-$(python scripts/release.py version)-windows-libass-source.tar")
+          fi
+          python scripts/windows_libass.py "$RUNNER_TEMP/protoke-libass" "${sources[@]}"
           echo "PROTOKE_LIBASS_FOLDER=$RUNNER_TEMP/protoke-libass" >> "$GITHUB_ENV"
       - name: macOS media dependencies
         if: runner.os == 'macOS'
@@ -84,6 +98,23 @@ jobs:
         run: |
           bash scripts/ci/install_macos_ffmpeg.sh "$RUNNER_TEMP/protoke-ffmpeg"
           echo "LYRIC_VIDEO_FFMPEG=$RUNNER_TEMP/protoke-ffmpeg/ffmpeg" >> "$GITHUB_ENV"
+      # Only what the pinned script made from the pinned sources may be reused.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: media-tools
+        if: runner.os == 'macOS' && inputs.comprehensive
+        with:
+          path: ${{ runner.temp }}/media-tools
+          key: media-tools-${{ matrix.target }}-${{ hashFiles('scripts/media_tools.py') }}
+      - name: FFmpeg, libass and eSpeak NG for the Mac app
+        if: runner.os == 'macOS' && inputs.comprehensive
+        timeout-minutes: 45   # 19 minutes on GitHub's Intel Macs, 7 on Apple silicon
+        run: |
+          if [[ ! -f "$RUNNER_TEMP/media-tools/media-tools.json" ]]; then
+            [[ "$(uname -m)" == arm64 ]] || brew install nasm
+            rm -rf "$RUNNER_TEMP/media-tools"
+            python scripts/media_tools.py build "$RUNNER_TEMP/media-tools" --sources "$RUNNER_TEMP/media-sources" --download
+          fi
+          echo "PROTOKE_MEDIA_TOOLS=$RUNNER_TEMP/media-tools" >> "$GITHUB_ENV"
       # release.py refuses a Mac build without the libraries recognition runs on.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         if: runner.os == 'macOS' && inputs.comprehensive
@@ -210,6 +241,16 @@ jobs:
       - name: Offline media integration
         if: runner.os == 'Linux' || inputs.comprehensive
         run: python scripts/ci_check.py backend
+      # Only the release workflow passes these on. Without them the app is signed ad hoc.
+      - name: Developer ID signing
+        if: runner.os == 'macOS' && inputs.comprehensive
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: bash scripts/ci/mac_signing.sh
       - name: Build and verify portable archive
         if: inputs.comprehensive
         env:
@@ -240,9 +281,15 @@ jobs:
       - name: Packaged macOS startup
         if: runner.os == 'macOS' && inputs.comprehensive
         run: |
+          # The way people get it: through the installer, with a checked archive.
           mkdir -p "$RUNNER_TEMP/protoke-unpack"
-          ditto -x -k "$RUNNER_TEMP"/protoke-assets/*.zip "$RUNNER_TEMP/protoke-unpack"
-          app="$RUNNER_TEMP/protoke-unpack/Protoke/Protoke.app"
+          (cd "$RUNNER_TEMP/protoke-assets" && shasum -a 256 *.zip > "$RUNNER_TEMP/SHA256SUMS")
+          cp "$RUNNER_TEMP/SHA256SUMS" "$RUNNER_TEMP"/protoke-assets/*.zip "$RUNNER_TEMP/protoke-unpack/"
+          xattr -w com.apple.quarantine "0081;00000000;Safari;" "$RUNNER_TEMP"/protoke-unpack/*.zip
+          mkdir "$RUNNER_TEMP/applications"
+          PROTOKE_FROM="$RUNNER_TEMP/protoke-unpack" PROTOKE_APPLICATIONS="$RUNNER_TEMP/applications" sh install.sh
+          app="$RUNNER_TEMP/applications/Protoke.app"
+          test -z "$(xattr -r "$app" | grep quarantine)"
           codesign --verify --deep --strict "$app"
           python scripts/ci_check.py gui --exe "$app/Contents/MacOS/ProtokeMac"
           # Nothing in the Mac app may need Python.
@@ -261,9 +308,10 @@ jobs:
         if: runner.os == 'Linux' && inputs.comprehensive
         run: |
           mkdir -p "$RUNNER_TEMP/protoke-unpack"
-          tar -xzf "$RUNNER_TEMP"/protoke-assets/*.tar.gz -C "$RUNNER_TEMP/protoke-unpack"
-          root="$RUNNER_TEMP/protoke-unpack/Protoke"
-          xvfb-run -a python scripts/ci_check.py gui --exe "$root/Run-Protoke.sh"
+          cp "$RUNNER_TEMP"/protoke-assets/*.tar.gz "$RUNNER_TEMP/protoke-unpack/"
+          (cd "$RUNNER_TEMP/protoke-unpack" && sha256sum *.tar.gz > SHA256SUMS)
+          PROTOKE_FROM="$RUNNER_TEMP/protoke-unpack" sh install.sh
+          xvfb-run -a python scripts/ci_check.py gui --exe "$HOME/.local/bin/protoke-studio"
       - name: Upload verified archive
         if: inputs.comprehensive
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

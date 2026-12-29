@@ -121,7 +121,7 @@ def performance_row(words, duration, settings, cues, tempo, projection=None, int
         "projection": projection and {
             "rate": projection["masterRate"],
             "words": [{"text": w["text"], "start": w["startSample"], "end": w["endSample"],
-                       "cuts": [p["startSample"] for p in w["presentation"].get("adaptive", [])[1:]]} for w in projection["words"]]},
+                       "cuts": [p["startSample"] for p in face_performance.mouth_parts(projection, w)[1:]]} for w in projection["words"]]},
         "scenes": scenes and [dict(start=s["start"], **{k: s["character"][k] for k in ("movement", "gaze", "light")}) for s in scenes],
         "cues": cues_row(cues)}
 

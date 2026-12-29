@@ -80,6 +80,12 @@ async Task Check()
 
     var before = frame;
     Step("Another line count is drawn", await Redrawn(studio, () => { studio.Set("lineCount", studio.Settings.Number("lineCount") == 1 ? 2 : 1); return Task.CompletedTask; }));
+    Step("Fixed Focus is drawn", await Redrawn(studio, () => { studio.Set("lyricDisplay", "focus"); return Task.CompletedTask; }));
+    var from = new Settings(studio.Settings);
+    var taken = FocusPlacement.At(.3, .74, from);
+    Step("Its text can be dragged", taken == FocusPlacement.Handle.Active && FocusPlacement.At(.7, .74, from) == FocusPlacement.Handle.Next
+        && await Redrawn(studio, () => { foreach (var (key, value) in FocusPlacement.Moved(taken, from, .1, -.245)) studio.Set(key, value); return Task.CompletedTask; })
+        && Math.Abs(studio.Settings.Number("focusX")!.Value - .4) < .0011 && studio.Settings.Number("focusY") == .5, $"{studio.Settings.Number("focusX")}, {studio.Settings.Number("focusY")}");
     Step("A palette is drawn", await Redrawn(studio, () => studio.SelectPaletteAsync("rave")) && studio.Settings.Text("accent") == "#40FFD7" && studio.Equaliser.Length == 5);
     Step("Seeking is drawn", await Redrawn(studio, () => { studio.Scrub(studio.Duration / 2, centre: true); return Task.CompletedTask; }) && !frame!.Pixels.AsSpan().SequenceEqual(before!.Pixels));
     studio.TogglePlayback();
@@ -140,7 +146,7 @@ async Task Check()
     await studio.PrepareAsync();
     var word = studio.Track?.Words[focus.Index];
     Step("The corrected word is kept", word is not null && Math.Abs(word.Start - edited.Start) < .0011 && Math.Abs(word.End - edited.End) < .0011, $"{word?.Start:0.000}–{word?.End:0.000} · {studio.Notice}");
-    var differs = new[] { "lineCount", "accent", "lyricPalette", "directorSeed", "directorAesthetic", "compositionMode", "faceDials", "faceExpression" }.Where(key => !studio.Settings.Same(key, kept.Find(key))).ToArray();
+    var differs = new[] { "lyricDisplay", "focusX", "focusY", "focusWidth", "focusNextPlace", "focusNextY", "lineCount", "accent", "lyricPalette", "directorSeed", "directorAesthetic", "compositionMode", "faceDials", "faceExpression" }.Where(key => !studio.Settings.Same(key, kept.Find(key))).ToArray();
     Step("The look and seed are kept", studio.Track is not null && differs.Length == 0, string.Join(", ", differs));
 
     var stopping = studio.ExportAsync();
@@ -156,7 +162,37 @@ async Task Check()
     Step("Everything ran in the native engine", python.Length == 0 && state.Fields("parts")?.Count > 0, string.Join(", ", python));
     await studio.ResetAsync(keepSongs: false);
     Step("A new queue starts empty", studio.Songs.Count == 0 && studio.Editable && studio.Stage == Stage.Media);
+
+    // Two songs' stems in one folder: asked about, grouped, corrected and added with what lies beside them.
+    var folder = Directory.CreateDirectory(Path.Combine(work, "Stems")).FullName;
+    foreach (var name in new[] { "One (Lead Vocals)", "One (Drums)", "One", "Two (Lead Vocals)", "Two (Strange)" }) Tone(Path.Combine(folder, name + ".wav"), name.EndsWith("Drums)") ? 110 : 220);
+    File.WriteAllText(Path.Combine(folder, "One.md"), "One written line");
+    string[]? unclear = null;
+    studio.ImportUnclear += paths => unclear = paths;
+    await studio.AddSongsAsync([folder]);
+    Step("A folder of files is asked about", unclear is [var asked] && Path.GetFullPath(asked) == folder && studio.Songs.Count == 0, string.Join(" · ", unclear ?? []));
+    var import = await studio.PlanImportAsync([folder], "batch", "stems");
+    string Role(string name) => import.Files.First(file => Path.GetFileNameWithoutExtension(file.Path) == name).Role;
+    Step("Stems are grouped into songs", !import.CanImport && import.Songs.Length == 3 && Role("One (Drums)") == "drums" && Role("One") == "master", string.Join(" · ", import.Songs.Select(song => song.Name)));
+    var strange = import.Files.First(file => file.Path.Contains("Strange")).Path;
+    import = await studio.CorrectImportAsync(import, strange, role: "other");
+    import = await studio.CorrectImportAsync(import, strange, song: "Two");
+    Step("A part can be corrected", import.CanImport && import.Songs.Length == 2 && import.Files.First(file => file.Path == strange) is { Role: "other", Song: "Two" }, string.Join(" · ", import.Problems));
+    await studio.ImportAsync(import);
+    var first = studio.Songs.FirstOrDefault();
+    Step("Songs come with their stems and lyrics", studio.Songs.Count == 2 && first!.Stems.Length == 2 && first.IsFound("lyrics") && studio.Songs[1].Notes.Length > 0, string.Join(" · ", studio.Songs.SelectMany(song => song.Notes)));
+    first?.Choose("lyrics", null);
+    Step("Found lyrics can be taken away", first is { Lyrics: null, Cleared: ["lyrics"] });
     await studio.DisposeAsync();
+}
+
+static void Tone(string path, double pitch)
+{
+    const int rate = 22050, count = rate * 2;
+    using var file = new BinaryWriter(File.Create(path));
+    file.Write("RIFF"u8); file.Write(36 + count * 2); file.Write("WAVEfmt "u8); file.Write(16); file.Write((short)1); file.Write((short)1);
+    file.Write(rate); file.Write(rate * 2); file.Write((short)2); file.Write((short)16); file.Write("data"u8); file.Write(count * 2);
+    for (var index = 0; index < count; index++) file.Write((short)(9000 * Math.Sin(index * pitch * 2 * Math.PI / rate) * (index % (rate / 2) < rate / 4 ? 1 : .1)));
 }
 
 static bool Varied(PreviewFrame frame) => frame.Pixels.Chunk(4).Select(pixel => BitConverter.ToInt32(pixel)).Distinct().Take(20).Count() == 20;

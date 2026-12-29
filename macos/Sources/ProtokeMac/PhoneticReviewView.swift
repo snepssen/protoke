@@ -820,7 +820,7 @@ struct PhoneticReviewView: View {
         }
     }
 
-    private static let installedESpeak = ["/opt/homebrew/bin/espeak-ng", "/usr/local/bin/espeak-ng"]
+    private static let installedESpeak = ["/opt/homebrew/bin/espeak-ng", "/usr/local/bin/espeak-ng", Bundle.main.bundlePath + "/Contents/Helpers/espeak-ng"]
         .first { FileManager.default.isExecutableFile(atPath: $0) }
         .map { URL(fileURLWithPath: $0) }
 }

@@ -69,6 +69,7 @@ struct StudioWindow: View {
             case .stats: StatisticsView(studio: studio)
             case .diagnostics: SupportView(studio: studio)
             case .relink: RelinkView(studio: studio)
+            case .importing: ImportView(studio: studio)
             case .face: FaceSettings(studio: studio)
             case .preview:
                 if let proof = studio.proof {
@@ -143,11 +144,11 @@ struct StudioWindow: View {
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             Menu {
-                Button("Add Audio…") {
-                    let paths = FilePicker.choose(FilePicker.audio, multiple: true)
-                    Task { await studio.addSongs(paths) }
-                }
-                Button("Add Folder or Project…") {
+                Button("Add Song / Stems…") { studio.importFiles() }
+                Button("Add Artwork…") { studio.choose(.cover) }.disabled(studio.previewSong == nil || !studio.canEditFiles)
+                Button("Add Lyrics…") { studio.choose(.lyrics) }.disabled(studio.previewSong == nil || !studio.canEditFiles)
+                Divider()
+                Button("Open Project…") {
                     if let path = FilePicker.choose(folders: true).first { Task { await studio.addFolder(path) } }
                 }
                 Divider()
@@ -156,7 +157,7 @@ struct StudioWindow: View {
             } label: {
                 Label("Add", systemImage: "plus")
             }
-            .help("Add songs, folders or a saved Protoke project")
+            .help("Add songs, stems, artwork or lyrics, or open a saved Protoke project")
             .disabled(studio.api == nil || studio.working || studio.job?.running == true)
         }
         ToolbarItem(placement: .principal) {
@@ -280,7 +281,7 @@ extension StudioModel {
     var exportTitle: String {
         exportCount == 0 ? "Skip Conflicts" : job?.status == "cancelled"
             ? "Resume \(exportCount) Unfinished"
-            : "Export \(exportCount) \(exportCount == 1 ? "Video" : "Videos")"
+            : "\(exportsAgain ? "Export Again" : "Export") \(exportCount) \(exportCount == 1 ? "Video" : "Videos")"
     }
 
     func activityText(_ job: Job) -> String {
