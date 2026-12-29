@@ -1,12 +1,6 @@
-"""The project page.
-
-The page ships the renderer's own geometry rather than redrawing the face in
-JavaScript, so most of what is worth checking is that the exported frames are
-real and that the page cannot quietly stop matching them.
-"""
+"""The project page: it matches its sources, and everything it shows exists."""
 
 from html.parser import HTMLParser
-import json
 from pathlib import Path
 import re
 import subprocess
@@ -84,44 +78,41 @@ class SiteTests(unittest.TestCase):
         self.assertIn("github.com/snepssen/protoke", self.html)
 
 
-class FaceLoopTests(unittest.TestCase):
-    """The exported frames are the only face the page has."""
+class PictureTests(unittest.TestCase):
+    """The faces, windows and clips are the app's own output, not drawings of it."""
 
     @classmethod
     def setUpClass(cls):
-        cls.source = (DOCS / "face-loop.js").read_text(encoding="utf-8")
-        payload = cls.source.split("window.FACE_LOOP =", 1)[1].rsplit(";", 1)[0]
-        cls.loop = json.loads(payload.strip())
+        cls.html = SITE.read_text(encoding="utf-8")
+        cls.script = (DOCS / "site.js").read_text(encoding="utf-8")
 
-    def test_the_frames_ship_as_a_script_not_a_fetch(self):
-        """A file:// or CSP-restricted page cannot fetch its own JSON."""
-        self.assertIn("window.FACE_LOOP", self.source)
-        self.assertNotIn("fetch(", (DOCS / "site.js").read_text(encoding="utf-8"))
+    def test_every_built_in_expression_is_shown(self):
+        import sys
 
-    def test_the_frames_load_before_the_script_that_uses_them(self):
-        html = SITE.read_text(encoding="utf-8")
-        self.assertLess(html.index("face-loop.js"), html.index("site.js"))
+        sys.path.insert(0, str(ROOT))
+        import face_presets
 
-    def test_the_loop_holds_real_geometry(self):
-        self.assertGreaterEqual(len(self.loop["frames"]), 24)
-        for frame in self.loop["frames"]:
-            self.assertEqual(len(frame["s"]), 3, "two eyes and a mouth")
-            for shape in frame["s"]:
-                self.assertEqual(len(shape) % 2, 0, "flat x,y pairs")
-                self.assertGreaterEqual(len(shape), 12)
+        shown = set(re.findall(r"img/face-([a-z]+)\.webp", self.html))
+        self.assertEqual(shown, {item["name"] for item in face_presets.catalogue() if item["builtin"]})
 
-    def test_the_eyes_actually_blink_across_the_loop(self):
-        """Without this the loop could be one still frame repeated."""
-        heights = []
-        for frame in self.loop["frames"]:
-            ys = frame["s"][0][1::2]
-            heights.append(max(ys) - min(ys))
-        self.assertGreater(max(heights) - min(heights), 1.0,
-                           "the eye never changes height, so it never blinks")
+    def test_the_page_makes_no_requests_of_its_own(self):
+        self.assertNotIn("fetch(", self.script)
 
-    def test_the_head_moves(self):
-        offsets = {tuple(frame["o"]) for frame in self.loop["frames"]}
-        self.assertGreater(len(offsets), 1, "the face never breathes")
+    def test_clips_start_silent_and_have_a_poster(self):
+        clips = re.findall(r"<video [^>]*>", self.html)
+        self.assertEqual(len(clips), 3)
+        for clip in clips:
+            self.assertIn(" muted ", clip)
+            self.assertIn(" playsinline ", clip)
+            self.assertIn("poster=", clip)
+            self.assertIn("aria-label=", clip)
+            self.assertNotIn("autoplay", clip, "site.js decides, so reduced motion is respected")
+        self.assertIn("prefers-reduced-motion: reduce", self.script)
+
+    def test_the_workspaces_show_without_scripting(self):
+        """site.js hides all but one. In the page itself nothing may be hidden."""
+        for name in ("media", "sync", "studio", "export"):
+            self.assertRegex(self.html, rf'<figure class="window" id="tour-{name}">')
 
 
 class PageStyleTests(unittest.TestCase):
@@ -131,33 +122,16 @@ class PageStyleTests(unittest.TestCase):
     def setUpClass(cls):
         cls.css = (DOCS / "style.css").read_text(encoding="utf-8")
 
-    def test_the_face_canvas_scales_instead_of_overflowing(self):
-        """The drawing buffer is 1040 wide; the column is not.
+    def test_pictures_scale_instead_of_overflowing(self):
+        for selector in (r"\.clip", r"\.window img", r"\.faces img"):
+            rule = re.search(selector + r"\s*\{([^}]*)\}", self.css)
+            self.assertIsNotNone(rule, selector)
+            body = rule.group(1).replace(" ", "")
+            self.assertIn("width:100%", body)
+            self.assertIn("height:auto", body)
 
-        Without width:100% the canvas lays out at its buffer size and pushes
-        itself out of a centred container — which is exactly how it shipped
-        off-centre the first time.
-        """
-        rule = re.search(r"#faceCanvas\s*\{([^}]*)\}", self.css)
-        self.assertIsNotNone(rule, "no #faceCanvas rule")
-        body = rule.group(1).replace(" ", "")
-        self.assertIn("width:100%", body)
-        self.assertIn("height:auto", body)
-        self.assertIn("max-width:", body)
-
-    def test_the_face_keeps_its_real_colour_in_every_theme(self):
-        """The stage stands in for black video output, not for the page.
-
-        Painting the canvas with --signal followed the visitor's OS theme and
-        dropped the face to 3.15:1 against the near-black stage on a light
-        desktop — dim, and a lie about what the renderer produces.
-        """
-        script = (DOCS / "site.js").read_text(encoding="utf-8")
-        self.assertIn("--face", script)
-        self.assertNotIn("getPropertyValue('--signal')", script)
-
-        # --face must be defined once, outside any theme block, so no
-        # prefers-color-scheme or [data-theme] rule can override it.
+    def test_the_face_colour_is_the_same_in_every_theme(self):
+        """Buttons take the face's yellow with dark text on both grounds."""
         outside = re.split(r"@media|:root\[data-theme", self.css)[0]
         self.assertIn("--face:", outside)
         self.assertEqual(self.css.count("--face:"), 1)
@@ -169,12 +143,15 @@ class PageStyleTests(unittest.TestCase):
 
 
 class PublishedMediaTests(unittest.TestCase):
-    """The demo clip is allowed on purpose, and only just."""
+    """The clips are allowed on purpose, and only just."""
 
-    def test_the_clip_is_published_and_small(self):
-        clip = DOCS / "protoke-demo.mp4"
-        self.assertTrue(clip.is_file())
-        self.assertLess(clip.stat().st_size, 5 * 1024 * 1024)
+    CLIPS = ("demo.mp4", "demo-relay.mp4", "demo-artwork.mp4")
+
+    def test_the_clips_are_published_and_small(self):
+        for name in self.CLIPS:
+            clip = DOCS / name
+            self.assertTrue(clip.is_file(), name)
+            self.assertLess(clip.stat().st_size, 5 * 1024 * 1024, name)
 
     def test_the_clip_is_not_quietly_gitignored(self):
         """Present locally but ignored by git means a 404 on the live site.
@@ -187,11 +164,9 @@ class PublishedMediaTests(unittest.TestCase):
 
         if not shutil.which("git") or not (ROOT / ".git").exists():
             self.skipTest("not a git checkout")
-        result = subprocess.run(
-            ["git", "check-ignore", "-q", "docs/protoke-demo.mp4"],
-            cwd=ROOT, capture_output=True)
-        self.assertEqual(result.returncode, 1,
-                         "the published clip is gitignored and will not deploy")
+        for name in self.CLIPS:
+            result = subprocess.run(["git", "check-ignore", "-q", f"docs/{name}"], cwd=ROOT, capture_output=True)
+            self.assertEqual(result.returncode, 1, f"{name} is gitignored and will not deploy")
 
     def test_the_release_check_still_rejects_stray_media(self):
         """The exception must not have become a blanket permission."""
@@ -204,7 +179,7 @@ class PublishedMediaTests(unittest.TestCase):
         self.assertNotIn(".wav", check_release.PUBLISHED_MEDIA_SUFFIXES)
         self.assertNotIn(".onnx", check_release.PUBLISHED_MEDIA_SUFFIXES)
         self.assertFalse(check_release.published_media(ROOT / "stray.mp4"))
-        self.assertTrue(check_release.published_media(DOCS / "protoke-demo.mp4"))
+        self.assertTrue(check_release.published_media(DOCS / "demo.mp4"))
 
 
 if __name__ == "__main__":

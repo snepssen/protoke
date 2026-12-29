@@ -12,7 +12,7 @@ The studios for macOS (SwiftUI), Linux (GTK) and Windows (WPF) share one native
 engine and need no Python. A browser studio and a command-line renderer, written
 in Python, run on all three as well.
 
-![Protoke's studio with a glowing face between frequency bars and a lyric line in the preview, and the Auto Director controls and effects beside it](docs/img/studio-direction.png)
+![Protoke on a Mac. A glowing yellow face sings over coloured ribbons in the preview, with the Auto Director controls and a switch for each effect beside it](docs/img/mac-effects.webp)
 
 | Studio | Status |
 | --- | --- |
@@ -23,7 +23,7 @@ in Python, run on all three as well.
 [What works where](research/e35/PARITY.md) · [Stems and music analysis](docs/stems-and-music.md) ·
 [Rendering on Mac](docs/native-rendering.md) · [Rendering on Windows and Linux](docs/portable-rendering.md)
 
-[Explore the studio workflow and screenshots](https://snepssen.github.io/protoke/#app).
+[See it sing, and take the tour](https://snepssen.github.io/protoke/).
 
 ## Install
 
@@ -515,7 +515,7 @@ the music changes.
 Profiles set the manner, from **Precision Karaoke**, which hardly moves, to
 **Party Hard**. Quiet parts stay calm and drops open up.
 
-![The same moment of a song in both looks: long glowing ribbons in Silk, tall frequency bars on both sides of the face in Relay](docs/img/director-looks.jpg)
+![An LED face between tall frequency bars, the Relay look, with the character controls beside it](docs/img/mac-character.webp)
 
 Everything about it is in **Studio › Effects**. Each effect has its own switch, and opens
 to show its strength. **Bars** also sets how high, where and how far they reach, and what
@@ -531,7 +531,7 @@ earlier keep their arrangement until you press **Regenerate**.
 lines with the sung word highlighted. **Fixed Focus** keeps the sung word in one
 place, so the eyes can rest there: each word replaces the last at the same spot.
 
-![Fixed Focus in the studio: the sung word stands in its own box, with the next three words smaller to its right](docs/img/studio-focus.png)
+![Fixed Focus in the studio: the sung word stands in its own box, with the next three words smaller to its right](docs/img/mac-focus.webp)
 
 - **Two boxes on one line.** The sung text has a box of its own, and the upcoming
   text starts after it. Neither moves when words are longer or shorter. The longest

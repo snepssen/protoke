@@ -11,7 +11,7 @@ import app  # noqa: E402
 
 class WithoutNumPyTests(unittest.TestCase):
     def test_artwork_stays_still(self):
-        job, cover = {"log": []}, str(ROOT / "docs/img/studio-media.png")
+        job, cover = {"log": []}, str(ROOT / "docs/preview.png")
         prepared = {"folder": "somewhere", "audio": "song.wav", "cover": cover}
         settings = {"compositionMode": "artwork", "director": False, "format": "landscape"}
         with mock.patch.object(app.artwork, "analyse", side_effect=ModuleNotFoundError("No module named 'numpy'")), \
