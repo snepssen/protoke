@@ -62,3 +62,19 @@ public func writeAtomically(_ data: Data, toPath path: String) throws {
 }
 
 public func writeAtomically(_ data: Data, to url: URL) throws { try writeAtomically(data, toPath: url.path) }
+
+/// Publishes a complete new file, or fails when there is one already. Foundation's own link is no hard link on Windows:
+/// it points at the temporary file, and at nothing once that is gone.
+public func writeNew(_ data: Data, to url: URL) throws {
+    let path = url.path, temporary = TrackDiscovery.join((path as NSString).deletingLastPathComponent, ".\(UUID().uuidString).tmp")
+    defer { _ = protoke_remove(temporary) }
+    let handle = try ExactFiles.create(temporary, new: true)
+    do { try handle.write(contentsOf: data) } catch { try? handle.close(); throw error }
+    try handle.close()
+    let code = protoke_link(temporary, path)
+    guard code != 0 else { return }
+    // Some drives have no hard links. A name that is still free can then be moved to.
+    var there = ProtokeFile()
+    guard code != EEXIST, protoke_file(path, 0, &there) == ENOENT else { throw ExactFiles.failure(path, EEXIST) }
+    try ExactFiles.move(temporary, path)
+}

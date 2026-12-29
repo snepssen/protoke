@@ -294,6 +294,15 @@ jobs:
           python scripts/ci_check.py gui --exe "$app/Contents/MacOS/ProtokeMac"
           # Nothing in the Mac app may need Python.
           test -z "$(find "$app" -name '*.py' -o -name Backend)"
+      # As for a user called Łukasz: program, library, model and song in a folder outside the computer's own alphabet.
+      - name: Phonemes from a folder with other letters
+        if: runner.os == 'Windows' && inputs.comprehensive
+        shell: bash
+        timeout-minutes: 10
+        run: |
+          python -m zipfile -e "$RUNNER_TEMP"/protoke-assets/Protoke-*-windows-x64.zip "$RUNNER_TEMP/protoke-odd-zip"
+          app="$(dirname "$(find "$RUNNER_TEMP/protoke-odd-zip" -name protokealign.exe)")"
+          python scripts/odd_paths_check.py "$app" "$app/../lib/onnxruntime.dll" --work "$RUNNER_TEMP/protoke-odd"
       - name: Packaged Windows startup
         if: runner.os == 'Windows' && inputs.comprehensive
         run: |

@@ -1,4 +1,0 @@
-module COnnxRuntime {
-    header "protoke_ort.h"
-    export *
-}

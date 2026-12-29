@@ -1,6 +1,7 @@
 import Foundation
 import ProtokeAcoustics
 import ProtokePhonetics
+import ProtokeProject
 
 @main
 struct ProtokeAlign {
@@ -294,11 +295,7 @@ struct ProtokeAlign {
         var data = try encoder.encode(value)
         data.append(10)
         if let output {
-            // Publish a complete file and fail if the destination already exists.
-            let temp = output.deletingLastPathComponent().appendingPathComponent(".protoke-\(UUID().uuidString).tmp")
-            defer { try? FileManager.default.removeItem(at: temp) }
-            try data.write(to: temp, options: .withoutOverwriting)
-            try FileManager.default.linkItem(at: temp, to: output)
+            try writeNew(data, to: output)
         } else {
             try FileHandle.standardOutput.write(contentsOf: data)
         }

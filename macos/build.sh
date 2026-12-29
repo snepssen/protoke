@@ -56,7 +56,7 @@ if [[ -n "${PROTOKE_ONNX_LIBRARY:-}" ]]; then
     mkdir -p "$contents/Frameworks" "$contents/Resources/Licenses"
     cp "$PROTOKE_ONNX_LIBRARY" "$contents/Frameworks/libonnxruntime.dylib"
     chmod 755 "$contents/Frameworks/libonnxruntime.dylib"
-    cp "$native/Sources/COnnxRuntime/LICENSE" "$contents/Resources/Licenses/ONNX-Runtime-LICENSE.txt"
+    cp "$native/Sources/ProtokeOnnx/ONNX-Runtime-LICENSE.txt" "$contents/Resources/Licenses/ONNX-Runtime-LICENSE.txt"
     codesign --force --sign - "$contents/Frameworks/libonnxruntime.dylib"
 fi
 # FFmpeg, FFprobe, libass and eSpeak NG from scripts/media_tools.py. Without them the app uses Homebrew's.

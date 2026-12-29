@@ -25,6 +25,20 @@ final class PathsTests: XCTestCase {
         XCTAssertEqual(ProjectManifest.purePath("//a/b/", windows: false), "//a/b")
     }
 
+    /// A result has to be a file of its own once the temporary one is gone, and never replaces another.
+    func testANewFileStaysAndReplacesNothing() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Łukasz żółć \(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("résultat 音.json")
+        try writeNew(Data("one".utf8), to: file)
+        XCTAssertEqual(try Data(contentsOf: file), Data("one".utf8))
+        XCTAssertThrowsError(try writeNew(Data("two".utf8), to: file))
+        XCTAssertEqual(try Data(contentsOf: file), Data("one".utf8))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path).count, 1)
+        XCTAssertThrowsError(try writeNew(Data(), to: folder.appendingPathComponent("nowhere/a.json")))
+    }
+
     func testInside() {
         XCTAssertTrue(Paths.isInside("C:/Songs/A/b.wav", "c:/songs", windows: true))
         XCTAssertFalse(Paths.isInside("C:/Songs2/b.wav", "C:/Songs", windows: true))

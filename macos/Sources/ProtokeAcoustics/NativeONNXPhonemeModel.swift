@@ -1,13 +1,14 @@
 import Foundation
+import PhonemeRecognition
 import ProtokeOnnx
 import ProtokePhonetics
 
-/// Local CPU inference for the pinned IPA model, on the runtime the app bundles.
+/// acoustic-core's phoneme recogniser on the runtime the app bundles, with checksums and saved answers.
 public struct NativeONNXPhonemeModel: AcousticInference {
     public enum Graph: String, Sendable { case optimized, reference }
-    public static let modelSHA256 = "3d1479b5c70836645a4310902479f7f7e8bbc8c16c58745d918804f4f6f9d120"
-    public static let vocabularySHA256 = "d732ab2456c0c017930001dc9af0b41b3b93d25b2eb9740bf9d925508d7d87d0"
-    public static let revision = "0c57084ff1713c6ab2edd62ff710176c705f2a27"
+    public static let modelSHA256 = PhonemeRecogniser.modelSHA256
+    public static let vocabularySHA256 = PhonemeRecogniser.vocabularySHA256
+    public static let revision = PhonemeRecogniser.revision
 
     public static var isAvailable: Bool { MusicLyricsModel.isAvailable }
 
@@ -35,37 +36,18 @@ public struct NativeONNXPhonemeModel: AcousticInference {
               try CoreMLPhonemeModel.fileDigest(vocabulary) == Self.vocabularySHA256 else {
             throw PhoneticError.invalid("Select the pinned IPA ONNX model and its matching vocabulary JSON.")
         }
-        // Swift dictionaries collapse canonical equivalents. Extract the pinned
-        // JSON object's entries first so both original class indices survive.
-        let contents = try String(contentsOf: vocabulary, encoding: .utf8)
-        let entries = contents.matches(of: /("(?:[^"\\]|\\.)*")\s*:\s*(\d+)/)
-        let ordered = try entries.map { entry in
-            (key: try JSONDecoder().decode(String.self, from: Data(entry.1.utf8)), value: Int(entry.2) ?? -1)
-        }.sorted { $0.value < $1.value }
-        guard ordered.map(\.value) == Array(0..<392), ordered.first?.key == "<pad>" else {
-            throw PhoneticError.invalid("The IPA vocabulary labels do not match the model.")
-        }
+        let labels = try PhonemeRecogniser.labels(vocabulary), plan = PhonemeRecogniser.plan(labels)
         let manifest = CoreMLPhonemeManifest(version: 1,
             model: AcousticModelIdentity(id: "wav2vec2-lv-60-espeak-cv-ft-int8", revision: Self.revision,
                                          license: "Apache-2.0", tokenKind: .phoneme, languages: []),
-            modelSHA256: Self.modelSHA256, input: "input_values", output: "logits", sampleRate: 16_000,
-            windowSamples: 256_000, contextSamples: 32_000, firstBinSample: 40, hop: 320,
-            normalize: true, labels: ordered.map(\.key), blankIndex: 0)
+            modelSHA256: Self.modelSHA256, input: PhonemeRecogniser.input, output: PhonemeRecogniser.output, sampleRate: plan.sampleRate,
+            windowSamples: plan.windowSamples, contextSamples: plan.contextSamples, firstBinSample: plan.firstBinSample, hop: plan.hop,
+            normalize: plan.normalize, labels: labels, blankIndex: 0)
         let runtime = try MusicLyricsModel.openRuntime(), version = runtime.version
         let backend = graph == .optimized ? "onnx-cpu-\(version)" : "onnx-cpu-\(version)-reference"
         return try AcousticWindowRunner(modelURL: modelURL, manifest: manifest, backend: backend, cache: cache)
             .run(audio, progress: progress) {
-                let session = try OnnxSession(runtime, model: modelURL, threads: 4, optimised: graph == .optimized)
-                return { pcm in
-                    let output = try session.run([(manifest.input, Tensor(runtime, pcm, shape: [1, pcm.count]))],
-                                                 outputs: [manifest.output])[0]
-                    guard output.shape.count == 3, output.shape[0] == 1,
-                          output.shape[1] > 0, output.shape[1] <= manifest.windowSamples / manifest.hop + 1,
-                          output.shape[2] == manifest.labels.count else {
-                        throw PhoneticError.invalid("The ONNX logits must have shape [1, frames, labels].")
-                    }
-                    return try output.withElements(Float.self) { Array($0) }
-                }
+                try PhonemeRecogniser(runtime, model: modelURL, vocabulary: vocabulary, optimised: graph == .optimized).predict
             }
     }
 }
