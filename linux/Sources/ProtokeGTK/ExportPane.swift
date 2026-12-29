@@ -20,17 +20,19 @@ extension LinuxStudio {
                 self?.refreshPreview()
             }),
             note(hardware ?? gpuCapabilities["problem"]?.text ?? "No native renderer was found. Videos export through Compatibility."),
-        ], footer: "Native GPU renders what the preview shows. Compatibility uses FFmpeg and the flat face; frame warps and Extreme Strobe need it."))
+        ], footer: "Native GPU renders exactly what the preview shows, with every effect. Compatibility is slower: it uses FFmpeg, without the director and with the flat face."))
 
         let folder = pathRow("Folder", settings["outputDir"]?.text, folders: true, empty: "Beside each song") { [weak self] in
             self?.settings["outputDir"] = $0.map(JSONValue.string)
+            onGTK { self?.refresh() }
         }
-        sensitive(folder, editable)
-        append(pane, section("Destination", [folder], footer: "Existing files are never overwritten without a choice in the queue."))
+        sensitive(folder, !running)
+        let place = exportIndices.first.flatMap(outputPath).map { [note($0)] } ?? []
+        append(pane, section("Destination", [folder] + place, footer: "Existing files are never overwritten without a choice in the queue."))
 
         var actions: [Widget] = []
         if job != nil {
-            if exportIndices.isEmpty { actions.append(button("Start a New Queue") { [weak self] in self?.reset(keepSongs: false) }) }
+            if exportIndices.isEmpty || exportsAgain { actions.append(button("Start a New Queue") { [weak self] in self?.reset(keepSongs: false) }) }
             if hasConflicts { actions.append(note("Choose what to do with existing files in the queue.", warning: true)) }
         } else {
             actions.append(note("Prepare the queue in Media first."))

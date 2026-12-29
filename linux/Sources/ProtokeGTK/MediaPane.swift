@@ -134,7 +134,7 @@ extension LinuxStudio {
         ] + (tempo > 0 ? [field("Tempo (BPM)", beats)] : []) + [
             flag("Keep the isolated vocal beside the song", "keepVocalStem"), flag("Reuse existing word-timed transcripts", "reuseJson"),
         ]))
-        if settings["automationPreset"]?.text ?? "off" != "off" {
+        if WorkspaceRules.canSkipLyrics(settings) {
             analysis.append(button("Prepare Without Recognising Lyrics", enabled: canPrepare) { [weak self] in self?.prepare(recognise: false) })
         }
         let work = section("Analysis", analysis, footer: "Prepare recognises and aligns lyrics, then analyses music, stems and artwork.")

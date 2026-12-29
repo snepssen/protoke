@@ -16,7 +16,10 @@ public enum ProjectWriter {
     static let visualSettings = ["automationPreset", "automationIntensity", "automationRoutes", "acousticQuality", "stemMode",
                                  "lyricFree", "director", "directorIntensity", "directorCreativity", "directorAesthetic",
                                  "directorSeed", "directorReducedMotion", "directorGeneration", "directorProfile", "directorPitch",
-                                 "directorArtwork", "directorReducedFlashing", "directorLocks"]
+                                 "directorArtwork", "directorReducedFlashing", "directorLocks",
+                                 "directorLook", "directorDance", "directorSubjects", "directorBankLeft", "directorBankRight",
+                                 "directorBarHeight", "directorBarBaseline", "directorBarReach",
+                                 "directorMotion", "directorAbsurdity", "directorEffects"]
 
     // MARK: Create
 

@@ -23,6 +23,18 @@ struct Performance: Decodable {
     }
     struct Scene: Decodable { let start, movement, gaze, light: Double }
     struct Tempo: Decodable { let bpm, phase, confidence: Double }
+    /// The director's choreography for the head, from the song's score. Its way across the picture is drawn elsewhere.
+    struct Dance: Decodable {
+        let rate: Double, roll, turn, lift: Packed
+        /// Degrees of yaw, pitch and roll. The face turns a little towards where it comes from, as the accepted looks do.
+        func at(_ time: Double) -> (yaw: Double, pitch: Double, roll: Double) {
+            let last = roll.values.count - 1
+            guard last > 0, turn.values.count > last, lift.values.count > last else { return (0, 0, 0) }
+            let place = min(Double(last), max(0, time * rate)), i = min(last - 1, Int(place)), part = place - Double(i)
+            func value(_ values: [Double]) -> Double { values[i] + (values[i + 1] - values[i]) * part }
+            return (-value(turn.values) * 104, value(lift.values) * 150, value(roll.values) * 180 / .pi)
+        }
+    }
 
     let duration, sampleRate: Double
     let words: [Word]
@@ -35,6 +47,7 @@ struct Performance: Decodable {
     let projection: Projection?
     let scenes: [Scene]?
     let cues: Cues
+    let dance: Dance?
 
     static let fps = 48
 
@@ -203,6 +216,9 @@ struct Performance: Decodable {
             var gazeX = 2.9 * glancing * (0.69 * sin(slow * 0.58 + glance) - 0.30 * yaw)
             let gazeY = 1.9 * glancing * (0.60 * cos(slow * 0.67) + 0.25 * pitchSmooth)
             if let scene { gazeX = gazeX + scene.gaze * glancing }
+            // The eyes lead the head a little.
+            let step = dance?.at(time)
+            if let step { gazeX = gazeX - 0.16 * step.yaw * glancing }
             let pulse = pulsing ? 0.009 * exp(-(time - lastPulse) / 0.1) : 0
             let low = c.brightnessMin, high = c.brightnessMax
             let amount = c.glow * (c.reduceFlashing ? 0.48 : 0.87) * (scene?.light ?? 1)
@@ -212,9 +228,9 @@ struct Performance: Decodable {
             out.append(clamp((1 - squint - asymmetry) * blink, 0, 1.14))
             out.append(gazeX)
             out.append(gazeY)
-            out.append(clamp(23 * yaw, -28, 28))
-            out.append(clamp(16 * lean + 2.6 * nod * travel, -19, 19))
-            out.append(clamp(5 * roll, -7, 7))
+            out.append(clamp(23 * yaw, -28, 28) + (step?.yaw ?? 0))
+            out.append(clamp(16 * lean + 2.6 * nod * travel, -19, 19) + (step?.pitch ?? 0))
+            out.append(clamp(5 * roll, -7, 7) + (step?.roll ?? 0))
             out.append(0.034 * travel * sin(slow))
             out.append(0.019 * travel * sin(2 * slow) + 0.012 * nod * travel + pulse * travel)
             out.append(clamp(low + (high - low) * (0.26 + amount * (light + accent * 0.36)), low, high))

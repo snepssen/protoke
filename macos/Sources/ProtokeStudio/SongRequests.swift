@@ -20,6 +20,7 @@ public enum SongRequests {
             return true
         }
         if request["do"]?.string == "motion" { return try motion(request) }
+        if request["do"]?.string == "score" { return try ScoreRequests.answer(request, context, raw: raw) }
         if request["do"]?.string == "words" {
             return .list((request["cases"]?.listValue ?? []).map { item in
                 do { return try words(item) } catch { return .dict(PyDict([("error", .str(error.localizedDescription))])) }
@@ -49,7 +50,7 @@ public enum SongRequests {
                     try FileManager.default.createDirectory(atPath: place, withIntermediateDirectories: true)
                     song.settings = settings
                     let made = try composer.compose(into: place, surface: look["surface"]?.truthy ?? true)
-                    return .dict(PyDict([("recipe", .dict(made.recipe)), ("key", composer.direction?["key"] ?? .none), ("seconds", .float(Date().timeIntervalSince(start)))]))
+                    return .dict(PyDict([("recipe", .dict(made.recipe)), ("key", composer.direction?["key"] ?? .none), ("plan", composer.direction?["plan"] ?? .none), ("seconds", .float(Date().timeIntervalSince(start)))]))
                 } catch { return .dict(PyDict([("error", .str(error.localizedDescription))])) }
             })
         case "look":

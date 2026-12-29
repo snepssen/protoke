@@ -8,7 +8,7 @@ import ProtokeProject
 /// whose saved preparation no longer answers for it is prepared, which keeps saved timing.
 /// Only what a look needs of the music and was never measured is measured now.
 enum SongOpener {
-    static let automationKeys = ["automationPreset", "automationIntensity", "automationRoutes", "acousticQuality", "stemMode", "lyricFree"] + Look.director
+    static let automationKeys = ["automationPreset", "automationIntensity", "automationRoutes", "acousticQuality", "stemMode", "lyricFree"] + Look.director + Look.performance.map(\.key)
     static let appearanceKeys = ["compositionMode", "artworkFraming", "compositionSide", "compositionFace", "lineCount", "facePlacement", "faceScale"] + Look.visor
     /// What decides the measurements preparation makes.
     static let analysisKeys = ["lyricFree", "stemMode", "acousticQuality"]

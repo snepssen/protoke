@@ -64,7 +64,7 @@ public sealed record ImportGroup(string Name, string[] Notes);
 public sealed record ImportFile(string Path, string Song, string Role, bool IsFound, double? Seconds);
 public sealed record StudioJobId(string JobId);
 public sealed record WindowRules(string[] Redraw, string[] Redirect, string[] Director, string[] Song, string[] Palettes,
-                                 Dictionary<string, string> Status, string[] FellShort, string[][] StemRoles)
+                                 Dictionary<string, string> Status, string[] FellShort, string[][] StemRoles, DirectorEffect[] Effects)
 {
     public string StemRole(string id) => StemRoles.FirstOrDefault(role => role[0] == id)?[1] ?? id;
 }
@@ -104,7 +104,7 @@ public sealed record LyricCheck(int? Written, int? Placed, int? HeardDifferently
         }
     }
 }
-public sealed record AcousticSource(string Id, string Origin);
+public sealed record AcousticSource(string Id, string Role, string Origin);
 public sealed record AnalysisStage(string Stage, string Title, string Status, string? Detail, int? Words, int? WordsWithSounds, int? Events);
 public sealed record AcousticPilot(string Status, string? Mode);
 

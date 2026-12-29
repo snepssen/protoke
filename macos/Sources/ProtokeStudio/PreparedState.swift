@@ -286,7 +286,9 @@ public final class PreparedState {
         "keepVocalStem", "faceExpression", "reuseJson", "outputDir", "lyricsFile", "format", "karaokePresentation",
         "renderer", "automationPreset", "automationIntensity", "automationRoutes", "acousticQuality", "stemMode", "lyricFree",
         "director", "directorIntensity", "directorCreativity", "directorAesthetic", "directorSeed", "directorReducedMotion", "directorGeneration",
-        "directorProfile", "directorPitch", "directorArtwork", "directorReducedFlashing", "directorLocks", "faceVisor", "visorPerformance",
+        "directorProfile", "directorPitch", "directorArtwork", "directorReducedFlashing", "directorLocks",
+        "directorLook", "directorDance", "directorSubjects", "directorBankLeft", "directorBankRight", "directorBarHeight", "directorBarBaseline", "directorBarReach",
+        "directorMotion", "directorAbsurdity", "directorEffects", "faceVisor", "visorPerformance",
         "visorSeed", "visorControls", "compositionMode", "artworkFraming", "compositionSide", "compositionFace",
     ]
 

@@ -8,8 +8,15 @@ public enum WorkspaceRules {
     /// How lyrics are presented: as lines, or one unit at a time at a fixed place.
     public static let focusKeys = ["lyricDisplay", "focusX", "focusY", "focusAlign", "focusWidth", "focusSize", "focusAhead", "focusCount", "focusFlow", "focusNextPlace",
                                    "focusNextX", "focusNextY", "focusNextSize", "focusSpacing", "focusOpacity", "focusLinger"]
+    /// Choices of a performance (director generation "e58"): its look, the dance, how subjects of an artwork move, and what each bank of bars listens to.
+    public static let performanceKeys = ["directorLook", "directorDance", "directorSubjects", "directorBankLeft", "directorBankRight"]
+    /// How the bars stand. Fractions of the picture's height.
+    public static let barKeys = ["directorBarHeight", "directorBarBaseline", "directorBarReach"]
+    public static let barStandard: StudioSettings = ["directorBarHeight": .number(0.48), "directorBarBaseline": .number(0.661), "directorBarReach": .number(0.351)]
+    /// Which of the director's effects are drawn and how strongly, how absurd they get, *Motion & light* beside the director, and the strobe.
+    public static let effectKeys = ["directorMotion", "directorAbsurdity", "directorEffects", "extremeMode"]
     /// Mirrors `LIVE_LOOK_KEYS` in app.py: redrawn without a new plan.
-    public static let liveLookKeys = focusKeys + ["font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount",
+    public static let liveLookKeys = barKeys + effectKeys + focusKeys + ["font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount",
                                       "accent", "active", "inactive", "activeColors", "lyricPalette", "effectColors",
                                       "waveform", "motionControls", "partyEffect", "faceStyle", "faceColumns", "faceColor",
                                       "faceGlow", "faceMotion", "faceBlink", "faceDials", "faceExpression", "faceSound",
@@ -20,11 +27,11 @@ public enum WorkspaceRules {
     public static let directionKeys = ["compositionMode", "artworkFraming", "compositionSide", "compositionFace",
                                        "director", "directorIntensity", "directorCreativity", "directorAesthetic",
                                        "directorReducedMotion", "directorReducedFlashing", "directorPitch", "directorArtwork",
-                                       "directorProfile", "directorLocks"]
+                                       "directorProfile", "directorLocks"] + performanceKeys
     /// The Auto Director's state, as `api/studio/director` takes and returns it.
     public static let directorKeys = ["director", "directorIntensity", "directorCreativity", "directorAesthetic",
                                       "directorReducedMotion", "directorSeed", "directorGeneration", "directorProfile",
-                                      "directorPitch", "directorArtwork", "directorReducedFlashing", "directorLocks"]
+                                      "directorPitch", "directorArtwork", "directorReducedFlashing", "directorLocks"] + performanceKeys
     public static let compositionKeys = ["compositionMode", "artworkFraming", "compositionSide", "compositionFace",
                                          "lineCount", "facePlacement", "faceScale"]
     /// Everything one song keeps for itself.
@@ -39,14 +46,31 @@ public enum WorkspaceRules {
     /// What the inspector says about the song's arrangement while nothing else is to be said.
     public static func arrangementNote(_ settings: StudioSettings, isPrepared: Bool) -> String {
         guard isPrepared else { return "The arrangement is made when the song is prepared." }
-        return settings["directorGeneration"]?.text == "e27" ? "This song keeps the arrangement it was saved with. Regenerate it for more movement and light."
+        return keepsOlderArrangement(settings) ? "This song keeps the arrangement it was saved with. Regenerate it, or choose a performance, for the new one."
             : "The arrangement stays with the song until you regenerate it."
+    }
+
+    /// Whether the scenes come from an earlier director. Nothing changes them until somebody asks for others.
+    public static func keepsOlderArrangement(_ settings: StudioSettings) -> Bool { ["e54", "e27"].contains(settings["directorGeneration"]?.text) }
+
+    /// Which part of the performance the inspector offers: strips and bars stand behind a character, lamps and sky belong to an artwork.
+    public static func showsArtworkPerformance(_ settings: StudioSettings, hasArtwork: Bool) -> Bool {
+        switch settings["compositionMode"]?.text ?? "auto" {
+        case "protogen", "legacy": false
+        default: hasArtwork
+        }
+    }
+
+    /// What a bank of bars can listen to: the whole song, all instruments together, or one stem.
+    public static func bankChoices(_ stems: [(id: String, role: String)]) -> [(id: String, title: String)] {
+        let own = stems.filter { !["master", "vocals", "backing-vocals"].contains($0.role) }
+        return [("master", "Whole song")] + (own.count > 1 ? [("instruments", "All instruments")] : []) + own.map { ($0.id, $0.id.replacingOccurrences(of: "-", with: " ").capitalized) }
     }
 
     public static func applyDirectorProfile(_ name: String, to settings: inout StudioSettings) {
         guard let axes = directorProfiles[name] else { return }
         settings["directorProfile"] = .string(name)
-        settings["directorGeneration"] = .string(settings["compositionMode"]?.text == "legacy" ? "e26" : "e54")
+        settings["directorGeneration"] = .string(settings["compositionMode"]?.text == "legacy" ? "e26" : "e58")
         for (axis, value) in zip(["directorIntensity", "directorCreativity", "directorAesthetic"], axes) { settings[axis] = .string(value) }
         settings["directorPitch"] = .string(name == "precision" ? "off" : "subtle")
         settings["directorArtwork"] = .string(name == "precision" ? "static" : "depth")
@@ -55,7 +79,7 @@ public enum WorkspaceRules {
     /// Preparation inputs (the preparation set in tests/test_workspace_e28.py,
     /// without the export-only format, destination and renderer).
     public static let analysisKeys = ["engine", "mwCmd", "separateVocals", "separationQuality", "keepVocalStem",
-                                      "stemMode", "acousticQuality", "bpm", "lyricsFile", "reuseJson", "extremeMode"]
+                                      "stemMode", "acousticQuality", "bpm", "lyricsFile", "reuseJson"]
     /// Window and inspector state. Stored per user, never in a project or a render.
     public static let interfacePreferenceKeys = ["studioInspectorTab", "timelineSpan", "appearance"]
 

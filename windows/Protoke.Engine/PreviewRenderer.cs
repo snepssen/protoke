@@ -29,14 +29,9 @@ public sealed class PreviewRenderer : IDisposable
         frames = new BufferedStream(process.StandardOutput.BaseStream, 64 * 1024);
     }
 
-    public async Task<PreviewFrame> RenderAsync(long id, long time, int width, int height, double intensity, JsonElement? patch)
+    public async Task<PreviewFrame> RenderAsync(long id, long time, int width, int height, double intensity)
     {
         using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        if (patch is { } change)
-        {
-            var reply = await AskAsync(new { op = "patch", id, patch = change }, patience.Token);
-            if (!reply.Is("patched")) throw new IOException("The renderer declined the modulation update.");
-        }
         var header = await AskAsync(new { op = "frame", id, time, size = new[] { width, height }, intensity }, patience.Token);
         var pixels = new byte[width * height * 4];
         if (header.Number("id") != id || header.Number("width") != width || header.Number("height") != height || header.Number("bytes") != pixels.Length)

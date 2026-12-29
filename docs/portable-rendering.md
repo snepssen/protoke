@@ -29,9 +29,24 @@ Move the preparation and information APIs to an eventual native service incremen
 
 The application negotiates a device and then opens a portable recipe. The offscreen tool exposes `--list-devices` and `--probe-json`. Reports distinguish device initialisation, ASS coverage, offscreen and interactive presentation, live patches, software adapters, frame transport and direct encoding. File-safe settings stay on the original project timeline. DX12 and Vulkan adapters have session-local numeric IDs. Set `PROTOKE_GPU_ADAPTER` to an ID from the device list. The service uses a fresh process for an export or rendered proof. Live Preview retains a compositor process across frame requests. Device loss and malformed assets produce an error, and Automatic can select Compatibility for a representable look. A musical look receives the specific error when Compatibility would drop part of it.
 
-The compositor accepts a prepared path for PNG/JPEG artwork and ASS coverage tracks. Project-relative paths resolve from the recipe directory. Prepared temporary recipes may also use absolute paths. Only ordered image, visor, text, waveform, solid and particle layers are implemented. Blending is ordinary source alpha. Video, custom blend and mask fields yield explicit capability errors. Preserve the existing FFmpeg path for frame warps, VHS, Shuffle that selects those warps, and Extreme Strobe. Video/mask layers will require timed source decoding, resource lifetime and compositing semantics before they can become portable.
+The compositor accepts a prepared path for PNG/JPEG artwork and ASS coverage tracks. Project-relative paths resolve from the recipe directory. Prepared temporary recipes may also use absolute paths. Only ordered image, visor, text, waveform, solid and particle layers are implemented. Blending is ordinary source alpha. Video, custom blend and mask fields yield explicit capability errors. Frame motion, VHS and Extreme Strobe are the `motion` effect of a stage. Video/mask layers will require timed source decoding, resource lifetime and compositing semantics before they can become portable.
 
 For the desktop app the frame consumer reads BGRA from a pipe with backpressure. A portable renderer keeps one readback buffer and one target, waits for completion before reusing them and bounds artwork/atlas allocation to 256 MiB and drawing to 16,384 instances per frame. The service starts and stops the compositor and encoder together and publishes only a completed staged output. The FFmpeg hardware adapter must produce and decode a trial file at the requested dimensions and rate. A hardware failure during initialisation selects software. A failure during a longer export requests an explicit retry. Native Metal export retains its direct IOSurface path and can retry the same Metal composition with FFmpeg software H.264. The raw pipe has an application-level readback even with a hardware encoder downstream.
+
+## Renderer contract v2: a stage
+
+A recipe with a `stage` has version 2, so a renderer that does not know it refuses instead of leaving it out. Everything else is as in version 1.
+
+- `score` names a `protoke.performance/1` file: `rate`, `count`, `seed`, `tracks`, `events` and base64 `data`. A track with `low` and `high` holds 16-bit steps between them, one without holds 32-bit floats, both little-endian from byte `at`. Values lie on a straight line between two samples. Events are `[seconds, strength, kind, number]` in order of time; an effect sees the latest 24.
+- `effects` is the chain: `effect`, constant `values`, `tracks` of the score for values that move, and `events`. An effect whose `gain` is 0 is skipped. `scale` holds factors for some of its values, and `score` a score of its own.
+- `colours` is 24 linear RGB values. `moods` are further sets and `mood` the track that moves between them.
+- `art`, `regions` and `matte` are opaque pictures: the artwork at the size of the frame; how far its two subjects may move and how much light lettering takes; subject, lettering and the subject seen broadly. `letters` is where the artwork is written on; `motion` leaves that still.
+- With `backdrop`, the layers before the first `waveform`, `visor` or `text` are drawn into a picture that takes the place of `art`. That is how `motion` works on looks without a performance.
+- `castX` and `castY` carry the `visor` layers across the picture.
+
+The `visor` layers and all others are drawn into two pictures of their own, premultiplied. The chain runs in 16-bit float linear light. `cast` puts the character on the stage; the finishing pass turns light above white towards white, encodes sRGB and lays the other layers over it unchanged.
+
+The shaders are `portable/src/stage/*.wgsl`. `cargo run --example stage_shaders -- ../macos/Sources/ProtokeMetal/StageShaders.swift` translates them for the Mac app, and `cargo test` fails when that file is out of date.
 
 ## Effect behaviour
 
@@ -65,14 +80,14 @@ Move the master, its artwork and lyric sheets, the content-bound `.visual.json` 
 
 ## Platform validation
 
-Windows and Linux expose renderer choice, source mode, analysis quality, musical preset, overall intensity and lyric-free preparation in Look → Music. Edit Modulation in Sync applies strengths and intensity to the current Live Preview and subsequent export. Save with Song persists those settings. Music Preset rebuilds the prepared scene on the same playback clock. Render Preview remains available as a short proof. macOS presents Metal directly. The portable surfaces show readback frames. Display latency needs separate presentation instrumentation.
+Windows and Linux offer the same source mode, analysis quality, lyric-free preparation and effects as macOS, in Media and in Studio → Effects. Render Preview remains available as a short proof. macOS presents Metal directly. The portable surfaces show readback frames. Display latency needs separate presentation instrumentation.
 
 For a physical Windows or Linux host, install the matching packaged app, FFmpeg and libass. On Windows install a compatible UCRT x64 libass package and set `PROTOKE_LIBASS` to its absolute DLL path, with the dependent DLLs beside it. On Linux install `libass.so.9`, Vulkan loader and the driver's Vulkan ICD. Start the app from the matching launcher. The host needs Python and NumPy for musical evidence and a local separator or supplied stems. Package launch has no Cargo requirement.
 
 1. Run `App/protoke-render --list-devices` (use `.exe` on Windows). Confirm integrated and discrete adapter selection where available. Leave `PROTOKE_GPU_SOFTWARE` unset for physical device acceptance.
 2. Run `python scripts/check_portable_rendering.py --cli <renderer> --out <scratch>` from a source checkout with the same system libraries and font. Check driver identity in the output.
 3. Launch the packaged frontend, import the authored fixture with stems, and prepare through Sync. Play the proof, move the cursor, change a route, save it and render again. Check preset, intensity, route, word clock and the untimed word on reopening.
-4. Export 1080p60, cancel an export, and restart. Inspect the render log for the actual encoder. Run once with Compatibility on a legacy frame warp and confirm the effect still appears. Inspect decoded duration and frame count with FFprobe.
+4. Export 1080p60, cancel an export, and restart. Inspect the render log for the actual encoder. Run once with frame motion and confirm the effect appears in the preview and the video. Inspect decoded duration and frame count with FFprobe.
 5. Repeat with live recordings and a long song, varying compositor adapter, Wayland/X11 where relevant, and target resolutions. Capture the precise GPU, driver, renderer, encoder and timings. Keep physical-GPU and software results separate.
 
 Hosted CI builds the portable contract on Windows and Linux and uses Mesa software Vulkan on Linux. The optional Physical GPU workflow uses explicit `protoke-gpu` self-hosted labels. It expects provisioned Rust 1.91.1, Python and libass. Windows hardware encode and Linux hardware encode require real device, driver and codec acceptance even when the offscreen path passes.

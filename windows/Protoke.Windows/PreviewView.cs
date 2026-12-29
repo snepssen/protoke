@@ -44,7 +44,14 @@ internal sealed class PreviewView : DockPanel
         now.FontFamily = length.FontFamily = new FontFamily("Consolas");
         position.ValueChanged += (_, e) => { if (!moving) studio.Scrub(e.NewValue, centre: true); };
         var speed = Ui.Named(Ui.Choice([("0.5", "0.5×"), ("0.75", "0.75×"), ("1", "1×")], "1", rate => studio.SetRate(double.Parse(rate, CultureInfo.InvariantCulture))), "Playback speed");
-        foreach (var item in new UIElement[] { focus, speed, length })
+        var part = Preferences.Get("previewScale") ?? "0";
+        studio.SetPreviewScale(double.Parse(part, CultureInfo.InvariantCulture));
+        var detail = Ui.Hint(Ui.Named(Ui.Choice([("0", "Automatic"), ("1", "Full"), ("0.5", "Half"), ("0.25", "Quarter")], part, chosen =>
+        {
+            Preferences.Set("previewScale", chosen);
+            studio.SetPreviewScale(double.Parse(chosen, CultureInfo.InvariantCulture));
+        }), "Preview resolution"), "Preview resolution. Exports are always full size.");
+        foreach (var item in new UIElement[] { focus, detail, speed, length })
         {
             SetDock(item, Dock.Right);
             transport.Children.Add(item);

@@ -24,6 +24,8 @@ CHANGED = {
     "partyEffect": "sparkle",
     "lyricDisplay": "focus", "focusX": .3, "focusY": .4, "focusAlign": "left", "focusSize": .2, "focusAhead": "segments",
     "focusCount": 5, "focusFlow": "vertical", "focusNextPlace": "below", "focusWidth": .6, "focusNextX": .1, "focusNextY": -.2, "focusNextSize": .6, "focusSpacing": .8, "focusOpacity": .4, "focusLinger": .5,
+    "directorBarHeight": .9, "directorBarBaseline": .5, "directorBarReach": 1.1,
+    "directorMotion": True, "directorAbsurdity": .7, "directorEffects": {"glow": {"on": False, "amount": 1.0}}, "extremeMode": True,
 }
 
 

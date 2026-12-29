@@ -52,6 +52,7 @@ actor WindowRequests {
                         ("director", WorkspaceRules.directorKeys + WorkspaceRules.compositionKeys + WorkspaceRules.visorKeys), ("song", WorkspaceRules.songKeys)]
             return .object(keys.map { ($0, .array($1.map(OrderedJSON.string))) } + [
                 ("stemRoles", .array(ImportPlan.roles.map { .array([.string($0.id), .string($0.title)]) })),
+                ("effects", .array(DirectorEffect.all.map { effect in .object([("id", effect.id), ("title", effect.title), ("about", effect.about), ("strength", effect.strength)].map { ($0, OrderedJSON.string($1)) }) })),
                 ("palettes", .array(StudioPalette.names.map(OrderedJSON.string))),
                 ("status", .object(Self.statuses.map { ($0, .string(AnalysisStage(stage: "", title: "", status: $0).statusText)) })),
                 ("fellShort", .array(Self.statuses.filter { AnalysisStage(stage: "", title: "", status: $0).fellShort }.map(OrderedJSON.string))),

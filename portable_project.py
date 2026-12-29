@@ -244,7 +244,10 @@ def create_here(destination, prepared, settings, stem_rows, *, packed=True, incl
                 ("automationPreset", "automationIntensity", "automationRoutes", "acousticQuality", "stemMode", "lyricFree",
                  "director", "directorIntensity", "directorCreativity", "directorAesthetic", "directorSeed",
                  "directorReducedMotion","directorGeneration","directorProfile","directorPitch","directorArtwork",
-                 "directorReducedFlashing","directorLocks")
+                 "directorReducedFlashing","directorLocks",
+                 "directorLook","directorDance","directorSubjects","directorBankLeft","directorBankRight",
+                 "directorBarHeight","directorBarBaseline","directorBarReach",
+                 "directorMotion","directorAbsurdity","directorEffects")
                 if key in settings}
             visual = primary.with_suffix(".visual.json")
             lyric_sync.write_json(visual, {"version": 1, "masterSHA256": records["master"]["sha256"],

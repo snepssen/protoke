@@ -197,15 +197,6 @@ struct MediaInspector: View {
                     Text(studio.toolStatus("separators", fallback: "The separation model is not set up. The original mix is used."))
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if studio.defaults["acousticPilotAvailable"]?.flag == true {
-                    Toggle(isOn: $studio.experimentalAcousticPilot) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Experimental acoustic pilot")
-                            Text("Sound-group highlighting for qualified 44.1 or 48 kHz English input. Other input keeps the existing timing.")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                }
                 if let available = studio.defaults["wordSoundsAvailable"]?.flag {
                     Toggle(isOn: $studio.experimentalWordSounds) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -255,7 +246,7 @@ struct MediaInspector: View {
                     }
                     .buttonStyle(.borderedProminent).controlSize(.large)
                     .disabled(!studio.canPrepare)
-                    if studio.settings["automationPreset"]?.text != "off" {
+                    if WorkspaceRules.canSkipLyrics(studio.settings) {
                         Button("Prepare Without Recognising Lyrics") { Task { await studio.prepare(recognise: false) } }
                             .disabled(!studio.canPrepare)
                     }

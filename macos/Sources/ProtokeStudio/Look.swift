@@ -54,18 +54,24 @@ public struct StudioContext: @unchecked Sendable {
 public enum Look {
     static let director = ["director", "directorIntensity", "directorCreativity", "directorAesthetic", "directorSeed", "directorReducedMotion",
                            "directorGeneration", "directorProfile", "directorPitch", "directorArtwork", "directorReducedFlashing", "directorLocks"]
+    /// Choices of an "e58" performance, and what the director calls them.
+    static let performance: KeyValuePairs = ["directorLook": "look", "directorDance": "dance", "directorSubjects": "subjects", "directorBankLeft": "bankLeft", "directorBankRight": "bankRight"]
+    /// How the bars of a performance stand. They are drawn differently at once, without a new plan.
+    static let geometry = ["directorBarHeight", "directorBarBaseline", "directorBarReach"]
+    /// What somebody makes of the effects: which of the director's are drawn and how strongly, how absurd they get, and *Motion & light* beside them.
+    static let effects = ["directorMotion", "directorAbsurdity", "directorEffects", "extremeMode"]
     static let visor = ["faceVisor", "visorPerformance", "visorSeed", "visorControls"]
     /// Fixed Focus (`FixedFocus`), and the choice between it and lines.
     static let focus = ["lyricDisplay", "focusX", "focusY", "focusAlign", "focusWidth", "focusSize", "focusAhead", "focusCount", "focusFlow", "focusNextPlace",
                         "focusNextX", "focusNextY", "focusNextSize", "focusSpacing", "focusOpacity", "focusLinger"]
     static let focusRanges: [String: (Double, Double)] = ["focusX": (0.05, 0.95), "focusY": (0.05, 0.95), "focusWidth": (0.1, 0.95), "focusSize": (0.04, 0.4), "focusNextX": (-0.9, 0.9), "focusNextY": (-0.9, 0.9),
                                                           "focusNextSize": (0.2, 0.9), "focusSpacing": (0, 1.5), "focusOpacity": (0.1, 1), "focusLinger": (0, 2)]
-    static let live = focus + ["font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount", "accent", "active", "inactive",
+    static let live = geometry + effects + focus + ["font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount", "accent", "active", "inactive",
                        "activeColors", "lyricPalette", "effectColors", "waveform", "motionControls", "partyEffect", "faceStyle", "faceColumns",
                        "faceColor", "faceGlow", "faceMotion", "faceBlink", "faceDials", "faceExpression", "faceSound", "faceVocals", "facePlacement",
                        "faceScale"]
     /// Settings that only reach the lyrics or the background: the face is kept when one changes.
-    static let lyricsOnly = Set(focus).union(["font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount", "active", "inactive",
+    static let lyricsOnly = Set(focus + geometry + effects).union(["font", "sizeMode", "smartSize", "spacing", "lyricPosition", "lineGap", "lineCount", "active", "inactive",
                                           "activeColors", "lyricPalette", "effectColors", "waveform", "motionControls", "partyEffect"])
     static let motions = ["bounce", "pulse", "bloom", "crest", "roll", "wave", "stretch"]
     static let effectLabels = ["shuffle": "Shuffle", "bounce": "Beat bounce", "pulse": "Centre pulse", "bloom": "Gradient bloom", "crest": "Outward crest",
@@ -118,7 +124,15 @@ public enum Look {
         let seed = settings["directorSeed"]?.integer ?? 0
         settings["directorSeed"] = .int((0..<(1 << 31)).contains(seed) ? seed : 0)
         settings["directorReducedMotion"] = .bool(settings["directorReducedMotion"] == .bool(true))
-        choice("directorGeneration", ["e54", "e27", "e26", "classic"])
+        choice("directorGeneration", ["e58", "e54", "e27", "e26", "classic"])
+        choice("directorLook", ["auto", "silk", "relay"], "auto")
+        choice("directorDance", Choreography.Style.allCases.map(\.rawValue), "automatic")
+        choice("directorSubjects", ["independent", "collective", "lighting"], "independent")
+        for key in ["directorBankLeft", "directorBankRight"] where settings[key]?.string?.isEmpty != false { settings[key] = "master" }
+        for (key, (standard, low, high)) in PerformanceStage.geometry { settings[key] = .float(fraction(settings[key], standard, low, high)) }
+        settings["directorMotion"] = .bool(settings["directorMotion"] == .bool(true))
+        settings["directorAbsurdity"] = .float(fraction(settings["directorAbsurdity"], 0))
+        settings["directorEffects"] = EffectChoices.normalised(settings["directorEffects"])
         choice("directorProfile", ["precision", "gentle", "cinematic", "electronic", "party"])
         choice("directorPitch", ["off", "subtle", "expressive"])
         choice("directorArtwork", ["protect", "depth", "static"])

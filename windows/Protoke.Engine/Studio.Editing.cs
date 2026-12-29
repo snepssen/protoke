@@ -10,7 +10,6 @@ public sealed partial class Studio
     private Settings appliedLook = [];
     private Settings appliedDirection = [];
     private PreviewRenderer? renderer;
-    private JsonElement? patch;
     private double aspect = 16.0 / 9;
     private int fullWidth = 1920;
     private bool software;
@@ -40,6 +39,9 @@ public sealed partial class Studio
     public string? PreviewFallback { get; private set; }
     /// <summary>The width in pixels a frame is asked for.</summary>
     public int PreviewPixels { get; private set; } = 640;
+    /// <summary>How finely the live preview is drawn: 0 follows the computer, 1 is the window's own pixels.</summary>
+    public double PreviewScale { get; private set; }
+    public void SetPreviewScale(double part) { PreviewScale = part; RequestFrame(supersede: true); }
     public double LiveIntensity { get; private set; } = 1;
     public bool Directing { get; private set; }
     public string? DirectorSummary { get; private set; }
@@ -262,6 +264,15 @@ public sealed partial class Studio
         if (rebuild) Changed?.Invoke();
     }
 
+    /// <summary>Changes several settings with one rule, and does only the work they need.</summary>
+    public void Change(Action<Settings> rule)
+    {
+        rule(Settings);
+        if (Track is null) PreviewChanged?.Invoke();
+        else { ScheduleDirection(); SchedulePreview(); }
+        Changed?.Invoke();
+    }
+
     /// <summary>Shows settings again that were changed outside the controls.</summary>
     public void Refreshed() => Changed?.Invoke();
 
@@ -411,12 +422,6 @@ public sealed partial class Studio
         }
     }
 
-    public void SetIntensity(double value)
-    {
-        LiveIntensity = value;
-        RequestFrame(supersede: true);
-    }
-
     private async void RequestFrame(bool supersede = false)
     {
         if (supersede) frameRevision++;
@@ -426,14 +431,14 @@ public sealed partial class Studio
         {
             while (renderer is { } current && Duration > 0 && Job?.Running != true)
             {
-                var (revision, change) = (frameRevision, patch);
-                patch = null;
-                var width = Math.Min(Math.Min(software ? 640 : aspect < 1 ? 1080 : 1920, fullWidth), Math.Max(160, PreviewPixels));
+                var revision = frameRevision;
+                var whole = Math.Min(Math.Min(aspect < 1 ? 1080 : 1920, fullWidth), Math.Max(160, PreviewPixels));
+                var width = PreviewScale > 0 ? Math.Max(160, (int)(whole * PreviewScale)) : software ? Math.Min(640, whole) : whole;
                 var height = Math.Max(1, (int)Math.Round(width / aspect));
                 var time = Math.Clamp((long)Math.Round(Cursor * 1_000_000), 0, Math.Max(0, (long)Math.Round(Duration * 1_000_000) - 1));
                 try
                 {
-                    var frame = await current.RenderAsync(++frameNumber, time, width, height, LiveIntensity, change);
+                    var frame = await current.RenderAsync(++frameNumber, time, width, height, LiveIntensity);
                     if (current == renderer) FrameReady?.Invoke(frame);
                 }
                 catch (Exception error) when (Expected(error) || error is ObjectDisposedException)
@@ -456,7 +461,6 @@ public sealed partial class Studio
     {
         renderer?.Dispose();
         renderer = null;
-        patch = null;
         frameRevision++;
     }
 
@@ -545,43 +549,14 @@ public sealed partial class Studio
         if (done) await RefreshPreviewAsync();
     }
 
-    // Musical automation
-
-    public async Task<Settings?> AutomationAsync()
-    {
-        Settings? state = null;
-        await RunAsync(async () =>
-        {
-            state = await Api.RequestAsync<Settings>("api/studio/automation-state", TrackCommand());
-            if (state.Find("automationRoutes") is not { ValueKind: JsonValueKind.Array })
-                state.Put("automationRoutes", (await Api.RequestAsync<Settings>("api/studio/automation-defaults", TrackCommand())).Find("routes"));
-        });
-        return state;
-    }
-
-    public async Task SwitchMusicPresetAsync(string preset)
-    {
-        var done = await RunAsync(async () =>
-        {
-            var command = TrackCommand();
-            command.Put("preset", preset);
-            var answer = await Api.RequestAsync<Settings>("api/studio/automation-switch", command);
-            if (answer.Fields("settings") is { } changed) Settings = Settings.With(changed);
-        });
-        if (done) await RefreshPreviewAsync();
-    }
-
-    public Task ApplyRoutesAsync(IReadOnlyList<Settings> routes, double intensity, bool save) => RunAsync(async () =>
+    /// <summary>Takes a retired musical preset out of the open song.</summary>
+    public async Task RemoveOlderAutomationAsync()
     {
         var command = TrackCommand();
-        command.Put("automationRoutes", routes);
-        command.Put("automationIntensity", intensity);
-        var answer = await Api.RequestAsync<Settings>(save ? "api/studio/automation-save" : "api/studio/automation", command);
-        var missing = answer.Fields("patch")?.Texts("unavailable") ?? [];
-        if (missing.Length > 0) (Notice, NoticeIsProblem) = ($"Unavailable routes: {string.Join(", ", missing)}", true);
-        if (renderer is null) return;
-        patch = answer.Find("patch") is { ValueKind: JsonValueKind.Object } change ? change : null;
-        LiveIntensity = intensity;
-        RequestFrame(supersede: true);
-    });
+        command.Put("preset", "off");
+        if (!await RunAsync(async () => await Api.RequestAsync<Settings>("api/studio/automation-switch", command))) return;
+        OlderAutomation = false;
+        await RefreshPreviewAsync();
+        Changed?.Invoke();
+    }
 }

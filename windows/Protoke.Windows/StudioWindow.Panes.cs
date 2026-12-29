@@ -101,7 +101,7 @@ public sealed partial class StudioWindow
                     Ui.Toggle("Detect tempo automatically", tempo == 0, on => { settings.Put("bpm", on ? 0 : 120); Refresh(); }),
                     tempo > 0 ? Ui.Field("Tempo (BPM)", Ui.Number(tempo, 40, 240, "0", value => settings.Put("bpm", value))) : null,
                     Flag("Keep the isolated vocal beside the song", "keepVocalStem"), Flag("Reuse existing word-timed transcripts", "reuseJson")),
-                settings.Text("automationPreset") is not (null or "off")
+                EffectRules.CanSkipLyrics(settings)
                     ? Ui.Button("Prepare Without Recognising Lyrics", () => _ = studio.PrepareAsync(recognise: false), enabled: studio.CanPrepare) : null
             ], "Prepare recognises and aligns lyrics, then analyses music, stems and artwork."));
         pane.Children.Add(Ui.Enable(parts, studio.Editable));
@@ -271,13 +271,14 @@ public sealed partial class StudioWindow
                     _ = studio.RefreshPreviewAsync();
                 })),
                 Ui.Note(hardware ?? studio.Graphics.Text("problem") ?? "No native renderer was found. Videos export through Compatibility.")
-            ], "Native GPU renders what the preview shows. Compatibility uses FFmpeg and the flat face; frame warps and Extreme Strobe need it."),
-            Ui.Section("Destination", [Ui.Enable(FileRow("Folder", studio.Settings.Text("outputDir"), null, "Beside each song", path => studio.Settings.Put("outputDir", path)), studio.Editable)],
+            ], "Native GPU renders exactly what the preview shows, with every effect. Compatibility is slower: it uses FFmpeg, without the director and with the flat face."),
+            Ui.Section("Destination", [Ui.Enable(FileRow("Folder", studio.Settings.Text("outputDir"), null, "Beside each song", path => { studio.Settings.Put("outputDir", path); Refresh(); }), !studio.Running),
+                studio.ExportIndices is { Length: > 0 } waiting && studio.OutputPath(waiting[0]) is { } place ? Ui.Note(place) : null],
                 "Existing files are never overwritten without a choice in the queue."),
             Ui.Section("",
             [
                 studio.Job is null ? Ui.Note("Prepare the queue in Media first.") : null,
-                studio.Job is not null && studio.ExportIndices.Length == 0 ? Ui.Button("Start a New Queue", () => _ = studio.ResetAsync(keepSongs: false)) : null,
+                studio.Job is not null && (studio.ExportIndices.Length == 0 || studio.ExportsAgain) ? Ui.Button("Start a New Queue", () => _ = studio.ResetAsync(keepSongs: false)) : null,
                 studio.HasConflicts ? Ui.Note("Choose what to do with existing files in the queue.", warning: true) : null,
                 Ui.Hint(Ui.Button("Save Portable Project…", SaveProject, enabled: studio.Track is not null), "Save the song, timing, look, direction and seeds as a project that reopens exactly")
             ]));

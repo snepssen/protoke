@@ -2,8 +2,8 @@ import Foundation
 import ProtokeDirector
 import ProtokeNumerics
 
-/// Artwork motion on the beat, which only the Compatibility renderer draws
-/// (`party_motion.Plan`).
+/// Artwork motion on the beat (`party_motion.Plan`). `MotionStage` gives it to the native renderers as curves,
+/// and the Compatibility renderer gets maps.
 struct PartyMotion {
     static let slip = 0.37, beatsPerMotion = 8, frameRate = 60.0
     var beats: [Double], vhs: Double?, order = Look.motions, vhsFallback: Double?, maxGap = 1.55
@@ -199,12 +199,30 @@ extension PartyMotion {
         return Map(path: path, columns: columns, rows: rows, step: step, padding: padding)
     }
 
+    /// The same as curves, 60 a second, for the native renderers: how much of each movement there is, and where a slip runs.
+    func curves(_ count: Int, origin: Double, intensity: Double) -> [String: [Double]] {
+        let names = ["bounce": "bounce", "pulse": "pulse", "bloom": "bloom", "roll": "roll", "wave_sin": "waveSin", "wave_cos": "waveCos", "stretch": "stretch", "crest": "crest"]
+        var found = Dictionary(uniqueKeysWithValues: (names.values + ["front", "slip", "slipAt"]).map { ($0, [Double](repeating: 0, count: count)) })
+        for frame in 0..<count {
+            let time = origin + Double(frame) / Self.frameRate
+            for (name, value) in weights(time, intensity) { found[names[name]!]![frame] = value }
+            if found["crest"]![frame] != 0 { found["front"]![frame] = mix(time)!.phase * 1.12 }
+            if let (burst, centre) = burst(time) { found["slip"]![frame] = burst * intensity; found["slipAt"]![frame] = centre }
+        }
+        return found
+    }
+
+    /// How strong a tape slip is at a time, and the row it has reached.
+    private func burst(_ time: Double) -> (strength: Double, centre: Double)? {
+        let elapsed = vhs.map { time - $0 } ?? -1
+        guard elapsed >= 0, elapsed < Self.slip else { return nil }
+        let strength = Self.smooth(elapsed / 0.055) * (1 - Self.smooth((elapsed - 0.30) / 0.055))
+        return strength == 0 ? nil : (strength, -0.64 + 1.25 * (elapsed / Self.slip))
+    }
+
     /// The rows a tape slip moves: a soft catch, a short slip and a quicker return.
     private func slip(_ time: Double, _ ys: [Double], _ short: Double, _ intensity: Double) -> [Double] {
-        let elapsed = vhs.map { time - $0 } ?? -1
-        guard elapsed >= 0, elapsed < Self.slip else { return [] }
-        let burst = Self.smooth(elapsed / 0.055) * (1 - Self.smooth((elapsed - 0.30) / 0.055)), centre = -0.64 + 1.25 * (elapsed / Self.slip)
-        guard burst != 0 else { return [] }
+        guard let (burst, centre) = burst(time) else { return [] }
         return ys.map { (exp(-power(($0 - centre) / 0.105, 2)) - 0.68 * exp(-power(($0 - centre + 0.28) / 0.075, 2))) * 0.066 * short * burst * intensity }
     }
 }

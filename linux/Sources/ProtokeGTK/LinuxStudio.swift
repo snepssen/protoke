@@ -45,7 +45,10 @@ final class LinuxStudio {
     var facePresets: [FacePreset] = []
     var savedLooks: [Statistics.Preset] = []
     var settings: StudioSettings = [:]
-    var restoreSongAutomation = true
+    /// Songs open with the look they were saved with, unless a saved look was chosen for them.
+    var restoresSavedLook = true
+    /// The open song still carries a retired musical preset.
+    var olderAutomation = false
     var songs: [Song] = []
     var previewSongID: String?
     var previewSong: Song? { songs.first { $0.id == previewSongID } ?? songs.first }
@@ -62,6 +65,8 @@ final class LinuxStudio {
 
     var playback: SyncPlayback?
     var playbackRate = 1.0
+    /// How finely the live preview is drawn: 0 follows the computer, 1 is the window's own pixels.
+    var previewScale = UserDefaults.standard.double(forKey: "previewScale") { didSet { UserDefaults.standard.set(previewScale, forKey: "previewScale") } }
     var playbackEnd = Double.infinity
     var vocals = false
     var cursor = 0.0
@@ -81,7 +86,6 @@ final class LinuxStudio {
     var liveRevision = 0
     var liveSequence = 0
     var livePending = false
-    var livePatch: JSONValue?
     var previewBusy = false
     var previewQueued = false
     /// A problem while an older picture is still shown.
@@ -113,7 +117,19 @@ final class LinuxStudio {
 
     var exportIndices: [Int] {
         guard let job else { return [] }
-        return job.review.indices.filter { job.review[$0]?.state == (retryExports ? "failedRender" : "ready") }
+        func songs(_ states: [String]) -> [Int] { job.review.indices.filter { job.review[$0]?.state.map(states.contains) ?? false } }
+        if retryExports { return songs(["failedRender"]) }
+        // Once every song has its video, they may all get another one.
+        let waiting = songs(["ready"])
+        return waiting.isEmpty && !job.running ? songs(["exported", "skipped"]) : waiting
+    }
+    /// Whether the next export makes videos again that are there already.
+    var exportsAgain: Bool { !retryExports && !exportIndices.isEmpty && exportIndices.allSatisfy { ["exported", "skipped"].contains(job?.review[$0]?.state) } }
+    /// Where a song's video goes: the folder on screen, or beside the song.
+    func outputPath(_ index: Int) -> String? {
+        guard let known = job?.review[index]?.output else { return nil }
+        let folder = settings["outputDir"]?.text ?? (songs.indices.contains(index) ? URL(fileURLWithPath: songs[index].audio).deletingLastPathComponent().path : nil)
+        return folder.map { URL(fileURLWithPath: $0).appendingPathComponent(URL(fileURLWithPath: known).lastPathComponent).path } ?? known
     }
     var exportCount: Int { exportIndices.filter { choices[$0] != "skip" }.count }
     var hasConflicts: Bool { exportIndices.contains { needsChoice($0) && choices[$0] == nil } }
@@ -291,9 +307,8 @@ final class LinuxStudio {
 
     func applyLook(_ values: StudioSettings) {
         guard !locked else { return }
-        settings.removeValue(forKey: "automationRoutes")
-        settings.merge(values) { _, selected in selected }
-        if values["automationPreset"] != nil { restoreSongAutomation = false }
+        settings.merge(WorkspaceRules.withoutAutomation(values)) { _, selected in selected }
+        if values["automationPreset"] != nil { restoresSavedLook = false }
         settings["extremeMode"] = .bool(false)
         if !songs.isEmpty { stage = .studio }
         if track != nil {
@@ -309,7 +324,7 @@ final class LinuxStudio {
         var command = settings
         command["tracks"] = .array(songs.map(\.input))
         command["interruptible"] = .bool(true)
-        command["visualOverride"] = .bool(!restoreSongAutomation)
+        command["visualOverride"] = .bool(!restoresSavedLook)
         command["recognise"] = .bool(recognise)
         begin("prepare", command: command, api: api)
     }
@@ -402,7 +417,7 @@ final class LinuxStudio {
             retryExports = false
             if !keepSongs {
                 songs = []
-                restoreSongAutomation = true
+                restoresSavedLook = true
             }
             stage = .media
         }
@@ -444,6 +459,7 @@ final class LinuxStudio {
             job = status
             trackIndex = index
             liveIntensity = track.settings["automationIntensity"]?.number ?? 1
+            olderAutomation = WorkspaceRules.hasOlderAutomation(track.settings)
             for key in WorkspaceRules.songKeys { settings[key] = track.settings[key] }
             (appliedLook, appliedDirection) = (liveLook, liveDirection)
             vocals = track.vocalPreview && vocals
@@ -534,7 +550,7 @@ final class LinuxStudio {
     }
 
     func needsChoice(_ index: Int) -> Bool {
-        guard let destination = job?.review[index]?.output else { return false }
+        guard let destination = outputPath(index) else { return false }
         let files = FileManager.default
         return files.fileExists(atPath: destination) || (try? files.destinationOfSymbolicLink(atPath: destination)) != nil
     }
@@ -547,13 +563,15 @@ final class LinuxStudio {
             choices[index].map { (String(index), JSONValue.string($0)) }
         })
         var command: StudioSettings = ["jobId": .string(jobID), "protectOutputs": .bool(true), "outputs": .object(output),
-                                       "retryFailed": .bool(retryExports), "renderer": settings["renderer"] ?? .string("automatic")]
+                                       "retryFailed": .bool(retryExports), "renderer": settings["renderer"] ?? .string("automatic"),
+                                       "outputDir": settings["outputDir"] ?? .null, "again": .bool(exportsAgain)]
         // The look on screen, whether or not its preview has been drawn.
         if track != nil {
             command.merge(liveCommand()) { _, value in value }
             command["track"] = .number(Double(trackIndex))
         }
         retryExports = false
+        choices = [:]
         begin("render", command: command, api: api)
     }
 }

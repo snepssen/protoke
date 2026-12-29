@@ -12,6 +12,44 @@ public struct Composition: Codable, Sendable {
     public let signals: [Signal]?
     public let cues: [Cue]?
     public let automationIntensity: Double?
+    /// Effects drawn over the artwork or behind the character. A composition with a stage is of version 2.
+    public let stage: Stage?
+
+    /// The chain of effects and the score that drives it. The `visor` layers are its cast; every other layer goes over it.
+    public struct Stage: Codable, Sendable {
+        public struct Effect: Codable, Sendable {
+            public let effect: String
+            public let values: [String: Float]?
+            /// Values that follow a track of the score.
+            public let tracks: [String: String]?
+            public let events: String?
+            /// Factors for some values, constant or not. Somebody turns these, and no score is made again for them.
+            public let scale: [String: Float]?
+            /// A score of its own, where it does not follow the stage's.
+            public let score: String?
+        }
+        public let score: String
+        public let effects: [Effect]
+        /// Linear light, in the places the effects expect.
+        public let colours: [[Float]]
+        /// Further sets of colours, and the track that moves between them: 0 is `colours`, 1 the first of these.
+        public let moods: [[[Float]]]?, mood: String?
+        /// Tracks that carry the character across the picture, as fractions of it.
+        public let castX, castY: String?
+        /// The artwork at the size of the picture, how far its parts may move, and its subject and lettering.
+        public let art, regions, matte: String?
+        /// Where the artwork is written on. Effects that bend all of it leave this still.
+        public let letters: String?
+        /// The second of the song at which the stage's own clock starts.
+        public let clock: Double?
+        /// The layers below the first equaliser, character or text are the picture the effects begin with, in place of `art`.
+        public let backdrop: Bool?
+
+        var isValid: Bool {
+            !score.isEmpty && (1...32).contains(effects.count) && (moods ?? []).count <= 8 && ([colours] + (moods ?? [])).allSatisfy { $0.count == 24 && $0.allSatisfy { $0.count == 3 && $0.allSatisfy { (0...16).contains($0) } } }
+                && (clock ?? 0).isFinite && effects.allSatisfy { ($0.values ?? [:]).values.allSatisfy(\.isFinite) && ($0.scale ?? [:]).values.allSatisfy(\.isFinite) }
+        }
+    }
 
     public struct Cue: Codable, Sendable {
         public let word: Int
@@ -33,6 +71,9 @@ public struct Composition: Codable, Sendable {
             return String(text[start..<end])
         }
     }
+
+    /// How many layers, from the first, are the picture a stage begins with.
+    public var front: Int { stage?.backdrop == true ? layers.firstIndex { [.waveform, .visor, .text].contains($0.kind) } ?? layers.count : 0 }
 
     public func activeCue(at time: Int64) -> Cue? {
         cues?.last(where: { $0.start <= time && time < $0.end })
@@ -161,7 +202,7 @@ public struct Composition: Codable, Sendable {
         }
         let signals = signals ?? []
         let ids = Set(signals.map(\.id))
-        guard version == 1, (2...4096).contains(width), (2...4096).contains(height),
+        guard version == (stage == nil ? 1 : 2), stage?.isValid != false, (2...4096).contains(width), (2...4096).contains(height),
               width.isMultiple(of: 2), height.isMultiple(of: 2),
               (1...240_000).contains(frameRate.numerator), (1...10_000).contains(frameRate.denominator),
               Double(frameRate.numerator) / Double(frameRate.denominator) <= 240,

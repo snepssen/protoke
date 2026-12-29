@@ -234,6 +234,7 @@ public actor SongQueue {
             if let open { Look.apply(body.dictValue ?? PyDict(), to: &open.song.settings, defaults: context.defaults) }
             return .dict(PyDict())
         case "render":
+            try chooseDestination(body)
             let plan = try exportPlan(body)
             for (index, _) in plan {
                 let song = songs[index]!.song
@@ -369,10 +370,10 @@ public actor SongQueue {
     private func direct(_ open: OpenSong, _ body: PyValue, _ context: StudioContext) throws -> PyValue {
         let before = open.song.settings
         var changed = before
-        for key in Look.director + SongOpener.appearanceKeys { if let value = body[key] { changed[key] = value } }
+        for key in Look.director + Look.performance.map(\.key) + SongOpener.appearanceKeys { if let value = body[key] { changed[key] = value } }
         if let name = body["applyProfile"]?.string, let axes = Self.profiles[name] {
             let still = name == "precision"
-            for (key, value) in [("directorGeneration", changed.text("compositionMode") != "legacy" ? "e54" : "e26"), ("directorProfile", name), ("directorIntensity", axes.0),
+            for (key, value) in [("directorGeneration", changed.text("compositionMode") != "legacy" ? "e58" : "e26"), ("directorProfile", name), ("directorIntensity", axes.0),
                                  ("directorCreativity", axes.1), ("directorAesthetic", axes.2), ("directorPitch", still ? "off" : "subtle"), ("directorArtwork", still ? "static" : "depth")] {
                 changed[key] = .str(value)
             }
@@ -381,10 +382,17 @@ public actor SongQueue {
         if body["regenerate"] == .bool(true) {
             changed["director"] = true
             changed["directorSeed"] = .int(Int.random(in: 1..<(1 << 31)))
+            if changed.text("compositionMode") != "legacy", ["e54", "e27"].contains(changed.text("directorGeneration")) { changed["directorGeneration"] = "e58" }
+        }
+        // Choosing a performance is asking for one.
+        var (was, wanted) = (before, changed)
+        Look.normalise(&was, defaults: context.defaults); Look.normalise(&wanted, defaults: context.defaults)
+        if changed["directorGeneration"] == "e54", changed.flag("director"), changed.text("compositionMode") != "legacy", Look.performance.contains(where: { was[$0.key] != wanted[$0.key] }) {
+            changed["directorGeneration"] = "e58"
         }
         // Whoever asks for other scenes gets them from today's director. Until then a song keeps those it was saved with.
         if changed["directorGeneration"] == "e27", changed.flag("director"), changed.text("compositionMode") != "legacy",
-           Look.director.contains(where: { changed[$0] != before[$0] }) { changed["directorGeneration"] = "e54" }
+           Look.director.contains(where: { changed[$0] != before[$0] }) { changed["directorGeneration"] = "e58" }
         Look.normalise(&changed, defaults: context.defaults)
         open.song.settings = changed
         do { return try planned(open) } catch { open.song.settings = before; throw error }

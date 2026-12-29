@@ -10,15 +10,15 @@ struct StudioInspector: View {
     /// Interface state only. It is never written into a project.
     @AppStorage("studioInspectorTab") private var tab = StudioTab.look
     @State private var askForStrobe = false
-    @State private var showAutomation = false
     @State private var moreLyrics = false
     @State private var directionDetails = false
+    @State private var shuffled = false
 
     enum StudioTab: String, CaseIterable, Identifiable {
-        case look, direction, character, effects
+        case look, character, effects
         var id: String { rawValue }
         var title: String {
-            switch self { case .look: "Look"; case .direction: "Direction"; case .character: "Character"; case .effects: "Effects" }
+            switch self { case .look: "Look"; case .character: "Character"; case .effects: "Effects" }
         }
     }
 
@@ -39,7 +39,6 @@ struct StudioInspector: View {
             Form {
                 switch tab {
                 case .look: look
-                case .direction: direction
                 case .character: character
                 case .effects: effects
                 }
@@ -55,13 +54,10 @@ struct StudioInspector: View {
             if studio.stats == nil { await studio.loadStats() }
         }
         .confirmationDialog("Enable Extreme Strobe?", isPresented: $askForStrobe, titleVisibility: .visible) {
-            Button("Enable Extreme Strobe", role: .destructive) { studio.settings["extremeMode"] = .bool(true) }
+            Button("Enable Extreme Strobe", role: .destructive) { WorkspaceRules.strobe(true, in: &studio.settings, motion: studio.motion) }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Rapid full-frame flashes can trigger seizures. Warn viewers before sharing an export.")
-        }
-        .popover(isPresented: $showAutomation, arrowEdge: .leading) {
-            AutomationEditor(studio: studio, position: studio.cursor)
         }
     }
 
@@ -87,6 +83,22 @@ struct StudioInspector: View {
                 }
             }
         } header: { Text("Composition") }
+        Section {
+            LabeledContent("Image") {
+                HStack {
+                    Button("Replace…") {
+                        if let path = FilePicker.choose(FilePicker.images).first { Task { await studio.replaceArtwork(path) } }
+                    }
+                    .help("Replace the artwork for this song. Timing and analysis are kept.")
+                    Button("Procedural") { Task { await studio.replaceArtwork(nil) } }
+                        .help("Use a generated background instead of the artwork.")
+                }
+            }
+            .disabled(!studio.isPrepared || studio.working)
+            if !studio.isPrepared {
+                Text("Choose artwork for a song in Media before preparing.").font(.caption).foregroundStyle(.secondary)
+            }
+        } header: { Text("Artwork") }
         Section {
             Picker("Display", selection: studio.text("lyricDisplay", fallback: "lines")) {
                 Text("Lines").tag("lines")
@@ -121,7 +133,7 @@ struct StudioInspector: View {
             if let track = studio.track { HighlightControl(studio: studio, track: track) }
             ColorPicker("Highlight colour", selection: studio.swatch("accent"), supportsOpacity: false).disabled(directed)
             if directed {
-                Text("Auto Director chooses the lyric colours to suit the artwork. Turn it off in the Direction tab to set your own.")
+                Text("Auto Director chooses the lyric colours to suit the artwork. Turn it off in the Effects tab to set your own.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             DisclosureGroup("More lyric options", isExpanded: $moreLyrics) {
@@ -167,9 +179,9 @@ struct StudioInspector: View {
         }
     }
 
-    // MARK: Direction: Auto Director and artwork treatment
+    // MARK: Effects: the director, its effects, and motion & light
 
-    @ViewBuilder private var direction: some View {
+    @ViewBuilder private var director: some View {
         Section {
             Toggle("Auto Director", isOn: studio.flag("director"))
             if studio.settings["director"]?.flag == true {
@@ -211,69 +223,35 @@ struct StudioInspector: View {
                 Text(studio.directorSummary ?? WorkspaceRules.arrangementNote(studio.settings, isPrepared: studio.isPrepared))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Toggle("Reduced motion", isOn: studio.flag("directorReducedMotion"))
-            Toggle("Reduced flashing", isOn: studio.flag("directorReducedFlashing"))
-            if studio.settings["director"]?.flag == true {
+            if directed {
+                Toggle("Reduced motion", isOn: studio.flag("directorReducedMotion"))
+                Toggle("Reduced flashing", isOn: studio.flag("directorReducedFlashing"))
                 DisclosureGroup("Direction details", isExpanded: $directionDetails) {
                     Picker("Lyric pitch movement", selection: studio.text("directorPitch", fallback: "subtle")) {
                         Text("Off").tag("off")
                         Text("Subtle").tag("subtle")
                         Text("Expressive").tag("expressive")
                     }
-                    Picker("Artwork", selection: studio.text("directorArtwork", fallback: "protect")) {
-                        Text("Moves and lights up").tag("depth")
-                        Text("Lights up only").tag("protect")
-                        Text("Stays still").tag("static")
-                    }
-                    .help("The artwork moves as one piece, so its lettering is never bent or blurred")
                     Toggle("Keep palette when regenerating", isOn: studio.directorLock("palette"))
                     Toggle("Keep layout when regenerating", isOn: studio.directorLock("layout"))
                     Toggle("Keep character direction when regenerating", isOn: studio.directorLock("character"))
                 }
             }
-        } header: { Text("Appearance") } footer: {
-            Text("Intensity, creativity and aesthetic are independent. Regenerating reuses the analysis and keeps lyric timing exactly.")
-                .font(.caption).foregroundStyle(.secondary)
+        } header: { Text("Auto Director") }
+        if directed, mode != "legacy" {
+            Section {
+                DirectorEffectRows(studio: studio)
+                if WorkspaceRules.keepsOlderArrangement(studio.settings) {
+                    Text("This song keeps an earlier arrangement. Regenerate it to choose its effects one by one.").font(.caption).foregroundStyle(.secondary)
+                } else if studio.settings["directorArtwork"]?.text == "static" {
+                    Text("This profile keeps the artwork still.").font(.caption).foregroundStyle(.secondary)
+                    Button("Let the Artwork Move") { studio.settings["directorArtwork"] = .string("depth") }
+                }
+            } header: { Text("Director's effects") }
         }
         Section {
-            LabeledContent("Image") {
-                HStack {
-                    Button("Replace…") {
-                        if let path = FilePicker.choose(FilePicker.images).first { Task { await studio.replaceArtwork(path) } }
-                    }
-                    .help("Replace the artwork for this song. Timing and analysis are kept.")
-                    Button("Procedural") { Task { await studio.replaceArtwork(nil) } }
-                        .help("Use a generated background instead of the artwork.")
-                }
-            }
-            .disabled(!studio.isPrepared || studio.working)
-            if !studio.isPrepared {
-                Text("Choose artwork for a song in Media before preparing.").font(.caption).foregroundStyle(.secondary)
-            }
-        } header: { Text("Artwork") }
-        Section {
-            if studio.isPrepared {
-                if studio.gpuProof?.compositor.composition.automationIntensity != nil {
-                    AmountSlider(label: "Strength", value: $studio.intensity, range: 0...1.5, percent: true)
-                    Button("Edit Modulation Routes…") { showAutomation = true }
-                } else {
-                    LabeledContent("Preset") {
-                        Text(automationPresets.first { $0.0 == studio.settings["automationPreset"]?.text }?.1 ?? "Off")
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            } else {
-                Picker("Preset", selection: Binding(get: { studio.settings["automationPreset"]?.text ?? "off" },
-                                                    set: { studio.selectAutomation($0) })) {
-                    ForEach(automationPresets, id: \.0) { key, name in Text(name).tag(key) }
-                }
-                Toggle("Restore saved song automation", isOn: Binding(
-                    get: { !studio.visualOverride }, set: { studio.visualOverride = !$0 }))
-            }
-        } header: { Text("Musical automation") } footer: {
-            Text(studio.isPrepared ? "Routes from stems and musical features to visual layers."
-                 : "A musical preset is analysed during preparation.")
-                .font(.caption).foregroundStyle(.secondary)
+            AmountSlider(label: "Absurdity", value: studio.number("directorAbsurdity", fallback: 0), percent: true)
+                .help("How far past good taste everything goes: the picture bends, figures wobble, ribbons and bars overreach. Lyrics stay where they are.")
         }
     }
 
@@ -352,33 +330,42 @@ struct StudioInspector: View {
         }
     }
 
-    // MARK: Effects
-
     @ViewBuilder private var effects: some View {
+        director
         Section {
-            Toggle("Frame motion", isOn: studio.motionFlag("frame"))
-            if studio.motion["frame"]?.flag == true {
-                Picker("Effect", selection: studio.text("partyEffect", fallback: "shuffle")) {
-                    ForEach(effectKeys, id: \.self) { key in Text(studio.effects[key]?.text ?? key).tag(key) }
-                }
-                if studio.settings["partyEffect"]?.text == "shuffle" {
-                    ForEach(effectKeys.filter { $0 != "shuffle" }, id: \.self) { key in
-                        Toggle(studio.effects[key]?.text ?? key, isOn: effectEnabled(key))
-                    }
-                }
-                Picker("Speed", selection: studio.motionNumber("frameSpeed", fallback: 1)) {
-                    Text("½×").tag(0.5)
-                    Text("1×").tag(1.0)
-                    Text("2×").tag(2.0)
-                }
-                AmountSlider(label: "Strength", value: studio.motionNumber("frameStrength", fallback: 0.8), percent: true)
+            if directed {
+                Toggle("Use with the director", isOn: studio.flag("directorMotion"))
+                    .help("Bends and lights everything behind the character and the lyrics, on top of the director's effects")
             }
-            motionChannel("Edge lighting", key: "lights", speed: 0.75, strength: 0.55)
-            motionChannel("Hue shifts", key: "hue", speed: 1, strength: 0.65)
-        } header: { Text("Motion & light") } footer: {
-            Text("The native renderer draws ambient motion, edge lighting and hue. Frame warps and Extreme Strobe export through Compatibility.")
-                .font(.caption).foregroundStyle(.secondary)
-        }
+            if WorkspaceRules.showsMotion(studio.settings) {
+                Toggle("Frame motion", isOn: studio.motionFlag("frame"))
+                if studio.motion["frame"]?.flag == true {
+                    Picker("Effect", selection: studio.text("partyEffect", fallback: "shuffle")) {
+                        ForEach(effectKeys, id: \.self) { key in Text(studio.effects[key]?.text ?? key).tag(key) }
+                    }
+                    if studio.settings["partyEffect"]?.text == "shuffle" {
+                        DisclosureGroup("In the shuffle", isExpanded: $shuffled) {
+                            ForEach(effectKeys.filter { $0 != "shuffle" }, id: \.self) { key in
+                                Toggle(studio.effects[key]?.text ?? key, isOn: effectEnabled(key))
+                            }
+                        }
+                    }
+                    Picker("Speed", selection: studio.motionNumber("frameSpeed", fallback: 1)) {
+                        Text("½×").tag(0.5)
+                        Text("1×").tag(1.0)
+                        Text("2×").tag(2.0)
+                    }
+                    AmountSlider(label: "Strength", value: studio.motionNumber("frameStrength", fallback: 0.8), percent: true)
+                }
+                motionChannel("Edge lighting", key: "lights", speed: 0.75, strength: 0.55)
+                motionChannel("Hue shifts", key: "hue", speed: 1, strength: 0.65)
+            }
+            Toggle("Extreme Strobe", isOn: Binding(
+                get: { WorkspaceRules.isStrobing(studio.settings) },
+                set: { if $0 { askForStrobe = true } else { WorkspaceRules.strobe(false, in: &studio.settings, motion: studio.motion) } }))
+            Text("Rapid full-frame flashes on every beat, in the preview too. Seizure risk.")
+                .font(.caption).foregroundStyle(.orange)
+        } header: { Text("Motion & light") }
         Section {
             Picker("Equaliser", selection: studio.text("waveform", fallback: "off")) {
                 Text("Off").tag("off")
@@ -395,15 +382,12 @@ struct StudioInspector: View {
                 .font(.caption).foregroundStyle(.secondary)
             }
         } header: { Text("Equaliser") }
-        Section {
-            Toggle("Extreme Strobe", isOn: Binding(
-                get: { studio.settings["extremeMode"]?.flag == true },
-                set: { if $0 { askForStrobe = true } else { studio.settings["extremeMode"] = .bool(false) } }))
-                .disabled(studio.isPrepared)
-            Text(studio.isPrepared ? "Set before preparing. Rapid full-frame flashes. Seizure risk."
-                 : "Rapid full-frame flashes. Seizure risk.")
-                .font(.caption).foregroundStyle(.orange)
-        } header: { Text("Strobe") }
+        if studio.olderAutomation, studio.settings["director"]?.flag != true {
+            Section {
+                LabeledContent("Older musical preset") { Button("Remove") { Task { await studio.removeOlderAutomation() } } }
+                    .help("This song was saved with a preset that Auto Director has replaced. It keeps its look until you remove it.")
+            }
+        }
     }
 
     private var effectKeys: [String] {

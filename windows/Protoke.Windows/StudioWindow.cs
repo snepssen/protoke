@@ -206,7 +206,7 @@ public sealed partial class StudioWindow : Window
     }
 
     private string ExportTitle => studio.ExportCount == 0 ? "Skip Conflicts"
-        : $"{(studio.Job?.Status == "cancelled" ? "Resume" : "Export")} {studio.ExportCount} {(studio.ExportCount == 1 ? "Video" : "Videos")}";
+        : $"{(studio.Job?.Status == "cancelled" ? "Resume" : studio.ExportsAgain ? "Export Again" : "Export")} {studio.ExportCount} {(studio.ExportCount == 1 ? "Video" : "Videos")}";
 
     /// <summary>The one line that says where the queue stands.</summary>
     private string StatusText

@@ -53,7 +53,7 @@ public sealed partial class Studio : IAsyncDisposable
 
     public RenderService Api => service ?? throw new StudioException("Protoke's engine is unavailable.");
     public bool Open => service is not null;
-    public WindowRules Rules { get; private set; } = new([], [], [], [], [], [], [], []);
+    public WindowRules Rules { get; private set; } = new([], [], [], [], [], [], [], [], []);
     public Settings Defaults { get; private set; } = [];
     public Settings Graphics { get; private set; } = [];
     public FacePreset[] Faces { get; set; } = [];
@@ -65,7 +65,10 @@ public sealed partial class Studio : IAsyncDisposable
     public List<Song> Songs { get; } = [];
     public string? PreviewSong { get; set; }
     public Song? Previewed => Songs.Find(song => song.Audio == PreviewSong) ?? Songs.FirstOrDefault();
-    public bool RestoreSongAutomation { get; set; } = true;
+    /// <summary>Songs open with the look they were saved with, unless a saved look was chosen for them.</summary>
+    public bool RestoresSavedLook { get; set; } = true;
+    /// <summary>The open song still carries a retired musical preset.</summary>
+    public bool OlderAutomation { get; private set; }
 
     public StudioJob? Job { get; private set; }
     public string? JobId { get; private set; }
@@ -86,8 +89,18 @@ public sealed partial class Studio : IAsyncDisposable
     public bool Locked => Busy || Running;
     public bool Editable => JobId is null;
     public bool CanPrepare => Ffmpeg && Songs.Count > 0 && Editable && !Busy && Songs.All(song => FileIssue(song) is null);
-    public int[] ExportIndices => Job is null ? [] : [.. Enumerable.Range(0, Job.Review.Length)
-        .Where(index => Job.Review[index]?.State == (RetryExports ? "failedRender" : "ready"))];
+    private int[] InState(params string[] states) => Job is null ? [] : [.. Enumerable.Range(0, Job.Review.Length).Where(index => Job.Review[index]?.State is { } state && states.Contains(state))];
+    /// <summary>What the next export draws. Once every song has its video, they may all get another one.</summary>
+    public int[] ExportIndices => RetryExports ? InState("failedRender") : InState("ready") is { Length: > 0 } waiting ? waiting : Job?.Running == true ? [] : InState("exported", "skipped");
+    /// <summary>Whether the next export makes videos again that are there already.</summary>
+    public bool ExportsAgain => !RetryExports && ExportIndices is { Length: > 0 } songs && songs.All(index => Job?.Review[index]?.State is "exported" or "skipped");
+    /// <summary>Where a song's video goes: the folder on screen, or beside the song.</summary>
+    public string? OutputPath(int index)
+    {
+        if (Job?.Review[index]?.Output is not { } known) return null;
+        var folder = Settings.Text("outputDir") ?? (index < Songs.Count ? Path.GetDirectoryName(Songs[index].Audio) : null);
+        return folder is null ? known : Path.Combine(folder, Path.GetFileName(known));
+    }
     public int ExportCount => ExportIndices.Count(index => Choices.GetValueOrDefault(index) != "skip");
     public bool HasConflicts => ExportIndices.Any(index => NeedsChoice(index) && !Choices.ContainsKey(index));
 
@@ -239,9 +252,9 @@ public sealed partial class Studio : IAsyncDisposable
     public async Task ApplyLookAsync(Settings look)
     {
         if (Locked) return;
-        Settings.Remove("automationRoutes");
-        foreach (var (key, value) in look) Settings[key] = value;
-        if (look.ContainsKey("automationPreset")) RestoreSongAutomation = false;
+        // The musical presets in older looks are retired: nothing in the window could change them any more.
+        foreach (var (key, value) in look) if (!key.StartsWith("automation", StringComparison.Ordinal)) Settings[key] = value;
+        if (look.ContainsKey("automationPreset")) RestoresSavedLook = false;
         Settings.Put("extremeMode", false);
         if (Songs.Count > 0) Stage = Stage.Studio;
         Changed?.Invoke();
@@ -262,7 +275,7 @@ public sealed partial class Studio : IAsyncDisposable
             stems = song.Stems, cleared = song.Cleared
         }));
         command.Put("interruptible", true);
-        command.Put("visualOverride", !RestoreSongAutomation);
+        command.Put("visualOverride", !RestoresSavedLook);
         command.Put("recognise", recognise);
         return BeginAsync("prepare", command);
     }
@@ -358,7 +371,7 @@ public sealed partial class Studio : IAsyncDisposable
             Choices.Clear();
             if (keepSongs) return;
             Songs.Clear();
-            RestoreSongAutomation = true;
+            RestoresSavedLook = true;
         });
     }
 
@@ -387,6 +400,7 @@ public sealed partial class Studio : IAsyncDisposable
             LeaveTrack();
             (Job, TrackIndex) = (status, index);
             LiveIntensity = track.Settings.Number("automationIntensity") ?? 1;
+            OlderAutomation = EffectRules.HasOlderAutomation(track.Settings);
             foreach (var key in Rules.Song) Settings.Put(key, track.Settings.Find(key));
             (appliedLook, appliedDirection) = (LiveLook, LiveDirection);
             Vocals = track.VocalPreview && Vocals;
@@ -411,7 +425,7 @@ public sealed partial class Studio : IAsyncDisposable
 
     // Export
 
-    public bool NeedsChoice(int index) => Job?.Review[index]?.Output is { } output && (File.Exists(output) || Directory.Exists(output) || new FileInfo(output).LinkTarget is not null);
+    public bool NeedsChoice(int index) => OutputPath(index) is { } output && (File.Exists(output) || Directory.Exists(output) || new FileInfo(output).LinkTarget is not null);
 
     public async Task ExportAsync()
     {
@@ -424,8 +438,11 @@ public sealed partial class Studio : IAsyncDisposable
         command.Put("protectOutputs", true);
         command.Put("outputs", ExportIndices.Where(Choices.ContainsKey).ToDictionary(index => index.ToString(), index => Choices[index]));
         command.Put("retryFailed", RetryExports);
+        command.Put("outputDir", Settings.Text("outputDir"));
+        command.Put("again", ExportsAgain);
         command.Put("renderer", Settings.Text("renderer") ?? "automatic");
         RetryExports = false;
+        Choices.Clear();
         await BeginAsync("render", command);
     }
 

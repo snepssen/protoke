@@ -180,3 +180,7 @@ E48 then confirmed it on 102 unseen speakers, scored once: 92.0 % of shown cuts 
 E49 taught a judgement of missing sounds and of each cut (NB Tale module 1, CC0). At as many right cuts as today, 64 % fewer wrong ones on 72 people. At its frozen limit 23 % fewer, but one more held vowel cut in one condition. No visible gain on 100 marked song words, and none where invented sounds replace the dictionary's usual mistakes. **Implemented in Swift, not adopted**; the pinned model file decides, and it is still E47's. Repeated word starts: tried, below the gate, undecided. Adopted: display rules in which sounds never cost a syllable and nothing is too short to see.
 
 E50 scored E47's engine once on Lem, one unseen singer with known sounds: 96.3 % of shown cuts within 50 ms, 68.0 % of possible cuts shown, 0.3 % of 1,143 held vowels cut. **Qualified for that use only**; songs, lyrics and other singers are not covered. The model left the app and became the optional `word-sounds` 1.0.0 in the model store: verified, removable, unpublished. Since E51 words that are not surely English stay whole, and the Mac app brings eSpeak NG.
+
+## E58 · Musical evidence in the app
+
+The director's performance score reads what preparation already made: aligned stems by their names, pitch and beats with their confidence, sections, attacks and tension. Without stems the low and high ends of the mix lead effects as parts of the sound and are never called instruments. Weak beats calm the head. No new listening, model or timing.

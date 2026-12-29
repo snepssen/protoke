@@ -12,7 +12,7 @@ The studios for macOS (SwiftUI), Linux (GTK) and Windows (WPF) share one native
 engine and need no Python. A browser studio and a command-line renderer, written
 in Python, run on all three as well.
 
-![Protoke's studio with a night landscape and a lyric line in the preview, and the Auto Director controls beside it](docs/img/studio-direction.png)
+![Protoke's studio with a glowing face between frequency bars and a lyric line in the preview, and the Auto Director controls and effects beside it](docs/img/studio-direction.png)
 
 | Studio | Status |
 | --- | --- |
@@ -20,7 +20,7 @@ in Python, run on all three as well.
 | Linux (preview) | Tested in virtual machines, on Intel/AMD and ARM. Not yet tried on a physical graphics card |
 | Windows (preview) | Opens, edits, previews and exports projects on a hosted Windows machine with software graphics. Nobody has used its window by hand yet |
 
-[What works where](research/e35/PARITY.md) · [Musical automation](docs/musical-automation.md) ·
+[What works where](research/e35/PARITY.md) · [Stems and music analysis](docs/stems-and-music.md) ·
 [Rendering on Mac](docs/native-rendering.md) · [Rendering on Windows and Linux](docs/portable-rendering.md)
 
 [Explore the studio workflow and screenshots](https://snepssen.github.io/protoke/#app).
@@ -441,10 +441,12 @@ the estimate; `--no-face-vocals` turns the whole feature off.
   or use **Shuffle** and tick the effects to include. Shuffle blends motions
   over two beats. The crest travels through the whole frame with a soft
   gradient, and a selected VHS slip plays once when there is a usable beat.
+- The app shows all of them in the live preview and exports them with the graphics
+  card. With **Auto Director** on, **Motion & light** is a switch of its own.
 
 The **Extreme strobe** switch adds
-beat-aligned full-frame flashes, RGB channel separation, spectrum trails, and
-a scrolling audio-reactive wash across the artwork. It is
+beat-aligned full-frame flashes, RGB channel separation, and, with the equaliser
+on, a wash in the colours of the spectrum. You can turn it on at any time. It is
 off by default and carries an in-app photosensitivity warning because the
 result can trigger seizures. Any published output using it should include a
 prominent photosensitivity warning.
@@ -479,8 +481,9 @@ The composition preview and its transport stay in place in every workspace.
 3. **Studio** sets the look: composition, lyrics, Auto Director, character and
    effects. Changes show in the preview and never repeat the analysis. Each song
    keeps its own look.
-4. **Export** renders the queue. Existing videos are only replaced after you
-   choose so. Stop and continue at any time, or save everything as a portable
+4. **Export** renders the queue, beside each song or into a folder you choose.
+   Existing videos are only replaced after you choose so, and a song can be
+   exported again after a change. Stop and continue at any time, or save everything as a portable
    project that opens on another computer.
 
 The browser studio follows the older Files, Look, Sync and Review stages.
@@ -502,15 +505,25 @@ The browser studio follows the older Files, Look, Sync and Review stages.
 
 ### Auto Director
 
-Profiles set how much the picture moves and lights up, from **Precision Karaoke**,
-which stays still, to **Party Hard**, with a moving camera, beams and light on the
-beat. All of it follows the song: quiet parts stay calm and drops open up.
+The director plays your song like a stage show. Behind a character it hands over
+between **Silk**, long ribbons that each follow one instrument, and **Relay**, two banks
+of frequency bars. Choose one of them yourself, or leave it on **Automatic**. The
+character's head moves on the beat in a figure eight, sways or nods. Over artwork,
+lamps and windows in the picture light up with the voice, and a night sky answers when
+the music changes.
 
-![The same moment of a song with four profiles: Gentle Motion and Cinematic stay soft, Electronic adds beams, Party Hard fills the picture with light](docs/img/director-profiles.jpg)
+Profiles set the manner, from **Precision Karaoke**, which hardly moves, to
+**Party Hard**. Quiet parts stay calm and drops open up.
 
-Artwork moves as one piece, so its lettering is never bent or blurred. **Direction
-details › Artwork** can keep it still. Songs saved earlier keep their arrangement
-until you press **Regenerate**.
+![The same moment of a song in both looks: long glowing ribbons in Silk, tall frequency bars on both sides of the face in Relay](docs/img/director-looks.jpg)
+
+Everything about it is in **Studio › Effects**. Each effect has its own switch, and opens
+to show its strength. **Bars** also sets how high, where and how far they reach, and what
+each side listens to. **Absurdity** takes all of it past good taste: the picture bends,
+figures wobble, and bars and ribbons overreach.
+
+Artwork always fills its frame, and its lettering is never bent or moved. Songs saved
+earlier keep their arrangement until you press **Regenerate**.
 
 ### Fixed Focus lyrics
 

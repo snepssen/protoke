@@ -170,7 +170,7 @@ public enum Director {
         ])
     }
 
-    private static func labelText(_ section: PyValue) throws -> String {
+    static func labelText(_ section: PyValue) throws -> String {
         guard let label = section["label"] else { throw DirectorError("A section has no label.") }
         if let text = label.string { return text }
         return String(decoding: label.dumped(), as: UTF8.self)
@@ -329,8 +329,11 @@ public enum Director {
         public var profile = "cinematic"
         public var reducedMotion = false, reducedFlashing = true
         public var artwork = "protect", pitch = "subtle"
-        /// "e54" scenes move and light the whole picture (`DirectorStage`). "e27" ones stay as Python draws them.
+        /// "e58" scenes perform on a stage of light (`DirectorPerformance`). "e54" ones move and light the whole picture (`DirectorStage`).
+        /// "e27" ones stay as Python draws them.
         public var generation = "e27"
+        /// For "e58": the look, the dance, what each bank of bars listens to, how the subjects of a picture move, and how much is drawn.
+        public var look = "auto", dance = "automatic", banks = ["master", "master"], subjects = "independent", tier = "full"
         public var width: PyValue = 1920, height: PyValue = 1080
         public var locks: [PyValue] = []
         public init() {}
@@ -428,6 +431,7 @@ public enum Director {
         }
         result["scenes"] = .list(active.map { .dict($0) })
         if c.generation == "e54", composition != nil { try addStage(to: &result, sections, c) }
+        if c.generation == "e58", composition != nil { addPerformance(to: &result, structure, sections, c, words: inputs.words, previous: previous) }
         if c.reducedFlashing {
             var limits = result["limits"]!.dictValue!
             limits["maxLuminancePulsesPerSecond"] = 1.65

@@ -1,15 +1,16 @@
 # Protoke 2.0: what is left before a release
 
-Written 27 December 2026 (E50), updated the same day (E51, E52), from the code, the reports and the packaged app. The release candidate is a branch on GitHub. Nothing has been merged, tagged or released. "Verified" means it was run, not only read.
+Written 27 December 2026 (E50), updated through E59, from the code, the reports and the packaged app. The release candidate is a branch on GitHub. Nothing has been merged, tagged or released. "Verified" means it was run, not only read.
 
 ## 1. Blocks every release
 
 | | Task | Done when |
 |---|---|---|
 | 1.1 | Version 2.0.0 in `pyproject.toml`, `workshop/__init__.py`, `diagnostics.py` and `NativeBackend.swift` | **Done** (E51). `release.py` packages under that name |
-| 1.2 | Hosted build and tests of the present code | **Done** (E52). All four systems and the release rehearsal pass on `release-candidate/2.0.0` |
+| 1.2 | Hosted build and tests of the present code | **Done** for E52 to E54. All four systems and the release rehearsal passed on `release-candidate/2.0.0`. To be repeated with E59 |
 | 1.3 | The whole workflow by hand from the final archive, on each system that is offered | **Done on Apple silicon** (E52), in the window and in a simulated clean account. Intel through Rosetta only. Windows and Linux by automatic tests only, which is why they are previews |
 | 1.4 | Build the archives on GitHub, not on the maintainer's Mac: a local build holds folder names of its disk (`protokehear`) | **Shown** (E52). `release.yml` does it again for the tag |
+| 1.6 | The problems the owner found in use: director, effects, lyrics, import | **Built** (E54, E58, E59): new looks, every effect native with a live preview, supplied lyrics kept, an import that asks |
 | 1.5 | Release text, then merge to `main` and the `v2.0.0` tag, which makes a draft release | The owner approves each |
 
 ## 2. Blocks the optional sound timing only

@@ -1,7 +1,7 @@
 use crate::{
     ass,
     composition::{Composition, Kind, Quad},
-    tiles, visor,
+    stage, tiles, visor,
 };
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
@@ -151,6 +151,12 @@ impl Devices {
         bail!("No suitable WebGPU device initialised. {}", failure.as_deref().unwrap_or(
             "Use --list-devices to inspect adapters. Software adapters require --allow-software."))
     }
+}
+
+/// Where a frame goes: a picture, and the part of it that the composition fills, in pixels.
+pub struct Surface<'a> {
+    pub view: &'a TextureView,
+    pub area: [f32; 4],
 }
 
 struct Sampled {
@@ -634,6 +640,10 @@ pub struct Renderer {
     quads: Vec<Quad>,
     segments: Vec<std::ops::Range<u32>>,
     timing: Option<Timing>,
+    stage: Option<Box<stage::Stage>>,
+    /// The character and the lyrics on their own, for a stage. They have the size of the composition's part of the target.
+    /// The third is the picture its effects begin with, where ordinary layers draw that.
+    cast: Option<((u32, u32), [TextureView; 3])>,
 }
 
 impl Renderer {
@@ -738,6 +748,11 @@ impl Renderer {
                 binding,
             });
         }
+        let stage = scene
+            .stage
+            .as_ref()
+            .map(|doc| stage::Stage::new(&gpu.device, &gpu.queue, doc, base, OUTPUT).map(Box::new))
+            .transpose()?;
         let (target, view, readback, stride) =
             Self::surface(&gpu.device, scene.width, scene.height);
         let instances = gpu.device.create_buffer(&BufferDescriptor {
@@ -769,6 +784,8 @@ impl Renderer {
                 ..Default::default()
             },
             timing,
+            stage,
+            cast: None,
         })
     }
 
@@ -817,6 +834,77 @@ impl Renderer {
         self.scene.apply_patch(patch)
     }
 
+    fn transparent(&self, (width, height): (u32, u32)) -> TextureView {
+        let texture = self.gpu.device.create_texture(&TextureDescriptor {
+            label: Some("Cast"),
+            size: extent(width, height),
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: TextureDimension::D2,
+            format: OUTPUT,
+            usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        texture.create_view(&Default::default())
+    }
+
+    /// Draws layers in their order into a picture.
+    fn paint(
+        &self,
+        commands: &mut CommandEncoder,
+        surface: &Surface,
+        framed: bool,
+        background: Color,
+        layers: &[usize],
+        queries: Option<&QuerySet>,
+    ) {
+        let mut pass = commands.begin_render_pass(&RenderPassDescriptor {
+            label: Some("Ordered composition"),
+            timestamp_writes: queries.map(|query_set| RenderPassTimestampWrites {
+                query_set,
+                beginning_of_pass_write_index: Some(2),
+                end_of_pass_write_index: Some(3),
+            }),
+            color_attachments: &[Some(RenderPassColorAttachment {
+                view: surface.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: Operations {
+                    load: LoadOp::Clear(background),
+                    store: StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        if framed {
+            let [x, y, w, h] = surface.area;
+            pass.set_viewport(x, y, w, h, 0., 1.);
+        }
+        pass.set_pipeline(&self.gpu.pipeline);
+        pass.set_vertex_buffer(0, self.instances.slice(..));
+        for &i in layers {
+            let (layer, segment) = (&self.layers[i], &self.segments[i]);
+            if segment.is_empty() {
+                continue;
+            }
+            let texture = match &layer.source {
+                Source::Image(t) => t,
+                Source::Ass(t) => t.atlas.texture.as_ref().unwrap(),
+                _ => &self.blank,
+            };
+            pass.set_bind_group(0, &texture.binding, &[]);
+            pass.set_bind_group(1, &layer.binding, &[]);
+            if let Source::Curved(curved) = &layer.source {
+                pass.set_pipeline(&self.gpu.visor_pipeline);
+                pass.set_bind_group(2, &curved.binding, &[]);
+                pass.draw(0..4, segment.clone());
+                pass.set_pipeline(&self.gpu.pipeline);
+                continue;
+            }
+            pass.draw(0..4, segment.clone());
+        }
+    }
+
     pub fn frame(&mut self, now: i64, mut output: Option<&mut dyn Write>) -> Result<()> {
         self.gpu.error()?;
         let (width, height) = (self.scene.width, self.scene.height);
@@ -838,6 +926,7 @@ impl Renderer {
                 label: Some("Composition frame"),
             });
         let started = Instant::now();
+        let place = self.stage.as_ref().map_or([0.; 2], |stage| stage.cast(now));
         for (i, layer) in self.layers.iter_mut().enumerate() {
             let from = self.quads.len();
             let doc = &self.scene.layers[i];
@@ -892,6 +981,12 @@ impl Renderer {
                     if doc.falling() { 3. } else { 2. }
                 }
             };
+            if doc.kind == Kind::Visor && place != [0.; 2] {
+                for quad in &mut self.quads[from..] {
+                    quad.rect[0] += place[0];
+                    quad.rect[1] += place[1];
+                }
+            }
             ensure!(
                 self.quads.len() <= MAX_QUADS,
                 "Composition exceeds {MAX_QUADS} instances in one frame."
@@ -911,50 +1006,38 @@ impl Renderer {
             .write_buffer(&self.instances, 0, bytemuck::cast_slice(&self.quads));
         let started = Instant::now();
 
-        {
-            let mut pass = commands.begin_render_pass(&RenderPassDescriptor {
-                label: Some("Ordered composition"),
-                timestamp_writes: queries.map(|query_set| RenderPassTimestampWrites {
-                    query_set,
-                    beginning_of_pass_write_index: Some(2),
-                    end_of_pass_write_index: Some(3),
-                }),
-                color_attachments: &[Some(RenderPassColorAttachment {
-                    view: &self.view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: Operations {
-                        load: LoadOp::Clear(Color::BLACK),
-                        store: StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            if (self.target.width(), self.target.height()) != (width, height) {
-                pass.set_viewport(area[0], area[1], active_w, active_h, 0., 1.);
+        let whole = 0..self.layers.len();
+        if let Some(mut stage) = self.stage.take() {
+            let size = (active_w.round() as u32, active_h.round() as u32);
+            if self.cast.as_ref().is_none_or(|(known, _)| *known != size) {
+                self.cast = Some((size, [(); 3].map(|_| self.transparent(size))));
             }
-            pass.set_pipeline(&self.gpu.pipeline);
-            pass.set_vertex_buffer(0, self.instances.slice(..));
-            for (layer, segment) in self.layers.iter().zip(&self.segments) {
-                if segment.is_empty() {
+            let views = self.cast.as_ref().unwrap().1.clone();
+            let front = self.scene.front();
+            for (part, view) in views.iter().enumerate() {
+                let layers: Vec<_> = whole
+                    .clone()
+                    .filter(|&i| match part {
+                        _ if i < front => part == 2,
+                        0 => self.scene.layers[i].kind == Kind::Visor,
+                        1 => self.scene.layers[i].kind != Kind::Visor,
+                        _ => false,
+                    })
+                    .collect();
+                if part == 2 && front == 0 {
                     continue;
                 }
-                let texture = match &layer.source {
-                    Source::Image(t) => t,
-                    Source::Ass(t) => t.atlas.texture.as_ref().unwrap(),
-                    _ => &self.blank,
-                };
-                pass.set_bind_group(0, &texture.binding, &[]);
-                pass.set_bind_group(1, &layer.binding, &[]);
-                if let Source::Curved(curved) = &layer.source {
-                    pass.set_pipeline(&self.gpu.visor_pipeline);
-                    pass.set_bind_group(2, &curved.binding, &[]);
-                    pass.draw(0..4, segment.clone());
-                    pass.set_pipeline(&self.gpu.pipeline);
-                    continue;
-                }
-                pass.draw(0..4, segment.clone());
+                let area = [0., 0., size.0 as f32, size.1 as f32];
+                let ground = if part == 2 { Color::BLACK } else { Color::TRANSPARENT };
+                self.paint(&mut commands, &Surface { view, area }, false, ground, &layers, None);
             }
+            let target = Surface { view: &self.view, area };
+            stage.draw(&self.gpu.device, &self.gpu.queue, &mut commands, now, &views[0], &views[1], (front > 0).then_some(&views[2]), &target, queries)?;
+            self.stage = Some(stage);
+        } else {
+            let framed = (self.target.width(), self.target.height()) != (width, height);
+            let layers: Vec<_> = whole.collect();
+            self.paint(&mut commands, &Surface { view: &self.view, area }, framed, Color::BLACK, &layers, queries);
         }
         let (width, height) = self.dimensions();
         if output.is_some() {

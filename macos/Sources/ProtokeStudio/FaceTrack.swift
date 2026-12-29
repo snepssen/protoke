@@ -1,4 +1,5 @@
 import Foundation
+import ProtokeComposition
 import ProtokeCharacter
 import ProtokeDirector
 import ProtokeNumerics
@@ -14,6 +15,20 @@ final class FaceTrack {
     private var visorMotion: (identity: String, text: Data)?
     private var flatMotion: (identity: String, scale: Double, segments: [Segment], drawings: [String], lit: Bool)?
     private var evidence: PyDict?
+
+    /// The part of the choreography that turns the head, from the song's score. Its way across the picture is the stage's.
+    struct Dance {
+        let key: String, rate: Double, roll, turn, lift, size: [Float]
+        init?(_ score: PerformanceScore, key: String) {
+            guard let roll = score.tracks["dance.roll"], let turn = score.tracks["dance.turn"], let lift = score.tracks["dance.lift"], let size = score.tracks["dance.size"] else { return nil }
+            (self.key, rate, self.roll, self.turn, self.lift, self.size) = (key, Double(score.rate), roll, turn, lift, size)
+        }
+        func at(_ time: Double) -> (roll: Double, turn: Double, lift: Double, size: Double) {
+            let place = min(Double(roll.count - 1), max(0, time * rate)), i = min(roll.count - 2, Int(place)), part = place - Double(i)
+            func value(_ track: [Float]) -> Double { Double(track[i]) + Double(track[i + 1] - track[i]) * part }
+            return (value(roll), value(turn), value(lift), value(size))
+        }
+    }
 
     private struct Segment { let start, end: Double, first, last: (Double, Double, Double), light: Double, drawing: Int }
 
@@ -33,7 +48,7 @@ final class FaceTrack {
     }
 
     /// The track as a file's contents.
-    func document(_ song: PreparedState, _ published: Timeline, plan: PyDict?, surface: Bool, context: StudioContext) throws -> Data {
+    func document(_ song: PreparedState, _ published: Timeline, plan: PyDict?, surface: Bool, context: StudioContext, dance: Dance? = nil) throws -> Data {
         let visor = plan?["layout"]?["visor"]?.ifTruthy
         var settings = song.settings
         if let visor {
@@ -44,7 +59,7 @@ final class FaceTrack {
         let scenes = plan?["scenes"]?.listValue ?? []
         let identity = try DirectorInputs.identity(.list([
             .list(published.words.map(PyValue.dict)), .dict(song.settings.removing(Look.lyricsOnly).removing(Self.headerKeys)), .bool(plan?.flag("layout") ?? false),
-            .list(scenes.map { .list([$0["start"] ?? .none, $0["character"] ?? .none]) })]))
+            .list(scenes.map { .list([$0["start"] ?? .none, $0["character"] ?? .none]) })] + (dance.map { [.str($0.key)] } ?? [])))
         let expression = settings["faceExpression"]?.string ?? "visor"
         let resting = settings["faceDials"]?.ifTruthy.map(context.clean) ?? context.face(expression)
         let rest = PyValue.dict(PyDict([("eye", .list(resting["eye"]!.dictValue!.values)), ("mouth", .list(resting["mouth"]!.dictValue!.values)),
@@ -57,7 +72,11 @@ final class FaceTrack {
         }
         if surface, Self.curved(settings) {
             if visorMotion?.identity != identity {
-                let performance = try performance()
+                var performance = try performance()
+                if let dance {
+                    func packed(_ values: [Float]) -> PyValue { .str(Packed.text(values.map(Double.init))) }
+                    performance["dance"] = .dict(PyDict([("rate", .float(dance.rate)), ("roll", packed(dance.roll)), ("turn", packed(dance.turn)), ("lift", packed(dance.lift))]))
+                }
                 let request = PyDict([("rest", rest), ("sampleRate", performance["sampleRate"]!), ("performance", .dict(performance)), ("columns", .int(Int(columns)))])
                 visorMotion = (identity, try VisorMotion.answer(PyValue.dict(request).dumped()))
             }
@@ -89,7 +108,7 @@ final class FaceTrack {
             flatMotion = (identity, scale, segments, answer["drawings"]!.listValue!.map { $0.string! },
                           performance != nil || vocals["evidence"]?.truthy == true && !reduced)
         }
-        return Data(flatDocument(settings, format, width, visor?.listValue?.compactMap(\.number)).utf8)
+        return Data(flatDocument(settings, format, width, visor?.listValue?.compactMap(\.number), dance).utf8)
     }
 
     // MARK: What the character hears
@@ -281,16 +300,33 @@ final class FaceTrack {
 
     """
 
-    private func flatDocument(_ settings: PyDict, _ format: VideoFormat, _ faceWidth: Double, _ region: [Double]?) -> String {
+    private func flatDocument(_ settings: PyDict, _ format: VideoFormat, _ faceWidth: Double, _ region: [Double]?, _ dance: Dance?) -> String {
         let width = Double(format.width), height = Double(format.height), motion = flatMotion!, glow = settings["faceGlow"]?.truthy ?? true
         let colour = LyricSubtitles.colour("#" + PreparedState.hex(settings["faceColor"]?.ifTruthy ?? settings["accent"]?.ifTruthy ?? "#FFD400", "4FE3F5"))
         let x = region.map { width * $0[0] } ?? width / 2, y = region.map { height * $0[1] } ?? height * (Self.placements[settings.text("facePlacement")] ?? 0.34)
         func fixed(_ value: Double, _ digits: Int) -> String { String(format: "%.\(digits)f", value) }
+        /// The head's turn in steps of a twenty-fourth of a second, drawn by the subtitle renderer before it fills the shapes.
+        func turned(_ dance: Dance, _ s: Segment, _ height: Double) -> String {
+            // Where libass draws a cue: on hundredths of a second.
+            let start = (s.start * 100).rounded() / 100, end = (s.end * 100).rounded() / 100, count = max(1, Int(((end - start) * 24).rounded(.up)))
+            func pose(_ time: Double) -> String {
+                let at = dance.at(time), part = end > start ? (time - start) / (end - start) : 0, tilt = s.first.2 + (s.last.2 - s.first.2) * part
+                // libass looks from 312.5 pixels away.
+                func angle(_ slope: Double) -> Double { asin(min(0.5, max(-0.5, slope * 312.5 / height))) * 180 / .pi }
+                return "\\frz\(fixed(tilt - at.roll * 180 / .pi, 3))\\fry\(fixed(-angle(at.turn), 3))\\frx\(fixed(angle(at.lift), 3))\\fscx\(fixed(at.size * 100, 2))\\fscy\(fixed(at.size * 100, 2))"
+            }
+            var out = pose(start), before = out
+            for i in 1...count {
+                let from = Double(i - 1) / Double(count) * (end - start), to = Double(i) / Double(count) * (end - start), next = pose(start + to)
+                if next != before { out += "\\t(\(pyRoundInt(from * 1000)),\(pyRoundInt(to * 1000)),\(next))"; before = next }
+            }
+            return out
+        }
         var out = Self.assHeader.replacingOccurrences(of: "%WIDTH%", with: "\(format.width)").replacingOccurrences(of: "%HEIGHT%", with: "\(format.height)")
             .replacingOccurrences(of: "%COLOUR%", with: colour)
         for s in motion.segments {
             var rotation = "\\frz\(fixed(s.first.2, 2))"
-            if abs(s.last.2 - s.first.2) > 0.01 { rotation += "\\t(\\frz\(fixed(s.last.2, 2)))" }
+            if let dance { rotation = turned(dance, s, height) } else if abs(s.last.2 - s.first.2) > 0.01 { rotation += "\\t(\\frz\(fixed(s.last.2, 2)))" }
             var finish = glow ? "\\bord9\\3c\(colour)\\3a&H70&\\blur11" : "\\bord0\\blur1.2"
             if motion.lit {
                 let brightness = s.light / 24

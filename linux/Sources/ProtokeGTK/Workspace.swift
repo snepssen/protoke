@@ -224,7 +224,7 @@ extension LinuxStudio {
     }
 
     var exportTitle: String {
-        exportCount == 0 ? "Skip Conflicts" : "\(job?.status == "cancelled" ? "Resume" : "Export") \(exportCount) \(exportCount == 1 ? "Video" : "Videos")"
+        exportCount == 0 ? "Skip Conflicts" : "\(job?.status == "cancelled" ? "Resume" : exportsAgain ? "Export Again" : "Export") \(exportCount) \(exportCount == 1 ? "Video" : "Videos")"
     }
 
     /// The one line that says where the queue stands.

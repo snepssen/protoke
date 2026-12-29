@@ -281,7 +281,7 @@ extension StudioModel {
     var exportTitle: String {
         exportCount == 0 ? "Skip Conflicts" : job?.status == "cancelled"
             ? "Resume \(exportCount) Unfinished"
-            : "Export \(exportCount) \(exportCount == 1 ? "Video" : "Videos")"
+            : "\(exportsAgain ? "Export Again" : "Export") \(exportCount) \(exportCount == 1 ? "Video" : "Videos")"
     }
 
     func activityText(_ job: Job) -> String {

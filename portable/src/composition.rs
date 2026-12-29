@@ -189,6 +189,8 @@ pub struct Composition {
     signals: Option<Vec<Signal>>,
     cues: Option<Vec<Cue>>,
     pub automation_intensity: Option<f64>,
+    /// Effects drawn over the artwork or behind the character. A composition with a stage is of version 2.
+    pub stage: Option<crate::stage::Doc>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Pod, Zeroable)]
@@ -297,10 +299,19 @@ impl Layer {
 }
 
 impl Composition {
+    /// How many layers, from the first, are the picture a stage begins with.
+    pub fn front(&self) -> usize {
+        if !self.stage.as_ref().is_some_and(|stage| stage.backdrop) {
+            return 0;
+        }
+        let over = |layer: &Layer| matches!(layer.kind, Kind::Waveform | Kind::Visor | Kind::Text);
+        self.layers.iter().position(over).unwrap_or(self.layers.len())
+    }
+
     pub fn validate(&self) -> Result<()> {
         let rate = &self.frame_rate;
         ensure!(
-            self.version == 1
+            self.version == if self.stage.is_some() { 2 } else { 1 }
                 && (2..=4096).contains(&self.width)
                 && (2..=4096).contains(&self.height)
                 && self.width % 2 == 0
@@ -313,6 +324,9 @@ impl Composition {
                 && self.automation_intensity.is_none_or(|v| v.is_finite()),
             "Invalid version, dimensions, timebase or layer count."
         );
+        if let Some(stage) = &self.stage {
+            stage.validate()?;
+        }
         let valid_curve = |p: &[Point]| {
             !p.is_empty()
                 && p.iter()

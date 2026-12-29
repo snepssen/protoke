@@ -65,6 +65,11 @@ The contract stays fixed throughout: the Python service's HTTP API stays valid w
 12. **Done, E50.** Sound timing passed on one unseen singer and is an optional model installed from Settings, not published. Further acoustic research belongs to Acoustic Core.
 13. **Done on this Mac, E51.** Release engineering: own media tools for macOS 14, version 2.0.0, signing prepared, other languages kept whole (report).
 14. **Done, E52.** The hosted release candidate: archives for all four systems built on GitHub, an installer, Windows licences settled. **Next:** the `v2.0.0` release ([RELEASE-2.0.md](RELEASE-2.0.md)).
+15. **Done, E53.** Fixed Focus: the sung text in one place, upcoming text in a box beside it.
+16. **Done, E54.** Supplied lyrics keep their words, and the import asks what the files are.
+17. **Done, E55 to E57.** Studies of effects that follow single instruments, outside the app.
+18. **Done, E58.** Those looks in the app: a saved performance score, a stage drawn in linear light by Metal and wgpu, a dancing character, and artwork that always fills its frame.
+19. **Done, E59.** Every effect drawn natively with a live preview, a switch and a strength for each, Absurdity, a choice of export folder. The Musical automation presets are retired; songs saved with one keep their look.
 
 **What E34 must keep.** A native orchestrator replaces `app.prepare_item`, so it takes over these rules:
 - Each song keeps its own look. The look on screen goes with every preview, export, save and song change.

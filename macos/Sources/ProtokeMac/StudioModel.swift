@@ -90,9 +90,7 @@ final class StudioModel {
         didSet { if playing { player.rate = playbackRate } }
     }
     var vocals = false
-    // Two experimental ways to the same highlighting: choosing one lets go of the other.
-    var experimentalAcousticPilot = false { didSet { if experimentalAcousticPilot { experimentalWordSounds = false } } }
-    var experimentalWordSounds = false { didSet { if experimentalWordSounds { experimentalAcousticPilot = false } } }
+    var experimentalWordSounds = false
     var playing = false
     var player = AVPlayer()
     var proof: AVPlayer?
@@ -103,6 +101,8 @@ final class StudioModel {
     var previewLoading = false
     var previewIssue: String?
     var focusPreview = false
+    /// How finely the live preview is drawn: 0 follows the computer, 1 is the window's own pixels. Kept for the person, not the song.
+    var previewScale = UserDefaults.standard.double(forKey: "previewScale") { didSet { UserDefaults.standard.set(previewScale, forKey: "previewScale") } }
     var facePresets: [FacePreset] = []
     @ObservationIgnored var previewRequest: Task<Void, Never>?
     @ObservationIgnored let previewRequests = RequestCoalescer()
@@ -112,19 +112,8 @@ final class StudioModel {
     @ObservationIgnored var appliedLook: StudioSettings = [:]
     @ObservationIgnored var appliedDirection: StudioSettings = [:]
     var intensity = 1.0
-    var automationRevision = 0
-
-    func selectAutomation(_ preset: String) {
-        visualOverride = true
-        settings["automationPreset"] = .string(preset)
-        settings.removeValue(forKey: "automationRoutes")
-        if preset == "reduced-motion" {
-            motion["frame"] = .bool(false)
-            motion["lights"] = .bool(false)
-            motion["hue"] = .bool(false)
-            settings["extremeMode"] = .bool(false)
-        }
-    }
+    /// The open song still carries a retired musical preset.
+    var olderAutomation = false
 
     var directorSummary: String?
     private let directorKeys = WorkspaceRules.directorKeys
@@ -194,24 +183,15 @@ final class StudioModel {
         }
     }
 
-    func automation(_ action: String, fields: StudioSettings = [:]) async throws -> StudioSettings {
-        guard let api, var command = trackCommand() else { return [:] }
-        command.merge(fields) { _, value in value }
-        return try await api.request("api/studio/\(action)", command)
-    }
-
-    func applyAutomation(_ action: String, routes: [StudioSettings]?, reset: Bool, name: String? = nil) async throws -> [String] {
-        guard let api, var command = trackCommand() else { return [] }
-        command["automationIntensity"] = .number(intensity)
-        if let routes { command["automationRoutes"] = .array(routes.map(JSONValue.object)) }
-        if reset { command["automationRoutes"] = .null }
-        if let name { command["name"] = .string(name) }
-        let response: AutomationResponse = try await api.request("api/studio/\(action)", command)
-        if let patch = response.patch {
-            gpuProof?.compositor.setAutomation(patch)
-            automationRevision += 1
+    /// Takes a retired musical preset out of the open song.
+    func removeOlderAutomation() async {
+        guard let api, var command = trackCommand() else { return }
+        command["preset"] = .string("off")
+        await report {
+            let _: StudioSettings = try await api.request("api/studio/automation-switch", command)
+            olderAutomation = false
+            schedulePreview(after: .zero)
         }
-        return response.patch?.unavailable ?? []
     }
     private var clock: Any?
     private var playbackEnd = Double.infinity
@@ -227,19 +207,37 @@ final class StudioModel {
     var duration: Double { track?.summary.duration ?? 0 }
     var canEditFiles: Bool { batchID == nil }
     var cover: String? { settings["cover"]?.text }
+    /// Whether the song in the preview has a picture of its own, or one shared by all songs.
+    var hasArtwork: Bool { (previewSong?.cover ?? cover) != nil }
     var previewSong: Song? { songs.first { $0.id == previewSongID } ?? songs.first }
     var fileIssueCount: Int { songs.filter { fileIssue($0) != nil }.count }
     var exportIndices: [Int] {
         guard let job else { return [] }
-        return job.review.indices.filter { index in
-            guard let item = job.review[index], item.output != nil else { return false }
-            return item.state == (retryingExports ? "failedRender" : "ready") || item.state == nil
+        func songs(_ states: [String]) -> [Int] {
+            job.review.indices.filter { index in
+                guard let item = job.review[index], item.output != nil else { return false }
+                return item.state.map(states.contains) ?? true
+            }
         }
+        if retryingExports { return songs(["failedRender"]) }
+        // Once every song has its video, they may all get another one.
+        let waiting = songs(["ready"])
+        return waiting.isEmpty && !job.running ? songs(["exported", "skipped"]) : waiting
+    }
+
+    /// Whether the next export makes videos again that are there already.
+    var exportsAgain: Bool { !retryingExports && !exportIndices.isEmpty && exportIndices.allSatisfy { ["exported", "skipped"].contains(job?.review[$0]?.state) } }
+
+    /// Where a song's video goes: the folder on screen, or beside the song.
+    func outputPath(_ index: Int) -> String? {
+        guard let known = job?.review[index]?.output else { return nil }
+        let folder = settings["outputDir"]?.text ?? (songs.indices.contains(index) ? URL(fileURLWithPath: songs[index].audio).deletingLastPathComponent().path : nil)
+        return folder.map { URL(fileURLWithPath: $0).appendingPathComponent(URL(fileURLWithPath: known).lastPathComponent).path } ?? known
     }
 
     var unresolvedConflicts: Bool {
         exportIndices.contains { index in
-            guard let path = job?.review[index]?.output else { return false }
+            guard let path = outputPath(index) else { return false }
             return outputExists(path) && outputChoices[index] == nil
         }
     }
@@ -251,7 +249,7 @@ final class StudioModel {
 
     var exportCount: Int { exportIndices.filter { outputChoices[$0] != "skip" }.count }
 
-    var canReviewTiming: Bool { ["review", "cancelled", "partial", "failed", "prepareCancelled"].contains(job?.status ?? "") }
+    var canReviewTiming: Bool { ["review", "done", "cancelled", "partial", "failed", "prepareCancelled"].contains(job?.status ?? "") }
 
     func fileIssue(_ song: Song) -> String? {
         let files = FileManager.default
@@ -441,9 +439,6 @@ final class StudioModel {
             command["interruptible"] = .bool(true)
             command["visualOverride"] = .bool(visualOverride)
             command["recognise"] = .bool(recognise)
-            if recognise && experimentalAcousticPilot && defaults["acousticPilotAvailable"]?.flag == true {
-                command["experimentalAcousticPilot"] = .bool(true)
-            }
             if recognise && experimentalWordSounds && defaults["wordSoundsAvailable"]?.flag == true {
                 command["experimentalWordSounds"] = .bool(true)
             }
@@ -505,6 +500,7 @@ final class StudioModel {
         let value: Track = try await api.request("api/studio/\(batchID)/\(index)/track")
         trackIndex = index
         intensity = value.settings["automationIntensity"]?.number ?? 1
+        olderAutomation = WorkspaceRules.hasOlderAutomation(value.settings)
         // Every song keeps its own look, so a reopened project is shown,
         // exported and saved the way it was left.
         for key in directorKeys + compositionKeys + Self.visorKeys + Self.liveLookKeys {
@@ -715,7 +711,8 @@ final class StudioModel {
             })
             var request: StudioSettings = [
                 "jobId": .string(batchID), "protectOutputs": .bool(true), "outputs": .object(choices),
-                "retryFailed": .bool(retryingExports), "renderer": settings["renderer"] ?? .string("automatic")
+                "retryFailed": .bool(retryingExports), "renderer": settings["renderer"] ?? .string("automatic"),
+                "outputDir": settings["outputDir"] ?? .null, "again": .bool(exportsAgain)
             ]
             // The look on screen, whether or not its preview has been drawn.
             // Without an open song every song exports as it was prepared.
@@ -727,6 +724,7 @@ final class StudioModel {
             pause()
             let _: JobID = try await api.request("api/studio/render",request)
             retryingExports = false
+            outputChoices = [:]
             try await poll()
         }
     }
@@ -885,11 +883,8 @@ final class StudioModel {
     }
 
     func applyLook(_ values: StudioSettings) {
-        var safe = values
-        if safe["automationPreset"] != nil {
-            visualOverride = true
-            settings.removeValue(forKey: "automationRoutes")
-        }
+        var safe = WorkspaceRules.withoutAutomation(values)
+        if values["automationPreset"] != nil { visualOverride = true }
         safe["extremeMode"] = .bool(false)
         settings.merge(safe) { _, selected in selected }
         if !songs.isEmpty { step = .look }

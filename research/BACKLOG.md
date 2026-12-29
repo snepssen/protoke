@@ -238,3 +238,18 @@ None open. The last P0, a crash on the first face change during playback caused 
 - P1: Nobody has started the app on a real macOS 14 or 15. Every file in it asks for 14.0.
 - P2: 4 % of English words lose their sound timing because their language was not sure.
 - P3: Sounds in other languages could be looked up in their own language, which eSpeak NG can do. The timing was only tested with English and Norwegian.
+
+## E52 to E54 additions
+- P2: Sync cannot change a word's text. Corrections go through the lyrics (Edit Lyrics).
+- P2: A word in a stretch the recogniser joined gets an estimated share of it, marked provisional.
+- P3: Fixed Focus boxes run left to right, also for right-to-left lyrics. In portrait the default box makes long words small.
+
+## E58 and E59 additions
+- P2: In *Artwork with character* the face can stand on the cover's title. Its place is only the *Placement* setting.
+- P2: Without a graphics card a performance draws 2 to 3 frames a second (four cores), so the preview is not smooth there.
+- P2: Section detection depends on the master's loudness.
+- P2: Right after a fresh preparation the face track differs very slightly from the one a saved project gives.
+- P2: Preparing a saved project again draws a new colour seed, and with it another order of *Shuffle*.
+- P3: A section of many minutes keeps one arrangement. The saved score of a long song is large, 17 MB for 18 minutes.
+- P3: The strobe's scrolling spectrum is a still wash in the native renderers.
+- P3: The engine still answers `automation-*` requests, for older songs and the parity checks.

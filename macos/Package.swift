@@ -62,8 +62,8 @@ var targets: [Target] = [
     .target(name: "ProtokeSeparation", dependencies: ["ProtokeOnnx", "ProtokeAudio", "ProtokeNumerics"]),
     .testTarget(name: "ProtokeSeparationTests", dependencies: ["ProtokeSeparation", "ProtokeAudio"]),
     // A prepared song: its document, timing, lyric display and composition.
-    .target(name: "ProtokeStudio", dependencies: ["ProtokePerformance", "ProtokeProject", "ProtokeNumerics", "ProtokeDirector", "ProtokeCharacter", "ProtokeVoice", "ProtokeAudio"]),
-    .testTarget(name: "ProtokeStudioTests", dependencies: ["ProtokeStudio", "ProtokeDirector", "ProtokeProject", "ProtokeNumerics"]),
+    .target(name: "ProtokeStudio", dependencies: ["ProtokeComposition", "ProtokePerformance", "ProtokeProject", "ProtokeNumerics", "ProtokeDirector", "ProtokeCharacter", "ProtokeVoice", "ProtokeAudio"]),
+    .testTarget(name: "ProtokeStudioTests", dependencies: ["ProtokeComposition", "ProtokeStudio", "ProtokeDirector", "ProtokeProject", "ProtokeNumerics"]),
     // The studio's operations without Python, behind the interface in ProtokeCore.
     .target(name: "ProtokeBackend", dependencies: sqlite + ["CPlatform", "ProtokeCore", "ProtokeProject", "ProtokeCharacter", "ProtokeNumerics", "ProtokeOnnx", "ProtokeStudio", "ProtokeDirector"]),
     .testTarget(name: "ProtokeBackendTests", dependencies: ["ProtokeBackend", "ProtokeCore", "ProtokeDirector", "ProtokeProject"]),

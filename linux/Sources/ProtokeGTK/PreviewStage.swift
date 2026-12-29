@@ -91,7 +91,13 @@ final class PreviewStage {
             studio.playback?.setRate(rate)
         }
         name(speed, "Playback speed")
-        append(transport, playButton, now, position, length, speed, focusButton)
+        let detail = menu([("0.0", "Automatic"), ("1.0", "Full"), ("0.5", "Half"), ("0.25", "Quarter")], selected: String(studio.previewScale)) { [weak studio] part in
+            guard let studio, let part = Double(part) else { return }
+            studio.previewScale = part
+            studio.requestLiveFrame(supersede: true)
+        }
+        name(detail, "Preview resolution")
+        append(transport, playButton, now, position, length, speed, detail, focusButton)
         append(view, stage, transport)
         gtk_widget_add_tick_callback(view, { _, _, data in
             if let data { Unmanaged<PreviewStage>.fromOpaque(data).takeUnretainedValue().tick() }
@@ -516,13 +522,12 @@ extension LinuxStudio {
         if livePending { return }
         livePending = true
         liveSequence += 1
-        let revision = liveRevision, patch = livePatch
-        livePatch = nil
+        let revision = liveRevision
         let limit = liveAspect < 1 ? 1080 : 1920
-        let width = min(liveSoftware ? 640 : limit, liveWidth, max(160, stageView.pixels))
+        let whole = min(limit, liveWidth, max(160, stageView.pixels)), width = previewScale > 0 ? max(160, Int(Double(whole) * previewScale)) : liveSoftware ? min(640, whole) : whole
         let height = max(1, Int((Double(width) / liveAspect).rounded()))
         let time = min(max(0, Int((cursor * 1_000_000).rounded())), max(0, Int((duration * 1_000_000).rounded()) - 1))
-        renderer.render(id: liveSequence, time: time, width: width, height: height, intensity: liveIntensity, patch: patch) { [weak self, weak renderer] result in
+        renderer.render(id: liveSequence, time: time, width: width, height: height, intensity: liveIntensity) { [weak self, weak renderer] result in
             guard let self else { return }
             livePending = false
             guard let current = liveRenderer else { return }
@@ -549,7 +554,6 @@ extension LinuxStudio {
         liveRenderer?.close()
         liveRenderer = nil
         liveFrame = nil
-        livePatch = nil
         liveRevision += 1
     }
 

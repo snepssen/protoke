@@ -415,7 +415,7 @@ public struct DirectorCompiler {
                                 overlay: path(protection.get("overlay")), subject: subject, text: protection["text"]?.listValue ?? [], isSearched: protection["searched"] == .bool(true) || protection.get("text").truthy, points: art["lightPoints"]?.listValue ?? [],
                                 hasFace: face != nil, visor: layout["visor"]?.listValue?.compactMap(\.number) ?? [], fall: p["themes"]?.listValue?.first?["fall"]?.number))
         }
-        let isStaged = p["stage"] != nil
+        let performance = p["performance"]?.dictValue, isStaged = p["stage"] != nil || performance != nil
 
         // Background
         let background = path(protection.get("plate")) ?? path(art.get("background")) ?? r.cover.flatMap { $0.isEmpty ? nil : .str($0) }
@@ -590,7 +590,7 @@ public struct DirectorCompiler {
         }
 
         // Wordless vocal sound: an abstract glyph, never text
-        if r.acoustic, !(isStaged && face != nil), let unlabelled = ch["unlabelledVocal"], !modern || level > 0 && !reducedMotion && !framed {
+        if r.acoustic, performance == nil, !(isStaged && face != nil), let unlabelled = ch["unlabelledVocal"], !modern || level > 0 && !reducedMotion && !framed {
             let activity = ch["vocalActivity"] ?? unlabelled
             var voice = zip(unlabelled, activity).map { $0 * min(max($1, 0), 1) }
             if modern {
@@ -635,7 +635,8 @@ public struct DirectorCompiler {
                 textRoutes.append(Self.route(pitch, "y", modern ? (ctl["pitch"]?.string == "expressive" ? -0.016 : -0.008)
                                              : .float(pyRound(-0.025 * min(1, depth + 0.2), 4))))
             }
-            if isStaged { textRoutes.append(Self.route("stage.flash", "glow", p["stage"]!["glow"] ?? 0)) }
+            if performance != nil { textRoutes.append(Self.route(pulses, "glow", .float(pyRound(0.8 * (performance!["light"]?.number ?? 1), 4)))) }
+            else if isStaged { textRoutes.append(Self.route("stage.flash", "glow", p["stage"]!["glow"] ?? 0)) }
             add("text", [("asset", .str(Self.resolved(lyrics))), ("routes", .list(textRoutes))])
         }
     }

@@ -121,10 +121,10 @@ struct ReviewView: View {
                           item.face == true ? "Face" : (item.waveform == "off" ? nil : "Equaliser")]
                         .compactMap { $0 }.joined(separator: " · "))
                     Spacer()
-                    Text(filename(output)).lineLimit(1).help(output)
+                    Text(filename(output)).lineLimit(1).help(studio.outputPath(index) ?? output)
                 }
                 .font(.caption).foregroundStyle(.secondary)
-                if studio.exportIndices.contains(index), studio.outputExists(output) {
+                if studio.exportIndices.contains(index), let target = studio.outputPath(index), studio.outputExists(target) {
                     Picker("Existing video", selection: Binding(
                         get: { studio.outputChoices[index] ?? "" },
                         set: { studio.outputChoices[index] = $0.isEmpty ? nil : $0 }
