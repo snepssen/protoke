@@ -1,19 +1,20 @@
 #if canImport(Accelerate)
 import Foundation
 import ProtokePhonetics
+import SoundTiming
 
 /// Sounds and syllables inside words whose timing is already known. Experimental, and off unless asked for.
 ///
 /// Word edges are never changed. What is measured carries no spelling; letters come last and only where the
 /// spelling allows one answer. Every inner edge says how it was found: `measured` (a change is heard there),
 /// `inferred` (the sounds around it place it) or `interpolated` (only usual lengths do; never displayed).
-/// The Python reference is `research/e47/sounds47.py`.
+/// Listening and timing are acoustic-core's `SoundTimer`. What is here is words: pronunciation, syllables, letters and
+/// what is shown. The Python reference for both is `research/e47/sounds47.py`.
 public struct WordSounds {
     public enum Failure: LocalizedError {
-        case model, words, speech
+        case words, speech
         public var errorDescription: String? {
             switch self {
-            case .model: "The model for sounds inside words is missing or not the expected one."
             case .words: "The list of words cannot be read."
             case .speech: "eSpeak NG could not pronounce the words."
             }
@@ -72,13 +73,13 @@ public struct WordSounds {
         public var projection: Projection?
     }
 
-    let model: WordSoundsModel
+    let model: SoundModel
     /// The shortest part the picture can show for certain (two frames at 60 fps, whatever the rounding), and the shortest
     /// one that can be read as a step of its own (four frames, as the ordinary highlighting asks).
     static let shortest = 0.034, readable = 4.0 / 60
 
     public init(model file: URL) throws { model = try .load(file) }
-    init(_ model: WordSoundsModel) { self.model = model }
+    init(_ model: SoundModel) { self.model = model }
 
     // MARK: Pronunciation
 
@@ -145,12 +146,6 @@ public struct WordSounds {
 
     // MARK: One word
 
-    static func origin(_ time: Double, _ near: Double, _ edges: [Double]) -> String {
-        guard near >= 0.3 else { return "interpolated" }
-        let i = Int((time / WordSoundsEvidence.hop).rounded(.toNearestOrEven)), a = max(0, i - 3), b = min(edges.count, i + 4)
-        return a < b && edges[a..<b].contains { $0 > 0 } ? "measured" : "inferred"
-    }
-
     func confidence(_ level: String, near: Double, crowding: Double, left: Double, right: Double) -> Double {
         let c = min(0.99, max(0.01, near)), signs = [1, log(c / (1 - c)), crowding, left, right, min(left, right)]
         return 1 / (1 + exp(-zip(signs, model.trust[level]!.weights).reduce(0) { $0 + $1.0 * $1.1 }))
@@ -158,38 +153,26 @@ public struct WordSounds {
 
     private static func round4(_ v: Double) -> Double { (v * 10_000).rounded(.toNearestOrEven) / 10_000 }
 
-    func row(_ word: Word, _ sounds: [(ipa: String, kind: String)], before: String?, after: String?, english: Bool, _ alignment: WordSoundsAlignment,
-             phones: WordSoundsPhones? = nil, left: WordSoundsFacts.Neighbour? = nil, right: WordSoundsFacts.Neighbour? = nil) -> Row {
+    func row(_ word: Word, _ sounds: [SoundTiming.Sound], after left: Neighbour? = nil, before right: Neighbour? = nil, english: Bool, _ timer: SoundTimer) -> Row {
         var row = Row(text: word.text, start: word.start, end: word.end, locked: word.locked ?? false)
         row.segments = [Segment(text: word.text, start: word.start, end: word.end)]
-        let said = sounds.map(\.kind), n = said.count, edges = alignment.evidence.edges
-        guard n > 1, word.end - word.start >= 0.02 * Double(n), let place = alignment.place(said, word.start, word.end, before: before, after: after) else { return row }
-        func range(_ q: [Double]) -> [Double] {
-            let whole = max(q.reduce(0, +), 1e-12)
-            return [0.1, 0.9].map { share in
-                var sum = 0.0
-                for (i, v) in q.enumerated() { sum += v; if sum / whole >= share { return Self.round4(place.times[i]) } }
-                return Self.round4(place.times.last!)
-            }
-        }
-        row.sounds = (0..<n).map { k in
-            Sound(ipa: sounds[k].ipa, family: model.families[said[k]]!, start: Self.round4(place.at[k]), end: Self.round4(place.at[k + 1]), likely30: Self.round4(place.near[k]),
-                  range80: range(place.belief[k]), heard: Self.round4(place.heard[k]), origin: Self.origin(place.at[k], place.near[k], edges))
-        }
-        let judged = phones.flatMap { phones in
-            model.performed?.judge(WordSoundsFacts(alignment: alignment, phones: phones).rows(sounds, word.start, word.end, place, left: left, right: right), said)
+        let said = sounds.map(\.kind), n = said.count
+        guard n > 1, let (timed, crowding) = timer.time(sounds, from: word.start, to: word.end, after: left, before: right) else { return row }
+        row.sounds = zip(sounds, timed).map { sound, t in
+            Sound(ipa: sound.ipa, family: model.families[sound.kind]!, start: Self.round4(t.start), end: Self.round4(t.end), likely30: Self.round4(t.near),
+                  range80: [Self.round4(t.range80.0), Self.round4(t.range80.1)], heard: Self.round4(t.heard), origin: t.origin.rawValue)
         }
         let letters = english ? WordSoundsSpelling.letters(word.text, sounds.map(\.ipa), rules: model.spelling) : [:]
         for (index, level) in Self.levels(said).enumerated() where level.syllable || level.sound {
-            let k = index + 1, name = level.syllable ? "syllable" : "sound", time = place.at[k]
-            let sure = judged?.sure[k] ?? confidence(name, near: place.near[k], crowding: place.crowding, left: place.heard[k - 1], right: place.heard[k])
-            row.cuts.append(Cut(sound: k, level: name, time: Self.round4(time), confidence: Self.round4(sure), origin: Self.origin(time, place.near[k], edges), letter: letters[k],
-                                sure: sure >= (judged == nil ? model.trust[name]!.limit : model.performed!.limit), used: false))
+            let k = index + 1, name = level.syllable ? "syllable" : "sound", t = timed[k]
+            let sure = t.sure ?? confidence(name, near: t.near, crowding: crowding, left: timed[k - 1].heard, right: t.heard)
+            row.cuts.append(Cut(sound: k, level: name, time: Self.round4(t.start), confidence: Self.round4(sure), origin: t.origin.rawValue, letter: letters[k],
+                                sure: sure >= (t.sure == nil ? model.trust[name]!.limit : model.performed!.limit), used: false))
         }
         for i in Self.chosen(row, .adaptive) { row.cuts[i].used = true }
-        if let judged {
+        if timed.contains(where: \.missing) {
             let shown = Set(Self.chosen(row, .sound).map { row.cuts[$0].sound })
-            for k in 0..<n { row.sounds[k].missing = judged.missing[k] && !shown.contains(k) }
+            for k in 0..<n { row.sounds[k].missing = timed[k].missing && !shown.contains(k) }
         }
         row.segments = Self.segments(row, .adaptive)
         if row.segments.count > 1 { row.display = row.cuts.contains { $0.used && $0.level == "sound" } ? "sound" : "syllable" }
@@ -229,39 +212,20 @@ public struct WordSounds {
 
     // MARK: A recording
 
-    func timeline(_ words: [Word], _ evidence: WordSoundsEvidence, language: String, said: [[(ipa: String, kind: String)]], phones: WordSoundsPhones? = nil) throws -> Timeline {
-        let alignment = WordSoundsAlignment(model: model, evidence: evidence), hop = WordSoundsEvidence.hop, n = evidence.frames
+    func timeline(_ words: [Word], _ timer: SoundTimer, language: String, said: [[SoundTiming.Sound]]) throws -> Timeline {
+        let evidence = timer.evidence, hop = SoundEvidence.hop, n = evidence.frames
         let rows = try words.indices.map { i -> Row in
             try Task.checkCancellation()
             let w = words[i]
-            func neighbour(_ j: Int, _ gap: (Word) -> Double) -> WordSoundsFacts.Neighbour? {
+            func neighbour(_ j: Int, _ gap: (Word) -> Double) -> Neighbour? {
                 guard words.indices.contains(j), !said[j].isEmpty, abs(gap(words[j])) < 0.15 else { return nil }
                 return (sounds: said[j], start: words[j].start, end: words[j].end)
             }
-            let left = neighbour(i - 1) { w.start - $0.end }, right = neighbour(i + 1) { $0.start - w.end }
-            return row(w, said[i], before: left?.sounds.last?.kind, after: right?.sounds.first?.kind, english: (w.language ?? language).lowercased().hasPrefix("en"), alignment,
-                       phones: phones, left: left, right: right)
-        }
-        // Voice outside every word is reported without a name.
-        let loud = PilotFeatures.percentile(evidence.level.map(Double.init).sorted(), 0.95) - 30
-        var free = evidence.level.map { Double($0) > loud }
-        for w in words {
-            let a = max(0, Int(((w.start - 0.05) / hop - 1e-9).rounded(.up))), b = min(n, Int(((w.end + 0.05) / hop - 1e-9).rounded(.up)))
-            if a < b { for i in a..<b { free[i] = false } }
-        }
-        func runs(_ on: [Bool], _ least: Double) -> [[Double]] {
-            var out = [[Double]](), from: Int?
-            func milli(_ i: Int) -> Double { (Double(i) * hop * 1000).rounded(.toNearestOrEven) / 1000 }
-            for i in 0...on.count {
-                let now = i < on.count && on[i]
-                if now, from == nil { from = i }
-                if !now, let a = from { if Double(i - a) * hop >= least { out.append([milli(a), milli(i)]) }; from = nil }
-            }
-            return out
+            return row(w, said[i], after: neighbour(i - 1) { w.start - $0.end }, before: neighbour(i + 1) { $0.start - w.end }, english: (w.language ?? language).lowercased().hasPrefix("en"), timer)
         }
         func tenth(_ v: Double) -> Double { (v * 10).rounded(.toNearestOrEven) / 10 }
         let every = stride(from: 0, to: n, by: 2)
-        return Timeline(method: model.method, words: rows, unnamed: runs(free, 0.08), voicing: runs(evidence.voiced.map { $0 > 0.5 }, 0.03),
+        return Timeline(method: model.method, words: rows, unnamed: evidence.unnamed(outside: words.map { ($0.start, $0.end) }), voicing: evidence.voicing(),
                         track: Track(step: 2 * hop, pitchHz: every.map { tenth(Double(evidence.pitch[$0]) * 500) }, levelDB: every.map { tenth(Double(evidence.level[$0])) }))
     }
 
@@ -288,7 +252,9 @@ public struct WordSounds {
         guard let words = try? JSONDecoder().decode([Word].self, from: payload), words.count <= 20_000,
               words.allSatisfy({ $0.start.isFinite && $0.end.isFinite && $0.start >= 0 && $0.end >= $0.start && $0.text.count <= 256 }) else { throw Failure.words }
         let lane = input.vocalStem ?? input.audio, own = try AnalysisAudio.sampleRate(lane), rate = own == 44_100 ? own : 48_000
-        let evidence = try WordSoundsEvidence.measure(AnalysisAudio.decode(lane, rate: rate), rate: rate, phonemes: phonemes, model: model)
+        let heard = Posteriors(labels: phonemes.labels, blankIndex: phonemes.blankIndex, sampleRate: phonemes.sampleRate, firstFrameSample: phonemes.firstFrameSample,
+                               frameHop: phonemes.frameHop, logProbabilities: phonemes.logProbabilities)
+        let timer = try SoundTimer(model: model, pcm: AnalysisAudio.decode(lane, rate: rate), rate: rate, phonemes: heard)
         var said = [[(ipa: String, kind: String)]](repeating: [], count: words.count)
         for i in words.indices {
             guard let given = words[i].sounds else { continue }
@@ -304,7 +270,7 @@ public struct WordSounds {
             do { let known = try pronounce(texts, language: spoken.lowercased(), espeak: espeak); for i in mine { said[i] = known[words[i].text] ?? [] } }
             catch Failure.speech where languages.count > 1 { continue }
         }
-        var timeline = try timeline(words, evidence, language: language, said: said, phones: model.performed.map { _ in WordSoundsPhones(phonemes, model: model) })
+        var timeline = try timeline(words, timer, language: language, said: said)
         let master = try AnalysisAudio.sampleRate(input.audio), audio = try CoreMLPhonemeModel.fileDigest(input.audio)
         timeline.projection = Projection(masterRate: master, audioSHA256: audio, laneSHA256: input.vocalStem == nil ? audio : try CoreMLPhonemeModel.fileDigest(lane),
                                          modelSHA256: try CoreMLPhonemeModel.fileDigest(file), wordInputSHA256: try CoreMLPhonemeModel.fileDigest(wordFile), words: Self.project(timeline.words, rate: master))

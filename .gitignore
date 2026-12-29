@@ -79,3 +79,5 @@ windows/**/obj/
 # Portable renderer build products
 portable/target/
 windows/tools/
+# The versions are named exactly in macos/Package.swift, and MLX is only there when asked for.
+Package.resolved

@@ -33,7 +33,15 @@ let pilot: [String] = []
 let pilot = ["CompetingClaims", "Decision", "FFT", "Features", "GraphemeMapping", "Models", "OccurrenceFeatures", "Occurrences", "OwnershipModels", "Pitch",
              "PronunciationAnalysis", "PronunciationLattice", "ProtectedPresentation", "Syllables", "WordOwnership"].map { "Pilot\($0).swift" } + ["NativeAcousticPilot.swift"]
 #endif
-let acoustics: [Target.Dependency] = ["ProtokePhonetics", "ProtokePerformance", "ProtokeOnnx", "ProtokeAudio", "ProtokeNumerics", "ProtokeProject"]
+// What is heard in a sound is acoustic-core's work: running models, phonemes, and where sounds start inside words.
+// Exactly this version, because its answers were compared. PROTOKE_ACOUSTIC_CORE names a folder to work on it instead.
+if let folder = ProcessInfo.processInfo.environment["PROTOKE_ACOUSTIC_CORE"], !folder.isEmpty {
+    dependencies.append(.package(path: folder))
+} else {
+    dependencies.append(.package(url: "https://github.com/snepssen/acoustic-core", exact: "0.3.2"))
+}
+func core(_ name: String) -> Target.Dependency { .product(name: name, package: "acoustic-core") }
+let acoustics: [Target.Dependency] = [core("AcousticSignal"), core("PhonemeRecognition"), core("SoundTiming"), "ProtokePhonetics", "ProtokePerformance", "ProtokeOnnx", "ProtokeAudio", "ProtokeNumerics", "ProtokeProject"]
 var targets: [Target] = [
     .target(name: "ProtokeCore"),
     // Projects, discovery, qualification and helpers: Foundation only, so the
@@ -53,9 +61,8 @@ var targets: [Target] = [
     // What the performer hears: the voice, the beat and the acoustic evidence.
     .target(name: "ProtokeVoice", dependencies: ["ProtokeAudio", "ProtokeNumerics"]),
     .testTarget(name: "ProtokeVoiceTests", dependencies: ["ProtokeVoice", "ProtokeNumerics"]),
-    // ONNX Runtime is opened at run time, never linked.
-    .target(name: "COnnxRuntime", dependencies: ["CPlatform"], exclude: ["LICENSE", "README.md"]),
-    .target(name: "ProtokeOnnx", dependencies: ["COnnxRuntime"]),
+    // ONNX Runtime is opened at run time, never linked. This says where Protoke keeps it.
+    .target(name: "ProtokeOnnx", dependencies: [core("ModelRuntime")], exclude: ["ONNX-Runtime-LICENSE.txt"]),
     .target(name: "ProtokeRecognition", dependencies: ["ProtokeOnnx", "ProtokeNumerics"]),
     .testTarget(name: "ProtokeRecognitionTests", dependencies: ["ProtokeRecognition", "ProtokeOnnx"]),
     // The voice and its accompaniment out of a mix. It knows nothing of songs or projects.
@@ -70,8 +77,8 @@ var targets: [Target] = [
     .executableTarget(name: "protoke", dependencies: ["CPlatform", "ProtokeBackend", "ProtokeCore", "ProtokeProject", "ProtokeStudio", "ProtokeDirector", "ProtokeCharacter", "ProtokeRecognition", "ProtokeOnnx", "ProtokeAudio", "ProtokeVoice", "ProtokeSeparation"]),
     // The music-lyrics and phoneme models, and what the analysis hears between words.
     .target(name: "ProtokeAcoustics", dependencies: acoustics, exclude: pilot),
-    .testTarget(name: "ProtokeAcousticsTests", dependencies: ["ProtokeAcoustics", "ProtokeNumerics"]),
-    .executableTarget(name: "protokealign", dependencies: ["ProtokeAcoustics", "ProtokePhonetics", "ProtokePerformance"]),
+    .testTarget(name: "ProtokeAcousticsTests", dependencies: [core("SoundTiming"), "ProtokeAcoustics", "ProtokeNumerics"]),
+    .executableTarget(name: "protokealign", dependencies: ["ProtokeAcoustics", "ProtokePhonetics", "ProtokePerformance", "ProtokeProject"]),
     .target(name: "ProtokeComposition"),
     .testTarget(name: "ProtokeCompositionTests", dependencies: ["ProtokeComposition"]),
     .target(name: "ProtokePhonetics"),

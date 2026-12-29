@@ -50,7 +50,8 @@ None open. The last P0, a crash on the first face change during playback caused 
 - Improve sound-to-grapheme mapping.
 - The pre-existing `protokealign recognise` failure on the E28 inputs.
 - Validate correction workload and full-song accuracy independently of implementation parity.
-- Extract Acoustic Core, after 2.0.
+- Extract acoustic-core. Measurements, the timing of known sounds, the phoneme recogniser and the ONNX Runtime loader are [a package of their own](https://github.com/snepssen/acoustic-core). Its `ROADMAP.md` has the rest.
+- Fixed after 2.0.0, Windows: `protokealign infer`, `recognise` and `align` reported success without leaving a result, so phonemes never arrived. The temporary file was linked by name and then removed. `scripts/odd_paths_check.py` runs the packaged program and models on Windows, from a folder with letters outside the computer's alphabet. 2.0.0 opens its models from such folders too.
 
 ## Fixed
 

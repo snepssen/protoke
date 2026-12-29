@@ -354,7 +354,7 @@ def shell_notices(stage, target, signature, tools, facts):
     for document in ("support.md", "project-portability.md", "hardware-qualification.md"):
         shutil.copy2(ROOT / "docs" / document, stage / "docs" / document)
     mac = target.startswith("macos")
-    bundled = []
+    bundled = [library("acoustic-core", "MIT", "0.3.2")]
     if target.startswith("windows"):
         bundled.append(library(".NET Desktop Runtime", "MIT", tools.rsplit(" ", 1)[-1]))
     if not mac:

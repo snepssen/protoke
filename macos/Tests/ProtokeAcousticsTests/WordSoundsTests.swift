@@ -2,23 +2,25 @@
 import Foundation
 import Testing
 @testable import ProtokeAcoustics
+@testable import SoundTiming
 
-/// The timing inside words. Parity with the Python reference on recordings is `research/e47/parity47.py`; these need no model.
+/// The timing inside words. Listening itself is tested in acoustic-core. Parity with the Python reference on
+/// recordings is `research/e47/parity47.py`; these need no model.
 struct WordSoundsTests {
     private static let states = ["ah", "l", "w", "n", "s", "f", "h", "dh", "t", "ch", "quiet"]
 
-    private func model(limit: Double = 0.4) -> WordSoundsModel {
-        let reader = WordSoundsModel.Reader(mean: [], scale: [], weights: [], bias: [])
-        let length = Dictionary(uniqueKeysWithValues: Self.states.dropLast().map { ($0, WordSoundsModel.Length(log: -2.5, stretch: 1, sd: 0.4)) })
-        let trust = WordSoundsModel.Trust(weights: [0, 1, 0, 0, 0, 0], limit: limit)
-        return WordSoundsModel(schema: WordSoundsModel.schemas[0], method: "test", states: Self.states, kinds: ["s": "s", "o": "ah", "a": "ah", "n": "n", "m": "n", "t": "t"],
+    private func model(limit: Double = 0.4) -> SoundModel {
+        let reader = SoundModel.Reader(mean: [], scale: [], weights: [], bias: [])
+        let length = Dictionary(uniqueKeysWithValues: Self.states.dropLast().map { ($0, SoundModel.Length(log: -2.5, stretch: 1, sd: 0.4)) })
+        let trust = SoundModel.Trust(weights: [0, 1, 0, 0, 0, 0], limit: limit)
+        return SoundModel(schema: SoundModel.schemas[0], method: "test", states: Self.states, kinds: ["s": "s", "o": "ah", "a": "ah", "n": "n", "m": "n", "t": "t"],
                                families: Dictionary(uniqueKeysWithValues: Self.states.dropLast().map { ($0, "x") }), network: .init(mean: [], scale: [], layers: [], outputs: 0),
                                sound: reader, edge: reader, lengths: length, settings: .init(sound: 0.5, edge: 0.5, loose: 0.02, length: 0.25, skip: 5),
                                trust: ["syllable": trust, "sound": trust], spelling: ["s": "s", "o": "oʊ", "n": "n", "e": "", "a": "ə"])
     }
 
     /// Clear evidence: quiet, then each kind for its time, then quiet.
-    private func evidence(_ parts: [(String, Double)]) -> WordSoundsEvidence {
+    private func evidence(_ parts: [(String, Double)]) -> SoundEvidence {
         var sounds = [Double](), edges = [Double](), last = ""
         for (kind, seconds) in parts {
             for i in 0..<Int((seconds / 0.005).rounded()) {
@@ -27,12 +29,12 @@ struct WordSoundsTests {
             }
             last = kind
         }
-        return WordSoundsEvidence(sounds: sounds, edges: edges, states: Self.states.count)
+        return SoundEvidence(sounds: sounds, edges: edges, states: Self.states.count)
     }
 
     @Test func aWordIsDividedWhereItsSoundsChange() throws {
         let sounds = WordSounds(model()), found = evidence([("quiet", 0.3), ("s", 0.1), ("ah", 0.2), ("quiet", 0.3)])
-        let row = sounds.row(.init(text: "so", start: 0.31, end: 0.6), [("s", "s"), ("oʊ", "ah")], before: nil, after: nil, english: true, .init(model: sounds.model, evidence: found))
+        let row = sounds.row(.init(text: "so", start: 0.31, end: 0.6), [("s", "s"), ("oʊ", "ah")], english: true, SoundTimer(model: sounds.model, evidence: found))
         #expect(row.segments.map(\.text) == ["s", "o"] && row.start == 0.31 && row.end == 0.6)
         #expect(abs(row.segments[1].start - 0.4) < 0.011 && row.segments[0].end == row.segments[1].start && row.segments.last?.end == 0.6)
         #expect(row.cuts.first?.origin == "measured" && row.display == "sound")
@@ -40,19 +42,19 @@ struct WordSoundsTests {
         let shown = WordSounds.project([row], rate: 44_100), parts = try #require(shown.first?.presentation["adaptive"])
         #expect(parts[0].startSample == 13_671 && parts[0].endSample == parts[1].startSample && parts[1].endSample == 26_460)
         #expect(parts.map(\.startKind) == ["published-word", "observed-internal"])
-        let locked = sounds.row(.init(text: "so", start: 0.31, end: 0.6, locked: true), [("s", "s"), ("oʊ", "ah")], before: nil, after: nil, english: true, .init(model: sounds.model, evidence: found))
+        let locked = sounds.row(.init(text: "so", start: 0.31, end: 0.6, locked: true), [("s", "s"), ("oʊ", "ah")], english: true, SoundTimer(model: sounds.model, evidence: found))
         #expect(WordSounds.project([locked], rate: 44_100).isEmpty)
     }
 
     @Test func doubtLeavesTheWordWhole() {
         let sounds = WordSounds(model(limit: 0.9999)), found = evidence([("quiet", 0.3), ("s", 0.1), ("ah", 0.2), ("quiet", 0.3)])
-        let row = sounds.row(.init(text: "so", start: 0.3, end: 0.6), [("s", "s"), ("oʊ", "ah")], before: nil, after: nil, english: true, .init(model: sounds.model, evidence: found))
+        let row = sounds.row(.init(text: "so", start: 0.3, end: 0.6), [("s", "s"), ("oʊ", "ah")], english: true, SoundTimer(model: sounds.model, evidence: found))
         #expect(row.display == "word" && row.segments.count == 1 && row.cuts.count == 1 && !row.cuts[0].used)
         // Without letters to show, nothing is shown either, but what was heard is kept.
-        let foreign = WordSounds(model()).row(.init(text: "so", start: 0.3, end: 0.6), [("s", "s"), ("oʊ", "ah")], before: nil, after: nil, english: false, .init(model: sounds.model, evidence: found))
+        let foreign = WordSounds(model()).row(.init(text: "so", start: 0.3, end: 0.6), [("s", "s"), ("oʊ", "ah")], english: false, SoundTimer(model: sounds.model, evidence: found))
         #expect(foreign.display == "word" && foreign.sounds.count == 2 && foreign.cuts[0].letter == nil)
         // Too short to hold its sounds.
-        #expect(sounds.row(.init(text: "so", start: 0.3, end: 0.32), [("s", "s"), ("oʊ", "ah")], before: nil, after: nil, english: true, .init(model: sounds.model, evidence: found)).sounds.isEmpty)
+        #expect(sounds.row(.init(text: "so", start: 0.3, end: 0.32), [("s", "s"), ("oʊ", "ah")], english: true, SoundTimer(model: sounds.model, evidence: found)).sounds.isEmpty)
     }
 
     @Test func syllablesTakeTheConsonantsThatCanStartThem() {
@@ -91,13 +93,6 @@ struct WordSoundsTests {
         let row = row("abc", [(1, "sound", 0.3, 2), (2, "sound", 0.6, 1)])
         #expect(WordSounds.segments(row, .sound).map(\.text) == ["ab", "c"])
         #expect(WordSoundsSpelling.letters("1999", ["n", "aɪ", "n"], rules: [:]).isEmpty)
-    }
-
-    @Test func aCutSaysHowItWasFound() {
-        var edges = [Double](repeating: -1, count: 100)
-        edges[52] = 1
-        #expect(WordSounds.origin(0.25, 0.9, edges) == "measured" && WordSounds.origin(0.1, 0.9, edges) == "inferred")
-        #expect(WordSounds.origin(0.25, 0.2, edges) == "interpolated")
     }
 }
 #endif

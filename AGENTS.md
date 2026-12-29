@@ -13,6 +13,10 @@ decided. Do not rebuild something that exists, or repeat a rejected experiment.
 | Priorities and known problems | [Roadmap](research/ROADMAP.md), [backlog](research/BACKLOG.md) |
 | Build and test commands | [E34 handover](research/e34/HANDOVER.md), Linux: [E35 handover](research/e35/HANDOVER.md) |
 
+[acoustic-core](https://github.com/snepssen/acoustic-core), a package of its own, runs the models (ONNX Runtime), hears phonemes
+and finds where sounds start inside words. Change that there, and pronunciation, letters and display here.
+`PROTOKE_ACOUSTIC_CORE` names a folder to build with instead of the pinned version.
+
 Rules that are easy to break:
 
 - `protokepilot` is qualified by its exact bytes. Never rebuild or re-sign it in passing. See `scripts/pilot_release.py`.
