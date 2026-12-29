@@ -1,95 +1,81 @@
-/* The face demo and the copy buttons. Nothing here draws a face from scratch:
-   the frames in face-loop.js are the renderer's own geometry, exported from
-   the Python that writes the subtitle tracks. A second implementation in
-   JavaScript would drift from the first the moment either one changed. */
+/* The clips, the tour and the copy buttons. Without scripting the page still
+   works: the clips show their poster, and the four workspaces stand one under
+   another. */
 
-(function face() {
-  const canvas = document.getElementById('faceCanvas');
-  const toggle = document.getElementById('faceToggle');
-  const status = document.getElementById('faceStatus');
-  if (!canvas || !toggle) return;
+(function clips() {
+  const still = matchMedia('(prefers-reduced-motion: reduce)');
+  const demo = document.getElementById('demo');
+  const sound = document.getElementById('demoSound');
+  const clips = document.querySelectorAll('video.clip');
 
-  const ctx = canvas.getContext('2d');
-  let loop = null, at = 0, timer = null;
+  /* A clip plays, silently, only while it can be seen. Somebody who asked for
+     less motion gets the browser's own controls instead. */
+  function manual(clip) { clip.controls = true; clip.pause(); }
 
-  function colour() {
-    /* Deliberately not --signal. The stage stands in for black video output,
-       where the renderer draws this colour whatever the visitor's OS theme
-       is; following the theme would dim the face on a light desktop and
-       misrepresent what the tool actually produces. */
-    const ink = getComputedStyle(document.documentElement)
-      .getPropertyValue('--face').trim();
-    return ink || '#FFD400';
-  }
-
-  function draw() {
-    if (!loop) return;
-    const frame = loop.frames[at % loop.frames.length];
-    at += 1;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    /* The face is authored in units where 1000 is its nominal height; fit it
-       to whichever drawing buffer the canvas was given. */
-    const scale = canvas.height / (loop.unit * 0.72);
-    const tint = colour();
-    ctx.save();
-    ctx.translate(canvas.width / 2, canvas.height / 2);
-    ctx.translate((frame.o[0] || 0) * scale, (frame.o[1] || 0) * scale);
-    if (frame.t) ctx.rotate(frame.t * Math.PI / 180);
-    ctx.fillStyle = tint;
-    ctx.shadowColor = tint;
-    ctx.shadowBlur = 26;
-    for (const shape of frame.s) {
-      ctx.beginPath();
-      for (let i = 0; i < shape.length; i += 2) {
-        const x = shape[i] * scale, y = shape[i + 1] * scale;
-        if (i) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+  const watch = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (target.controls) {
+        if (!isIntersecting && !target.muted) target.pause();
+        continue;
       }
-      ctx.closePath();
-      ctx.fill();
+      if (isIntersecting) target.play().catch(() => manual(target));
+      else target.pause();
     }
-    ctx.restore();
+  }, { threshold: 0.35 });
+
+  for (const clip of clips) {
+    if (still.matches) manual(clip);
+    watch.observe(clip);
   }
 
-  function stop() {
-    clearInterval(timer);
-    timer = null;
-    toggle.dataset.playing = 'false';
-    toggle.textContent = 'Play the face';
+  if (demo && sound) {
+    sound.hidden = false;
+    sound.addEventListener('click', () => {
+      demo.controls = true;
+      demo.loop = false;
+      demo.muted = false;
+      demo.currentTime = 0;
+      demo.play();
+      sound.hidden = true;
+      demo.focus();
+    });
   }
+})();
 
-  function start() {
-    if (!loop) {
-      loop = window.FACE_LOOP;
-      if (!loop) {
-        status.textContent = 'The face frames could not be loaded.';
-        return;
-      }
-      status.textContent =
-        `${loop.frames.length} frames · ${loop.frames[0].s.length} shapes · one loop`;
+(function tour() {
+  const root = document.getElementById('tour');
+  if (!root) return;
+  const list = root.querySelector('[role="tablist"]');
+  const tabs = [...list.querySelectorAll('[role="tab"]')];
+  const panel = (tab) => document.getElementById(tab.getAttribute('aria-controls'));
+
+  function show(tab, focus) {
+    for (const other of tabs) {
+      const chosen = other === tab;
+      other.setAttribute('aria-selected', String(chosen));
+      other.tabIndex = chosen ? 0 : -1;
+      panel(other).hidden = !chosen;
     }
-    timer = setInterval(draw, 1000 / (loop.fps || 20));
-    toggle.dataset.playing = 'true';
-    toggle.textContent = 'Stop';
+    if (focus) tab.focus();
   }
 
-  toggle.addEventListener('click', () => {
-    if (toggle.dataset.playing === 'true') stop(); else start();
-  });
-
-  /* A hidden tab should not keep animating. */
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && toggle.dataset.playing === 'true') stop();
-  });
-
-  /* Draw one resting frame so the stage is never an empty box. */
-  loop = window.FACE_LOOP || null;
-  if (loop) {
-    draw();
-    at = 0;
-    status.textContent =
-      `${loop.frames.length} frames · ${loop.frames[0].s.length} shapes · one loop`;
+  for (const tab of tabs) {
+    panel(tab).setAttribute('role', 'tabpanel');
+    panel(tab).setAttribute('aria-labelledby', tab.id);
+    tab.addEventListener('click', () => show(tab));
   }
+  list.addEventListener('keydown', (event) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    const at = tabs.indexOf(document.activeElement);
+    if (at < 0) return;
+    if (step) show(tabs[(at + step + tabs.length) % tabs.length], true);
+    else if (event.key === 'Home') show(tabs[0], true);
+    else if (event.key === 'End') show(tabs[tabs.length - 1], true);
+    else return;
+    event.preventDefault();
+  });
+  list.hidden = false;
+  show(tabs[0]);
 })();
 
 (function copyButtons() {

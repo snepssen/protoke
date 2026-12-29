@@ -1,26 +1,19 @@
-  <p class="lede">Early versions swapped between fixed shapes and looked exactly like that: rigid, held together with tape. The fix was to stop picking expressions and start blending dial values, the way a protogen firmware blends morph weights.</p>
-  <p>Six numbers describe an eye — openness, bow, slant, hook, roundness, weight. Six more describe the mouth. Two describe the whole face. Every named expression is just a point in that space, and anything between two of them is a valid face, so a blink is a continuous move rather than a cut.</p>
-
-  <div class="stage">
-    <canvas id="faceCanvas" width="1040" height="460" aria-label="Animated protogen-style visor face, blinking and breathing"></canvas>
-  </div>
-  <div class="stagebar">
-    <button class="primary" id="faceToggle" type="button" data-playing="false">Play the face</button>
-    <span class="status" id="faceStatus">64 frames · one loop</span>
-  </div>
-  <p class="cap">These are the renderer's own frames. The geometry was exported straight out of the Python that writes the subtitle track, so the page cannot drift from the videos — it has no drawing code of its own, only a replay loop. What you are watching is the idle state: breathing, because there is no beat.</p>
+  <p class="lede">The face is inspired by protogens: a dark visor with glowing eyes and a mouth. It sings the words, blinks when it feels like it and moves its head to the beat.</p>
 
   <div class="faces">
-    <div><b>◤‿◥</b><span>visor</span></div>
-    <div><b>◤w◥</b><span>grin</span></div>
-    <div><b>︿﹀</b><span>hooked</span></div>
-    <div><b>▶_◀</b><span>sharp</span></div>
-    <div><b>¬‿¬</b><span>smug</span></div>
-    <div><b>^_^</b><span>content</span></div>
-    <div><b>^w^</b><span>happy</span></div>
-    <div><b>o_o</b><span>wide</span></div>
-    <div><b>-_-</b><span>sleepy</span></div>
-    <div><b>^o^</b><span>delighted</span></div>
-    <div><b>owo</b><span>curious</span></div>
+    <figure><img src="img/face-visor.webp" alt="Visor smug face" loading="lazy" width="420" height="236"><figcaption>Visor smug</figcaption></figure>
+    <figure><img src="img/face-grin.webp" alt="Visor grin face" loading="lazy" width="420" height="236"><figcaption>Visor grin</figcaption></figure>
+    <figure><img src="img/face-hooked.webp" alt="Hooked face" loading="lazy" width="420" height="236"><figcaption>Hooked</figcaption></figure>
+    <figure><img src="img/face-sharp.webp" alt="Sharp face" loading="lazy" width="420" height="236"><figcaption>Sharp</figcaption></figure>
+    <figure><img src="img/face-smug.webp" alt="Smug face" loading="lazy" width="420" height="236"><figcaption>Smug</figcaption></figure>
+    <figure><img src="img/face-content.webp" alt="Content face" loading="lazy" width="420" height="236"><figcaption>Content</figcaption></figure>
+    <figure><img src="img/face-happy.webp" alt="Happy face" loading="lazy" width="420" height="236"><figcaption>Happy</figcaption></figure>
+    <figure><img src="img/face-wide.webp" alt="Wide eyed face" loading="lazy" width="420" height="236"><figcaption>Wide eyed</figcaption></figure>
+    <figure><img src="img/face-sleepy.webp" alt="Half asleep face" loading="lazy" width="420" height="236"><figcaption>Half asleep</figcaption></figure>
+    <figure><img src="img/face-delighted.webp" alt="Delighted face" loading="lazy" width="420" height="236"><figcaption>Delighted</figcaption></figure>
+    <figure><img src="img/face-curious.webp" alt="Curious face" loading="lazy" width="420" height="236"><figcaption>Curious</figcaption></figure>
+    <figure><img src="img/led.webp" alt="Delighted face drawn as an LED matrix" loading="lazy" width="420" height="236"><figcaption>Any of them, in LEDs</figcaption></figure>
   </div>
-  <p class="cap">Each of these is a set of dial values, not a drawing. <b>sharp</b> is the clearest case: anger reads as straight edges and stillness, so it raises the sharpness dial — which bends the curves toward their control polygons — and damps the idle motion, rather than swapping in an angry picture.</p>
+
+  <p>None of these are pictures. Each is a setting of fourteen dials, for things like how open the eyes are and how crooked the smile is. Anything between two moods is a face too, so it never jumps from one to the other. Make your own in the Face Editor and save it.</p>
+  <p>Draw it smooth or as an LED matrix, flat or on a curved visor, in any colour. Or switch it off: it is a guest, not the host.</p>

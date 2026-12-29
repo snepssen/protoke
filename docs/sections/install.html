@@ -1,72 +1,30 @@
-  <p class="lede">One line on macOS and Linux, a ZIP on Windows. The desktop studios need no Python, and the Mac app brings everything but the speech models.</p>
+  <p class="lede">On a Mac or on Linux, paste this into a terminal:</p>
 
   <div class="install">
     <div class="cmd">
-      <div class="cmdhead"><span class="os">macOS 14 or later · Linux x86-64 (preview)</span><button class="copy" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/snepssen/protoke/main/install.sh | sh">Copy</button></div>
+      <div class="cmdhead"><span class="os">macOS 14 or later · Linux x86-64</span><button class="copy" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/snepssen/protoke/main/install.sh | sh">Copy</button></div>
       <pre><code>curl -fsSL https://raw.githubusercontent.com/snepssen/protoke/main/install.sh | sh</code></pre>
     </div>
   </div>
 
-  <p><a href="https://github.com/snepssen/protoke/blob/main/install.sh">The script</a> downloads the newest release, checks it against the published checksums and puts Protoke in place. It never asks for a password. Protoke is signed ad hoc and not notarised by Apple yet, so on a Mac the script also removes the download mark that would stop it from opening.</p>
-  <p><strong>Windows (preview):</strong> download the ZIP from <a href="https://github.com/snepssen/protoke/releases">GitHub Releases</a>, extract all of it and run <code>Run-Protoke.cmd</code>. It is not signed, so Windows may warn you. It needs FFmpeg: <code>winget install Gyan.FFmpeg</code>.</p>
+  <p><a href="https://github.com/snepssen/protoke/blob/main/install.sh">The script</a> downloads the newest release, checks it against the published checksums and puts Protoke in place. It never asks for a password. Apple has not notarised Protoke yet, so on a Mac the script also removes the download mark that would stop it from opening.</p>
 
-  <h3>Or build it from source</h3>
-  <p>You need Swift 6 and FFmpeg with libass, plus GTK 4.4, GStreamer and Rust on Linux, or Rust and the .NET 10 SDK on Windows. The <a href="https://github.com/snepssen/protoke/blob/main/docs/build-and-release.md">build guide</a> has the details.</p>
-
-  <div class="install">
-    <div class="cmd">
-      <div class="cmdhead"><span class="os">Linux · native GTK studio</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; ./linux/start.sh">Copy</button></div>
-      <pre><code>git clone https://github.com/snepssen/protoke.git
-cd protoke
-./linux/start.sh</code></pre>
-    </div>
-    <div class="cmd">
-      <div class="cmdhead"><span class="os">macOS · native SwiftUI studio</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; ./start.sh">Copy</button></div>
-      <pre><code>git clone https://github.com/snepssen/protoke.git
-cd protoke
-./start.sh</code></pre>
-    </div>
-    <div class="cmd">
-      <div class="cmdhead"><span class="os">Windows · native WPF studio</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; .\windows\start.bat">Copy</button></div>
-      <pre><code>git clone https://github.com/snepssen/protoke.git
-cd protoke
-.\windows\start.bat</code></pre>
-    </div>
+  <div class="trio">
+    <div><h3>macOS</h3><p>Apple silicon or Intel. Everything but the speech models is included. This is the version used and tested most.</p></div>
+    <div><h3>Linux <span class="pill prov">Preview</span></h3><p>For Ubuntu 24.04 and similar. The script names any system packages that are missing.</p></div>
+    <div><h3>Windows <span class="pill prov">Preview</span></h3><p>Extract the ZIP from <a href="https://github.com/snepssen/protoke/releases/latest">Releases</a> and run <code>Run-Protoke.cmd</code>. Windows may warn you, because it is not signed. Install FFmpeg first: <code>winget install Gyan.FFmpeg</code>.</p></div>
   </div>
 
-  <p>Recognition runs on ONNX Runtime, which a build includes when you name the library: see the setup pages for <a href="https://github.com/snepssen/protoke/blob/main/linux/README.md">Linux</a>, <a href="https://github.com/snepssen/protoke/blob/main/windows/README.md">Windows</a> and <a href="https://github.com/snepssen/protoke/blob/main/README.md#macos">macOS</a>. Without it, Protoke still opens saved projects and songs with timed lyrics.</p>
-  <p>The browser studio and the command line remain, and use Python 3.10 or later. Run <code>./start.sh --browser</code>, or <code>.\start.bat</code> on Windows.</p>
-
+  <h3>Then choose your models in Settings</h3>
+  <p>They are separate downloads, and every file is checked. After that Protoke needs no connection.</p>
   <div class="tablewrap">
   <table>
-    <thead><tr><th>Model</th><th>What it does</th><th>Download</th></tr></thead>
+    <thead><tr><th>Model</th><th>What it does</th><th>Do you need it?</th></tr></thead>
     <tbody>
-      <tr><td>Parakeet</td><td>Writes down the words. On Apple silicon it runs on the graphics chip through MLX, elsewhere through ONNX Runtime</td><td><span class="pill found">Needed without timed lyrics</span></td></tr>
-      <tr><td>Music lyrics</td><td>Places words more precisely in singing, and finds sounds that are not words</td><td><span class="pill pub">Optional</span></td></tr>
-      <tr><td>Phonemes</td><td>Highlights the sounds inside a word. Also needs eSpeak NG, which the Mac app brings</td><td><span class="pill pub">Optional</span></td></tr>
-      <tr><td>Vocal separation</td><td>Lifts the voice out of the mix. Your own stems work too</td><td><span class="pill pub">Optional</span></td></tr>
+      <tr><td>Parakeet</td><td>Writes down the words</td><td><span class="pill found">Yes</span> unless your lyrics already have times</td></tr>
+      <tr><td>Music lyrics</td><td>Places sung words more precisely</td><td><span class="pill pub">Optional</span></td></tr>
+      <tr><td>Vocal separation</td><td>Lifts the voice out of the mix</td><td><span class="pill pub">Optional</span> your own stems work too</td></tr>
+      <tr><td>Acoustic recognition and sound timing</td><td>Finds the sounds inside a word</td><td><span class="pill pub">Optional</span> experimental</td></tr>
     </tbody>
   </table>
-  </div>
-  <p class="cap">You choose the downloads in Settings, and every file is checked. After that, everything runs on your computer without a connection.</p>
-
-  <div class="grid">
-    <div class="card">
-      <h3>Source</h3>
-      <div class="meta">MIT · Swift, Rust, C# and Python</div>
-      <p>The whole thing, including the tests and the release check that has to pass before anything ships.</p>
-      <div class="get"><a href="https://github.com/snepssen/protoke">github.com/snepssen/protoke →</a></div>
-    </div>
-    <div class="card">
-      <h3>Where it came from</h3>
-      <div class="meta">Split out of tools-core</div>
-      <p>It began as one directory of a utility repository and outgrew it. The other field tools are still there.</p>
-      <div class="get"><a href="https://snepssen.github.io/tools-core/">tools-core →</a></div>
-    </div>
-    <div class="card">
-      <h3>The voice</h3>
-      <div class="meta">Piper · GPL-3.0</div>
-      <p>The narration in the clip above was synthesised by Voice Forge, the text-to-speech half of this workshop.</p>
-      <div class="get"><a href="https://snepssen.github.io/voice-forge/">Voice Forge →</a></div>
-    </div>
   </div>

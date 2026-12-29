@@ -5,10 +5,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Protoke</title>
-<meta name="description" content="Turn a song into a karaoke video on your own computer. Protoke times the words, arranges the visuals and can add a singing protogen face. For macOS, Linux and Windows.">
-<meta property="og:title" content="Protoke">
-<meta property="og:description" content="A local karaoke studio: it listens to a song, times the words and arranges the video.">
+<title>Protoke: karaoke videos from your songs, on your own computer</title>
+<meta name="description" content="Turn a song into a karaoke video on your own computer. Protoke times the words, builds a light show from the music and can add a glowing face that sings along. For macOS, with previews for Linux and Windows.">
+<meta property="og:title" content="Protoke: karaoke videos from your songs, on your own computer">
+<meta property="og:description" content="Give it a song and get a karaoke video: timed words, a light show made from the music, and a face that sings along.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://snepssen.github.io/protoke/">
 <meta property="og:image" content="https://snepssen.github.io/protoke/preview.png">
@@ -53,10 +53,12 @@
       </span>
     </a>
     <div class="ecosystem-rail__jumps" role="navigation" aria-label="On this page">
-      <a href="#demo">Demo</a>
-      <a href="#app">Studio</a>
+      <a href="#studio">Studio</a>
+      <a href="#director">Auto Director</a>
+      <a href="#lyrics">Lyrics</a>
+      <a href="#face">The face</a>
       <a href="#install">Install</a>
-      <a href="#in-depth">How it works</a>
+      <a href="#in-depth">In depth</a>
       <a href="#contact">Contact</a>
     </div>
     <div class="ecosystem-rail__more" hidden>
@@ -94,215 +96,228 @@
 <header id="top" class="mast">
   <span class="badge"><span class="dot"></span>macOS · tested on Linux, Windows · MIT</span>
   <h1>Protoke</h1>
-  <p class="subhead">Give Protoke a song and it makes a karaoke video: it writes down the words, times them and arranges the picture to the music. Correct anything you like, add artwork or a protogen face that sings along, and export. Everything runs on your own computer.</p>
+  <p class="subhead">Give Protoke a song and get a karaoke video. It writes down the words, times each one and builds a light show from the music, with a glowing face that sings along if you like.</p>
   <div class="headmeta">
-    <span><b>14</b> dials shape the face</span>
-    <span><b>11</b> expressions</span>
-    <span><b>4</b> ways to highlight: word, syllable, sound or adaptive</span>
-    <span><b>1</b> engine for macOS, Linux and Windows</span>
-    <span><b>Local</b> recognition and rendering</span>
+    <span><b>Free</b> and open source</span>
+    <span><b>On your computer</b>: no account, no upload</span>
+    <span><b>1080p at 60 fps</b>, landscape or portrait</span>
   </div>
 </header>
 </div>
 <div class="wrap">
-
-<section id="demo">
-  <p class="eyebrow">Twenty-eight seconds</p>
-  <h2>Everything moving here was written into a subtitle file</h2>
-  <p class="lede">The voice is synthetic, from a locally trained Piper model. The background is one black PNG that never changes. Every eye, every mouth shape and every word of text is a single libass pass over that still — no frames were animated, and nothing was composited.</p>
-
-  <div class="player">
-    <video controls preload="metadata" poster="img/render-black.png" width="1600" height="900">
-      <source src="protoke-demo.mp4" type="video/mp4">
-      Your browser cannot play this clip. It is a 1.7 MB MP4 at
-      <a href="protoke-demo.mp4">protoke-demo.mp4</a>.
-    </video>
+  <div class="cta">
+    <a class="button" href="#install">Install Protoke</a>
+    <a class="button button--quiet" href="https://github.com/snepssen/protoke/releases/latest">All downloads</a>
   </div>
-  <p class="cap">27.5 seconds, 1920×1080, 1.7 MB. The mouth follows the words from their spelling; the eyes blink on their own schedule, roughly once every seven seconds. There is no beat in this recording, so the head breathes rather than nods — the tool measured that and said so in its log rather than inventing a tempo.</p>
 
-  <div class="readout three">
-    <div class="cell"><div class="n">601</div><div class="l">subtitle events drawing the face across those 28 seconds</div></div>
-    <div class="cell"><div class="n">668<small>kB</small></div><div class="l">the face's <b>.ass</b> track — the whole animation, as text</div></div>
-    <div class="cell"><div class="n">0</div><div class="l">image sequences, video layers or overlay renders</div></div>
+  <figure class="stage">
+    <div class="stage__screen">
+      <video id="demo" class="clip" muted loop playsinline preload="metadata" poster="img/demo.webp" width="1280" height="720" aria-label="A glowing yellow face sings a chorus while coloured ribbons move below it. The words light up as they are sung.">
+        <source src="demo.mp4" type="video/mp4">
+        Your browser cannot play this clip. You can <a href="demo.mp4">download it</a>.
+      </video>
+      <button class="stage__sound" id="demoSound" type="button" hidden>Play with sound</button>
+    </div>
+    <figcaption>Exported from Protoke 2.0 and only cut to length. The mouth follows the voice, each ribbon follows an instrument, and every word lights up when it is sung. The song is “Calm Before the Boom” by Sir Snepssen.</figcaption>
+  </figure>
+
+<section id="studio">
+  <p class="eyebrow">The studio</p>
+  <h2>From a song to a finished video</h2>
+  <p class="lede">One window, four workspaces, and a preview that stays in view while you work. What you see there is what you export.</p>
+
+  <div class="tour" id="tour">
+    <div class="tour__tabs" role="tablist" aria-label="Workspaces" hidden>
+      <button type="button" role="tab" id="tab-media" aria-controls="tour-media" aria-selected="true"><b>1</b> Media</button>
+      <button type="button" role="tab" id="tab-sync" aria-controls="tour-sync" aria-selected="false" tabindex="-1"><b>2</b> Sync</button>
+      <button type="button" role="tab" id="tab-studio" aria-controls="tour-studio" aria-selected="false" tabindex="-1"><b>3</b> Studio</button>
+      <button type="button" role="tab" id="tab-export" aria-controls="tour-export" aria-selected="false" tabindex="-1"><b>4</b> Export</button>
+    </div>
+
+    <figure class="window" id="tour-media">
+      <img src="img/mac-media.webp" alt="The Media workspace with one song. Its artwork, a snow leopard making a snow angel, fills the preview, and the matching lyrics and vocal stem are listed under it" loading="lazy" width="2560" height="1600">
+      <figcaption><strong>Media: add a song.</strong> Drop in a song, or its stems, or a whole album. Artwork and lyrics with the same name are found beside it. All you need is the song. Then press Prepare.</figcaption>
+    </figure>
+    <figure class="window" id="tour-sync">
+      <img src="img/mac-sync.webp" alt="The Sync workspace. The word “nose” is selected on the waveform and lit up in the preview" loading="lazy" width="2560" height="1600">
+      <figcaption><strong>Sync: check the words.</strong> Every word sits on the waveform where it was sung. If one is off, drag it. Words Protoke was unsure about are listed, so you don’t have to look for them.</figcaption>
+    </figure>
+    <figure class="window" id="tour-studio">
+      <img src="img/mac-character.webp" alt="The Studio workspace with an LED face between two banks of frequency bars, and the character controls beside it" loading="lazy" width="2560" height="1600">
+      <figcaption><strong>Studio: choose the look.</strong> Fonts, colours, the face and the effects. Changes show at once and never repeat the listening.</figcaption>
+    </figure>
+    <figure class="window" id="tour-export">
+      <img src="img/mac-export.webp" alt="The Export workspace with one song in the queue, the native renderer selected and the button Export 1 Video" loading="lazy" width="2560" height="1600">
+      <figcaption><strong>Export: get the video.</strong> One song or the whole queue, drawn on the graphics card. On an M1 MacBook Pro, this four-and-a-half-minute song took less than two and a half minutes.</figcaption>
+    </figure>
   </div>
 </section>
 
-<section id="app">
-  <p class="eyebrow">The studio</p>
-  <h2>From a song to a finished video</h2>
-  <p class="lede">Add a song, press Prepare, and Protoke listens to it: it separates the voice, writes down the words and times each one. Then you work on the finished video, not on a form. The preview stays in place while you move between four workspaces, and changing the look never repeats the analysis.</p>
+<section id="director">
+  <p class="eyebrow">Auto Director</p>
+  <h2>It plays your song like a stage show</h2>
+  <p class="lede">Protoke listens for beats, instruments and the shape of the song, then arranges the whole video. Quiet parts stay calm, choruses open up, and nothing flickers just because it can.</p>
 
-  <figure class="shot">
-    <img src="img/studio-direction.png" alt="Studio workspace with a glowing face between two banks of frequency bars and the lyric line “This face was” in the preview, and the Effects tab with Auto Director and a switch for each effect beside it" loading="lazy" width="1232" height="792">
-    <figcaption class="cap"><strong>Studio.</strong> Auto Director arranges scenes from the music. Choose how dramatic, how adventurous and in which style, or press Regenerate for another arrangement. The lyric timing stays exactly the same.</figcaption>
-  </figure>
-
-  <div class="studio-shots">
-    <figure class="shot">
-      <img src="img/studio-media.png" alt="Media workspace with one song, its artwork and its vocal stem, and a layout sketch in the preview" loading="lazy" width="1232" height="792">
-      <figcaption class="cap"><strong>Media.</strong> Add a finished song or your own stems, one song or a whole batch. Matching artwork and lyrics are found by name. All of them are optional.</figcaption>
+  <div class="pair">
+    <figure class="clipcard">
+      <video class="clip" muted loop playsinline preload="none" poster="img/demo-relay.webp" width="960" height="540" aria-label="An LED face sings between tall frequency bars that bend with the music">
+        <source src="demo-relay.mp4" type="video/mp4">
+      </video>
+      <figcaption><strong>Behind a face:</strong> ribbons, or tall bars that lean with the music, or both in turn.</figcaption>
     </figure>
-    <figure class="shot">
-      <img src="img/studio-sync.png" alt="Sync workspace with a waveform, the selected word “face”, its start and end times, and the state of each analysis stage" loading="lazy" width="1232" height="792">
-      <figcaption class="cap"><strong>Sync.</strong> Correct a word by dragging it on the waveform or typing its times. The side panel says which analysis stages ran.</figcaption>
-    </figure>
-    <figure class="shot">
-      <img src="img/studio-character.png" alt="Character controls beside a glowing orange LED face between green and red frequency bars, above the lyric line" loading="lazy" width="1232" height="792">
-      <figcaption class="cap"><strong>Character.</strong> An optional protogen face sings along, drawn smooth or as an LED matrix, flat or on a curved visor.</figcaption>
-    </figure>
-    <figure class="shot">
-      <img src="img/studio-export.png" alt="Export workspace with the renderer and the export folder beside the preview" loading="lazy" width="1232" height="792">
-      <figcaption class="cap"><strong>Export.</strong> Render one song or the whole queue on the graphics card, beside each song or into a folder you choose. Stop and continue at any time.</figcaption>
+    <figure class="clipcard">
+      <video class="clip" muted loop playsinline preload="none" poster="img/demo-artwork.webp" width="960" height="540" aria-label="A painted winter scene. Lamps and windows brighten with the voice while the lyrics light up">
+        <source src="demo-artwork.mp4" type="video/mp4">
+      </video>
+      <figcaption><strong>Over your artwork:</strong> lamps and windows light up with the voice. Lettering in the picture is never bent or moved.</figcaption>
     </figure>
   </div>
-  <h3>Auto Director plays your song like a stage show</h3>
-  <p>Behind a character, long ribbons follow single instruments and bars follow the sound, while the head moves on the beat. Over your artwork, lamps and windows light up with the voice. Quiet parts stay calm, drops open up, and lettering in your picture is never bent or moved.</p>
-  <figure class="shot">
-    <img src="img/director-looks.jpg" alt="The same moment of a song in both looks. Silk has long glowing ribbons under the face, Relay has tall orange and purple frequency bars on both sides of it" loading="lazy" width="1232" height="347">
-    <figcaption class="cap"><strong>Silk and Relay.</strong> Pick one, or let the director hand over between them. Profiles go from Precision Karaoke, which hardly moves, to Party Hard. Every effect has its own switch and strength, and Absurdity takes them past good taste.</figcaption>
-  </figure>
-  <h3>Your words stay your words</h3>
-  <p>When you add lyrics, every word is shown as you wrote it. Listening only decides when. Protoke tells you which words it heard differently, so you can check those.</p>
-  <h3>Fixed Focus lyrics</h3>
-  <p>Show whole lines, or keep the sung word in one place. In Fixed Focus each word replaces the last at the same spot, and the next words wait in a box of their own beside it, so your eyes can stay where they are.</p>
-  <figure class="shot">
-    <img src="img/studio-focus.png" alt="Studio workspace with the sung word “face” large in one place, the words “was drawn from” smaller to its right, and the Fixed Focus controls for size, box width, alignment and position" loading="lazy" width="1232" height="792">
-    <figcaption class="cap"><strong>Fixed Focus.</strong> Drag either text where you want it. Show one to five upcoming words or segments, or none. It follows the same word, syllable or sound timing as the lines.</figcaption>
-  </figure>
-  <p class="cap">Pictures of the Linux studio. The Mac and Windows studios have the same workspaces.</p>
 
-  <div class="tablewrap">
-  <table>
-    <thead><tr><th>Studio</th><th>Built with</th><th>Status</th></tr></thead>
-    <tbody>
-      <tr><td>macOS 14 or later</td><td>SwiftUI, Metal</td><td><span class="pill found">Tested most</span> on Apple silicon</td></tr>
-      <tr><td>Linux</td><td>GTK 4, Vulkan</td><td><span class="pill prov">Preview</span> tested in virtual machines, not yet on a physical graphics card</td></tr>
-      <tr><td>Windows</td><td>WPF, Direct3D 12 or Vulkan</td><td><span class="pill prov">Preview</span> tested automatically on Windows with software graphics, not yet used by hand</td></tr>
-    </tbody>
-  </table>
+  <figure class="window">
+    <img src="img/mac-effects.webp" alt="The Effects tab: Auto Director with profile, intensity, creativity and aesthetic, a Regenerate button, and a switch for each effect" loading="lazy" width="2560" height="1600">
+    <figcaption>Pick a profile, from Precision Karaoke, which hardly moves, to Party Hard. Press Regenerate for another arrangement. Every effect has its own switch and strength, and one dial called Absurdity goes past good taste.</figcaption>
+  </figure>
+</section>
+
+<section id="lyrics">
+  <p class="eyebrow">Lyrics</p>
+  <h2>Your words stay your words</h2>
+  <p class="lede">Add your lyrics and every word is shown exactly as you wrote it. Listening only decides when. No lyrics? Then Protoke writes them down itself, and you can correct them.</p>
+
+  <figure class="window">
+    <img src="img/mac-focus.webp" alt="Fixed Focus in the Studio workspace. The sung word stands large in one place, with the next words smaller beside it" loading="lazy" width="2560" height="1600">
+    <figcaption><strong>Fixed Focus.</strong> The sung word always appears in the same spot and the next ones wait beside it, so your eyes can stay where they are. Drag both where you want them.</figcaption>
+  </figure>
+
+  <div class="trio">
+    <div><h3>Whole lines</h3><p>Classic karaoke: one to five lines, low or in the middle, with the sung word lit.</p></div>
+    <div><h3>Fixed Focus</h3><p>One word at a time in a fixed place, with up to five words waiting next to it.</p></div>
+    <div><h3>Inside the word</h3><p>Light up syllables or single sounds where they are heard clearly. Experimental, on the Mac, for English.</p></div>
   </div>
-  <p>The three windows share one engine written in Swift, so a project saved on one system opens on another with the same words, timing and look. <a href="https://github.com/snepssen/protoke/blob/main/research/e35/PARITY.md">What works where, in detail</a>.</p>
+</section>
+
+<section id="face">
+  <p class="eyebrow">The face</p>
+  <h2>Eleven moods, and everything in between</h2>
+  <p class="lede">The face is inspired by protogens: a dark visor with glowing eyes and a mouth. It sings the words, blinks when it feels like it and moves its head to the beat.</p>
+
+  <div class="faces">
+    <figure><img src="img/face-visor.webp" alt="Visor smug face" loading="lazy" width="420" height="236"><figcaption>Visor smug</figcaption></figure>
+    <figure><img src="img/face-grin.webp" alt="Visor grin face" loading="lazy" width="420" height="236"><figcaption>Visor grin</figcaption></figure>
+    <figure><img src="img/face-hooked.webp" alt="Hooked face" loading="lazy" width="420" height="236"><figcaption>Hooked</figcaption></figure>
+    <figure><img src="img/face-sharp.webp" alt="Sharp face" loading="lazy" width="420" height="236"><figcaption>Sharp</figcaption></figure>
+    <figure><img src="img/face-smug.webp" alt="Smug face" loading="lazy" width="420" height="236"><figcaption>Smug</figcaption></figure>
+    <figure><img src="img/face-content.webp" alt="Content face" loading="lazy" width="420" height="236"><figcaption>Content</figcaption></figure>
+    <figure><img src="img/face-happy.webp" alt="Happy face" loading="lazy" width="420" height="236"><figcaption>Happy</figcaption></figure>
+    <figure><img src="img/face-wide.webp" alt="Wide eyed face" loading="lazy" width="420" height="236"><figcaption>Wide eyed</figcaption></figure>
+    <figure><img src="img/face-sleepy.webp" alt="Half asleep face" loading="lazy" width="420" height="236"><figcaption>Half asleep</figcaption></figure>
+    <figure><img src="img/face-delighted.webp" alt="Delighted face" loading="lazy" width="420" height="236"><figcaption>Delighted</figcaption></figure>
+    <figure><img src="img/face-curious.webp" alt="Curious face" loading="lazy" width="420" height="236"><figcaption>Curious</figcaption></figure>
+    <figure><img src="img/led.webp" alt="Delighted face drawn as an LED matrix" loading="lazy" width="420" height="236"><figcaption>Any of them, in LEDs</figcaption></figure>
+  </div>
+
+  <p>None of these are pictures. Each is a setting of fourteen dials, for things like how open the eyes are and how crooked the smile is. Anything between two moods is a face too, so it never jumps from one to the other. Make your own in the Face Editor and save it.</p>
+  <p>Draw it smooth or as an LED matrix, flat or on a curved visor, in any colour. Or switch it off: it is a guest, not the host.</p>
 </section>
 
 <section id="install">
   <p class="eyebrow">Get it</p>
   <h2>Install Protoke</h2>
-  <p class="lede">One line on macOS and Linux, a ZIP on Windows. The desktop studios need no Python, and the Mac app brings everything but the speech models.</p>
+  <p class="lede">On a Mac or on Linux, paste this into a terminal:</p>
 
   <div class="install">
     <div class="cmd">
-      <div class="cmdhead"><span class="os">macOS 14 or later · Linux x86-64 (preview)</span><button class="copy" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/snepssen/protoke/main/install.sh | sh">Copy</button></div>
+      <div class="cmdhead"><span class="os">macOS 14 or later · Linux x86-64</span><button class="copy" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/snepssen/protoke/main/install.sh | sh">Copy</button></div>
       <pre><code>curl -fsSL https://raw.githubusercontent.com/snepssen/protoke/main/install.sh | sh</code></pre>
     </div>
   </div>
 
-  <p><a href="https://github.com/snepssen/protoke/blob/main/install.sh">The script</a> downloads the newest release, checks it against the published checksums and puts Protoke in place. It never asks for a password. Protoke is signed ad hoc and not notarised by Apple yet, so on a Mac the script also removes the download mark that would stop it from opening.</p>
-  <p><strong>Windows (preview):</strong> download the ZIP from <a href="https://github.com/snepssen/protoke/releases">GitHub Releases</a>, extract all of it and run <code>Run-Protoke.cmd</code>. It is not signed, so Windows may warn you. It needs FFmpeg: <code>winget install Gyan.FFmpeg</code>.</p>
+  <p><a href="https://github.com/snepssen/protoke/blob/main/install.sh">The script</a> downloads the newest release, checks it against the published checksums and puts Protoke in place. It never asks for a password. Apple has not notarised Protoke yet, so on a Mac the script also removes the download mark that would stop it from opening.</p>
 
-  <h3>Or build it from source</h3>
-  <p>You need Swift 6 and FFmpeg with libass, plus GTK 4.4, GStreamer and Rust on Linux, or Rust and the .NET 10 SDK on Windows. The <a href="https://github.com/snepssen/protoke/blob/main/docs/build-and-release.md">build guide</a> has the details.</p>
+  <div class="trio">
+    <div><h3>macOS</h3><p>Apple silicon or Intel. Everything but the speech models is included. This is the version used and tested most.</p></div>
+    <div><h3>Linux <span class="pill prov">Preview</span></h3><p>For Ubuntu 24.04 and similar. The script names any system packages that are missing.</p></div>
+    <div><h3>Windows <span class="pill prov">Preview</span></h3><p>Extract the ZIP from <a href="https://github.com/snepssen/protoke/releases/latest">Releases</a> and run <code>Run-Protoke.cmd</code>. Windows may warn you, because it is not signed. Install FFmpeg first: <code>winget install Gyan.FFmpeg</code>.</p></div>
+  </div>
+
+  <h3>Then choose your models in Settings</h3>
+  <p>They are separate downloads, and every file is checked. After that Protoke needs no connection.</p>
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th>Model</th><th>What it does</th><th>Do you need it?</th></tr></thead>
+    <tbody>
+      <tr><td>Parakeet</td><td>Writes down the words</td><td><span class="pill found">Yes</span> unless your lyrics already have times</td></tr>
+      <tr><td>Music lyrics</td><td>Places sung words more precisely</td><td><span class="pill pub">Optional</span></td></tr>
+      <tr><td>Vocal separation</td><td>Lifts the voice out of the mix</td><td><span class="pill pub">Optional</span> your own stems work too</td></tr>
+      <tr><td>Acoustic recognition and sound timing</td><td>Finds the sounds inside a word</td><td><span class="pill pub">Optional</span> experimental</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="in-depth" class="folds">
+  <p class="eyebrow">In depth</p>
+  <h2>For the curious</h2>
+  <details class="fold" id="prepare">
+    <summary><span class="fold__title">What happens when you press Prepare</span><span class="fold__teaser">Seven steps between a sound file and a timed, arranged song.</span></summary>
+    <div class="fold__body">
+  <ol class="steps">
+    <li><b>The voice.</b> Protoke uses your vocal stem, or separates the voice from the mix if you installed that model.</li>
+    <li><b>The words.</b> Parakeet writes down what it hears, with a time for each word.</li>
+    <li><b>Your lyrics.</b> If you added them, what was heard is matched to what you wrote. Your spelling wins, and words that were heard differently are marked for you.</li>
+    <li><b>The timing.</b> A second model made for singing, if you installed it, refines where the words start.</li>
+    <li><b>The music.</b> Beats, bass, energy, instruments and the sections of the song.</li>
+    <li><b>The artwork.</b> Where the subject is, where lettering must be left alone, and which colours to use.</li>
+    <li><b>The arrangement.</b> Auto Director turns all of this into one plan. Preview and export both draw that same plan.</li>
+  </ol>
+  <p>Each step is saved. Changing a font or a face later only redraws the picture, and opening the song again starts from where you were.</p>
+  <p>The details are in the guides to <a href="https://github.com/snepssen/protoke/blob/main/docs/recognise-lyrics.md">lyrics</a>, <a href="https://github.com/snepssen/protoke/blob/main/docs/stems-and-music.md">stems and music</a> and <a href="https://github.com/snepssen/protoke/blob/main/docs/automatic-direction.md">Auto Director</a>.</p>
+    </div>
+  </details>
+  <details class="fold" id="platforms">
+    <summary><span class="fold__title">What runs where</span><span class="fold__teaser">Three windows, one engine, and what has been tested on each system.</span></summary>
+    <div class="fold__body">
+  <p>Each system has its own window, built with its own toolkit. Under them is one engine, written in Swift. A project saved on one system opens on another with the same words, timing and look.</p>
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th>System</th><th>Built with</th><th>Tested</th></tr></thead>
+    <tbody>
+      <tr><td>macOS 14 or later</td><td>SwiftUI, Metal</td><td><span class="pill found">Used by hand</span> on Apple silicon. The Intel version was only tested on Apple silicon, through Rosetta</td></tr>
+      <tr><td>Linux</td><td>GTK 4, Vulkan</td><td><span class="pill prov">Preview</span> in virtual machines, not yet on a physical graphics card</td></tr>
+      <tr><td>Windows</td><td>WPF, Direct3D 12 or Vulkan</td><td><span class="pill prov">Preview</span> automatically, with software graphics. Nobody has used the window by hand yet</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p><a href="https://github.com/snepssen/protoke/blob/main/research/e35/PARITY.md">What works where, in detail</a>.</p>
+    </div>
+  </details>
+  <details class="fold" id="source">
+    <summary><span class="fold__title">Build it from source</span><span class="fold__teaser">One command per system, with Swift 6 and FFmpeg installed.</span></summary>
+    <div class="fold__body">
+  <p>You need Swift 6 and FFmpeg with libass, plus GTK 4.4, GStreamer and Rust on Linux, or Rust and the .NET 10 SDK on Windows. The <a href="https://github.com/snepssen/protoke/blob/main/docs/build-and-release.md">build guide</a> has the details, including how to add speech recognition.</p>
 
   <div class="install">
     <div class="cmd">
-      <div class="cmdhead"><span class="os">Linux · native GTK studio</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; ./linux/start.sh">Copy</button></div>
-      <pre><code>git clone https://github.com/snepssen/protoke.git
-cd protoke
-./linux/start.sh</code></pre>
-    </div>
-    <div class="cmd">
-      <div class="cmdhead"><span class="os">macOS · native SwiftUI studio</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; ./start.sh">Copy</button></div>
+      <div class="cmdhead"><span class="os">macOS</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; ./start.sh">Copy</button></div>
       <pre><code>git clone https://github.com/snepssen/protoke.git
 cd protoke
 ./start.sh</code></pre>
     </div>
     <div class="cmd">
-      <div class="cmdhead"><span class="os">Windows · native WPF studio</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; .\windows\start.bat">Copy</button></div>
+      <div class="cmdhead"><span class="os">Linux</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; ./linux/start.sh">Copy</button></div>
+      <pre><code>git clone https://github.com/snepssen/protoke.git
+cd protoke
+./linux/start.sh</code></pre>
+    </div>
+    <div class="cmd">
+      <div class="cmdhead"><span class="os">Windows</span><button class="copy" type="button" data-copy="git clone https://github.com/snepssen/protoke.git &amp;&amp; cd protoke &amp;&amp; .\windows\start.bat">Copy</button></div>
       <pre><code>git clone https://github.com/snepssen/protoke.git
 cd protoke
 .\windows\start.bat</code></pre>
     </div>
   </div>
 
-  <p>Recognition runs on ONNX Runtime, which a build includes when you name the library: see the setup pages for <a href="https://github.com/snepssen/protoke/blob/main/linux/README.md">Linux</a>, <a href="https://github.com/snepssen/protoke/blob/main/windows/README.md">Windows</a> and <a href="https://github.com/snepssen/protoke/blob/main/README.md#macos">macOS</a>. Without it, Protoke still opens saved projects and songs with timed lyrics.</p>
-  <p>The browser studio and the command line remain, and use Python 3.10 or later. Run <code>./start.sh --browser</code>, or <code>.\start.bat</code> on Windows.</p>
-
-  <div class="tablewrap">
-  <table>
-    <thead><tr><th>Model</th><th>What it does</th><th>Download</th></tr></thead>
-    <tbody>
-      <tr><td>Parakeet</td><td>Writes down the words. On Apple silicon it runs on the graphics chip through MLX, elsewhere through ONNX Runtime</td><td><span class="pill found">Needed without timed lyrics</span></td></tr>
-      <tr><td>Music lyrics</td><td>Places words more precisely in singing, and finds sounds that are not words</td><td><span class="pill pub">Optional</span></td></tr>
-      <tr><td>Phonemes</td><td>Highlights the sounds inside a word. Also needs eSpeak NG, which the Mac app brings</td><td><span class="pill pub">Optional</span></td></tr>
-      <tr><td>Vocal separation</td><td>Lifts the voice out of the mix. Your own stems work too</td><td><span class="pill pub">Optional</span></td></tr>
-    </tbody>
-  </table>
-  </div>
-  <p class="cap">You choose the downloads in Settings, and every file is checked. After that, everything runs on your computer without a connection.</p>
-
-  <div class="grid">
-    <div class="card">
-      <h3>Source</h3>
-      <div class="meta">MIT · Swift, Rust, C# and Python</div>
-      <p>The whole thing, including the tests and the release check that has to pass before anything ships.</p>
-      <div class="get"><a href="https://github.com/snepssen/protoke">github.com/snepssen/protoke →</a></div>
-    </div>
-    <div class="card">
-      <h3>Where it came from</h3>
-      <div class="meta">Split out of tools-core</div>
-      <p>It began as one directory of a utility repository and outgrew it. The other field tools are still there.</p>
-      <div class="get"><a href="https://snepssen.github.io/tools-core/">tools-core →</a></div>
-    </div>
-    <div class="card">
-      <h3>The voice</h3>
-      <div class="meta">Piper · GPL-3.0</div>
-      <p>The narration in the clip above was synthesised by Voice Forge, the text-to-speech half of this workshop.</p>
-      <div class="get"><a href="https://snepssen.github.io/voice-forge/">Voice Forge →</a></div>
-    </div>
-  </div>
-</section>
-
-<section id="in-depth" class="folds">
-  <p class="eyebrow">In depth</p>
-  <h2>How it works</h2>
-  <details class="fold" id="how">
-    <summary><span class="fold__title">A face is cheaper as geometry than as pictures</span><span class="fold__teaser">The face is vector drawing commands in a second subtitle track, burned in by the ffmpeg pass that draws the lyrics anyway.</span></summary>
-    <div class="fold__body">
-  <p>The obvious way to put an animated face on a video is to render frames and composite them. That means an image sequence, an alpha channel, a second encoder pass, and a pile of intermediate files that all have to agree about size and frame rate.</p>
-  <p>ASS subtitles can draw filled vector shapes. libass is already in the ffmpeg command drawing the lyrics. So the face is emitted as drawing commands into a second subtitle track and burned in by the pass that was going to run anyway. One ffmpeg invocation, no intermediates, and the "animation" is a text file you can open and read.</p>
-  <p>The cost is that everything has to be expressible as outlines and timings, which turned out to be a useful constraint rather than a limit.</p>
-
-  <div class="note"><b>It is optional in both directions.</b> Switch the face off for a plain karaoke render, or drop the lyrics and the artwork and put the face alone on black over a voice track — which is what the clip above is.</div>
-    </div>
-  </details>
-  <details class="fold" id="face">
-    <summary><span class="fold__title">Eleven expressions, no sprite sheet</span><span class="fold__teaser">Expressions are points in a space of fourteen dials, so anything between two of them is a valid face.</span></summary>
-    <div class="fold__body">
-  <p class="lede">Early versions swapped between fixed shapes and looked exactly like that: rigid, held together with tape. The fix was to stop picking expressions and start blending dial values, the way a protogen firmware blends morph weights.</p>
-  <p>Six numbers describe an eye — openness, bow, slant, hook, roundness, weight. Six more describe the mouth. Two describe the whole face. Every named expression is just a point in that space, and anything between two of them is a valid face, so a blink is a continuous move rather than a cut.</p>
-
-  <div class="stage">
-    <canvas id="faceCanvas" width="1040" height="460" aria-label="Animated protogen-style visor face, blinking and breathing"></canvas>
-  </div>
-  <div class="stagebar">
-    <button class="primary" id="faceToggle" type="button" data-playing="false">Play the face</button>
-    <span class="status" id="faceStatus">64 frames · one loop</span>
-  </div>
-  <p class="cap">These are the renderer's own frames. The geometry was exported straight out of the Python that writes the subtitle track, so the page cannot drift from the videos — it has no drawing code of its own, only a replay loop. What you are watching is the idle state: breathing, because there is no beat.</p>
-
-  <div class="faces">
-    <div><b>◤‿◥</b><span>visor</span></div>
-    <div><b>◤w◥</b><span>grin</span></div>
-    <div><b>︿﹀</b><span>hooked</span></div>
-    <div><b>▶_◀</b><span>sharp</span></div>
-    <div><b>¬‿¬</b><span>smug</span></div>
-    <div><b>^_^</b><span>content</span></div>
-    <div><b>^w^</b><span>happy</span></div>
-    <div><b>o_o</b><span>wide</span></div>
-    <div><b>-_-</b><span>sleepy</span></div>
-    <div><b>^o^</b><span>delighted</span></div>
-    <div><b>owo</b><span>curious</span></div>
-  </div>
-  <p class="cap">Each of these is a set of dial values, not a drawing. <b>sharp</b> is the clearest case: anger reads as straight edges and stillness, so it raises the sharpness dial — which bends the curves toward their control polygons — and damps the idle motion, rather than swapping in an angry picture.</p>
+  <p>There is also a browser studio and a command line, which use Python 3.10 or later: run <code>./start.sh --browser</code>, or <code>.\start.bat</code> on Windows.</p>
     </div>
   </details>
 </section>
@@ -425,7 +440,7 @@ cd protoke
 <section id="contact">
   <p class="eyebrow">Get in touch</p>
   <h2>If something looks wrong, say so</h2>
-  <p>Bug reports and shape critiques are equally welcome — the face got most of its improvements from someone describing exactly what looked off about it.</p>
+  <p>Bug reports and strong opinions about faces are equally welcome. The face got most of its improvements from someone describing exactly what looked off about it.</p>
   <p>Its tests pass on Linux and Windows, but nobody has used it there by hand yet. If you use it on one of them, say what happened, working or not.</p>
   <div class="contact-card">
     <a href="https://github.com/snepssen/protoke/issues">Open an issue<span>github.com/snepssen/protoke ↗</span></a>
@@ -435,12 +450,12 @@ cd protoke
 </section>
 
 <footer>
-  Protoke is MIT licensed. Source audio, lyric sheets and rendered videos are yours and stay outside the repository.
+  <p>Protoke is MIT licensed. Your songs, lyrics and videos stay yours, and stay on your computer.</p>
+  <p>The song and artwork on this page are “Calm Before the Boom” by Sir Snepssen. They are not covered by the MIT licence.</p>
 </footer>
 
 </div>
 
-<script src="face-loop.js"></script>
 <script src="site.js"></script>
 <script src="ecosystem.js"></script>
 </body>

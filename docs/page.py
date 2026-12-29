@@ -5,62 +5,66 @@ is build.py's, shared byte-identically with every other project here. What is
 in this file is what belongs to this page alone.
 
 Each section names an HTML partial under `sections/`, so its markup stays
-markup in a file an editor understands. build.py also takes structured blocks,
-which siphon's page uses, for content regular enough to be worth it.
+markup in a file an editor understands.
+
+The pictures are the Mac app's own window and the clips are its own exports.
+website.md says how to make them again.
 """
+
+from pathlib import Path
+
+SECTIONS = Path(__file__).resolve().parent / "sections"
 
 PAGE = {
     "meta": {
         "slug": "protoke",
         "name": "Protoke",
-        "title": "Protoke",
+        "title": "Protoke: karaoke videos from your songs, on your own computer",
         "license": "MIT",
         "fonts": "fonts.css",
-        "description": "Turn a song into a karaoke video on your own computer. Protoke times the words, arranges the visuals and can add a singing protogen face. For macOS, Linux and Windows.",
-        "og_description": "A local karaoke studio: it listens to a song, times the words and arranges the video.",
-        "contact_note": 'Bug reports and shape critiques are equally welcome — the face got most of its improvements from someone describing exactly what looked off about it.',
-        "subhead": "Give Protoke a song and it makes a karaoke video: it writes down the words, times them and arranges the picture to the music. Correct anything you like, add artwork or a protogen face that sings along, and export. Everything runs on your own computer.",
+        "description": "Turn a song into a karaoke video on your own computer. Protoke times the words, builds a light show from the music and can add a glowing face that sings along. For macOS, with previews for Linux and Windows.",
+        "og_description": "Give it a song and get a karaoke video: timed words, a light show made from the music, and a face that sings along.",
+        "contact_note": "Bug reports and strong opinions about faces are equally welcome. The face got most of its improvements from someone describing exactly what looked off about it.",
+        "subhead": "Give Protoke a song and get a karaoke video. It writes down the words, times each one and builds a light show from the music, with a glowing face that sings along if you like.",
         "stats": [
-            "<b>14</b> dials shape the face",
-            "<b>11</b> expressions",
-            "<b>4</b> ways to highlight: word, syllable, sound or adaptive",
-            "<b>1</b> engine for macOS, Linux and Windows",
-            "<b>Local</b> recognition and rendering",
+            "<b>Free</b> and open source",
+            "<b>On your computer</b>: no account, no upload",
+            "<b>1080p at 60 fps</b>, landscape or portrait",
         ],
-        "scripts": ["face-loop.js", "site.js"],
+        "scripts": ["site.js"],
+        "folds": {"eyebrow": "In depth", "heading": "For the curious", "jump": "In depth"},
     },
+    "header_blocks": [
+        {"kind": "raw", "html": (SECTIONS / "hero.html").read_text(encoding="utf-8").rstrip("\n")},
+    ],
     "sections": [
     {
-        "id": "demo",
-        "jump": "Demo",
-        "eyebrow": "Twenty-eight seconds",
-        "heading": "Everything moving here was written into a subtitle file",
-        "body": "demo.html",
+        "id": "studio",
+        "jump": "Studio",
+        "eyebrow": "The studio",
+        "heading": "From a song to a finished video",
+        "body": "studio.html",
     },
     {
-        "id": "how",
-        "jump": "How",
-        "eyebrow": "Why it works this way",
-        "heading": "A face is cheaper as geometry than as pictures",
-        "fold": True,
-        "teaser": 'The face is vector drawing commands in a second subtitle track, burned in by the ffmpeg pass that draws the lyrics anyway.',
-        "body": "how.html",
+        "id": "director",
+        "jump": "Auto Director",
+        "eyebrow": "Auto Director",
+        "heading": "It plays your song like a stage show",
+        "body": "director.html",
+    },
+    {
+        "id": "lyrics",
+        "jump": "Lyrics",
+        "eyebrow": "Lyrics",
+        "heading": "Your words stay your words",
+        "body": "lyrics.html",
     },
     {
         "id": "face",
         "jump": "The face",
         "eyebrow": "The face",
-        "heading": "Eleven expressions, no sprite sheet",
-        "fold": True,
-        "teaser": 'Expressions are points in a space of fourteen dials, so anything between two of them is a valid face.',
+        "heading": "Eleven moods, and everything in between",
         "body": "face.html",
-    },
-    {
-        "id": "app",
-        "jump": "Studio",
-        "eyebrow": "The studio",
-        "heading": "From a song to a finished video",
-        "body": "app.html",
     },
     {
         "id": "install",
@@ -69,10 +73,32 @@ PAGE = {
         "heading": "Install Protoke",
         "body": "install.html",
     },
+    {
+        "id": "prepare",
+        "heading": "What happens when you press Prepare",
+        "fold": True,
+        "teaser": "Seven steps between a sound file and a timed, arranged song.",
+        "body": "prepare.html",
+    },
+    {
+        "id": "platforms",
+        "heading": "What runs where",
+        "fold": True,
+        "teaser": "Three windows, one engine, and what has been tested on each system.",
+        "body": "platforms.html",
+    },
+    {
+        "id": "source",
+        "heading": "Build it from source",
+        "fold": True,
+        "teaser": "One command per system, with Swift 6 and FFmpeg installed.",
+        "body": "source.html",
+    },
     {"folds": True},
     {"grid": True},
     ],
     "footer": [
-        "Protoke is MIT licensed. Source audio, lyric sheets and rendered videos are yours and stay outside the repository.",
+        "Protoke is MIT licensed. Your songs, lyrics and videos stay yours, and stay on your computer.",
+        "The song and artwork on this page are “Calm Before the Boom” by Sir Snepssen. They are not covered by the MIT licence.",
     ],
 }

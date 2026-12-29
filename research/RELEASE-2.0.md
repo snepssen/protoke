@@ -11,7 +11,7 @@ Written 27 December 2026 (E50), updated through E59, from the code, the reports 
 | 1.3 | The whole workflow by hand from the final archive, on each system that is offered | **Done on Apple silicon** (E52), in the window and in a simulated clean account. Intel through Rosetta only. Windows and Linux by automatic tests only, which is why they are previews |
 | 1.4 | Build the archives on GitHub, not on the maintainer's Mac: a local build holds folder names of its disk (`protokehear`) | **Shown** (E52). `release.yml` does it again for the tag |
 | 1.6 | The problems the owner found in use: director, effects, lyrics, import | **Built** (E54, E58, E59): new looks, every effect native with a live preview, supplied lyrics kept, an import that asks |
-| 1.5 | Release text, then merge to `main` and the `v2.0.0` tag, which makes a draft release | Approved on 29 December 2026. The draft is for the owner to check and publish |
+| 1.5 | Release text, then merge to `main` and the `v2.0.0` tag, which makes a draft release | Done. 2.0.0 was published on 29 December 2026, and the public install command installs it on an M1 Mac |
 
 ## 2. Blocks the optional sound timing only
 
