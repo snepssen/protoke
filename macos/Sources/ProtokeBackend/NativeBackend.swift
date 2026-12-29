@@ -538,7 +538,7 @@ public final class NativeBackend: StudioBackend {
     private func application() -> OrderedJSON {
         let info = resources.flatMap { try? OrderedJSON.parse(Data(contentsOf: $0.appendingPathComponent("build-info.json"))) }
         let version = SupportSession.version(info?["version"]?.text), variant = SupportSession.tag(info?["variant"]), commit = info?["commit"]?.text ?? ""
-        return .object([("name", .string("Protoke")), ("version", version == .null ? .string("2.0.0") : version),
+        return .object([("name", .string("Protoke")), ("version", version == .null ? .string("2.0.1") : version),
                         ("variant", variant == .null ? .string("source") : variant),
                         ("commit", commit.range(of: "^[0-9a-f]{40}$", options: .regularExpression) != nil ? .string(commit) : .null)])
     }

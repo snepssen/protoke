@@ -35,7 +35,7 @@ On an Intel Mac substitute `macos-x64` in the last command. Choose a native shel
 ```sh
 python3 scripts/media_tools.py build MEDIA_FOLDER --sources SOURCE_FOLDER --download
 PROTOKE_MEDIA_TOOLS=MEDIA_FOLDER ./macos/build.sh
-python3 scripts/media_tools.py sources Protoke-2.0.0-media-tools-source.tar --sources SOURCE_FOLDER
+python3 scripts/media_tools.py sources Protoke-2.0.1-media-tools-source.tar --sources SOURCE_FOLDER
 ```
 
 FFmpeg with x264 and eSpeak NG are GPL programs. Whoever publishes such an app must publish that source archive beside it. The release workflow does this and refuses to assemble a release without it.
@@ -47,7 +47,7 @@ Install Swift 6.2.4, Rust 1.91.1, the .NET SDK pinned in [global.json](../global
 ```powershell
 $env:PROTOKE_ONNX_LIBRARY = python scripts/fetch_runtime.py windows-x64 onnx
 C:\msys64\usr\bin\pacman.exe -Sy --needed mingw-w64-ucrt-x86_64-libass
-python scripts/windows_libass.py libass --sources Protoke-2.0.0-windows-libass-source.tar
+python scripts/windows_libass.py libass --sources Protoke-2.0.1-windows-libass-source.tar
 $env:PROTOKE_LIBASS_FOLDER = "$PWD\libass"
 $env:PATH += ";$PWD\libass"
 .\windows\start.bat
@@ -93,7 +93,7 @@ The hosted matrix uses `ubuntu-24.04` (x64), `windows-2025` (x64), `macos-26` (a
 
 Run the stand-alone checks locally with `python3 scripts/check_release.py`, `python3 scripts/ci_check.py legacy` and `python3 scripts/ci_check.py backend`. With Python 3.13 and the hashed dependencies in `release/requirements-ci.lock`, run `python3 scripts/ci_check.py ort`. The Python guard catches application-level DNS and outbound socket attempts. It allows the native app and backend to communicate over loopback. The render fixture checks positions, timing and colours with tolerances so font rasterization may vary. On sixth-pass sources the same fixture includes an unresolved occurrence and renders without an approval step.
 
-Python CI uses architecture-specific wheels and an OS-, architecture- and lock-based pip cache. Swift core and the GTK app use local packages. The experimental Swift ONNX wrapper uses a pinned revision only in its explicit job. Linux system packages follow the Ubuntu repositories. macOS CI uses checksummed, architecture-specific FFmpeg and FFprobe builds from the ffmpeg-static b6.1.1 release. Local macOS builds can use Homebrew. [Pinned CI media tools](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1). `BUILD.json` records observed tool versions for investigation. The commands reproduce the package structure and validation against a given source revision. OS toolchain, signatures, timestamps and package feeds can change archive bytes.
+Python CI uses architecture-specific wheels and an OS-, architecture- and lock-based pip cache. Swift core and the GTK app use local packages, and [acoustic-core](https://github.com/snepssen/acoustic-core) at an exact version. The experimental Swift ONNX wrapper uses a pinned revision only in its explicit job. Linux system packages follow the Ubuntu repositories. macOS CI uses checksummed, architecture-specific FFmpeg and FFprobe builds from the ffmpeg-static b6.1.1 release. Local macOS builds can use Homebrew. [Pinned CI media tools](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1). `BUILD.json` records observed tool versions for investigation. The commands reproduce the package structure and validation against a given source revision. OS toolchain, signatures, timestamps and package feeds can change archive bytes.
 
 ## Draft a release
 

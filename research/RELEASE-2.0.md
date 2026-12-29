@@ -12,6 +12,7 @@ Written 27 December 2026 (E50), updated through E59, from the code, the reports 
 | 1.4 | Build the archives on GitHub, not on the maintainer's Mac: a local build holds folder names of its disk (`protokehear`) | **Shown** (E52). `release.yml` does it again for the tag |
 | 1.6 | The problems the owner found in use: director, effects, lyrics, import | **Built** (E54, E58, E59): new looks, every effect native with a live preview, supplied lyrics kept, an import that asks |
 | 1.5 | Release text, then merge to `main` and the `v2.0.0` tag, which makes a draft release | Done. 2.0.0 was published on 29 December 2026, and the public install command installs it on an M1 Mac |
+| 1.6 | Version 2.0.1: phoneme results that got lost on Windows, and acoustic-core | Draft made on 29 December 2026, for the owner to check and publish |
 
 ## 2. Blocks the optional sound timing only
 
