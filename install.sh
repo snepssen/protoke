@@ -17,7 +17,7 @@
 # The app is signed ad hoc and not notarised by Apple, so macOS would refuse to
 # open it otherwise. The checksum above is then what tells you the file is ours.
 #
-# PROTOKE_VERSION=2.0.0 picks a release. PROTOKE_FROM=FOLDER installs from a
+# PROTOKE_VERSION=2.0.1 picks a release. PROTOKE_FROM=FOLDER installs from a
 # folder with an archive and its SHA256SUMS, without the network.
 set -eu
 

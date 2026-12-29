@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "protoke"
-version = "2.0.0"
+version = "2.0.1"
 description = "Karaoke and narration videos fronted by an animated protogen visor face"
 readme = "README.md"
 requires-python = ">=3.10"

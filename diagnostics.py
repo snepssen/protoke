@@ -253,7 +253,7 @@ def application_info():
         manifest = json.loads((here / "build-info.json").read_bytes())
     except (OSError, ValueError):
         manifest = {}
-    return {"name": "Protoke", "version": version(manifest.get("version")) or "2.0.0",
+    return {"name": "Protoke", "version": version(manifest.get("version")) or "2.0.1",
             "variant": tag(manifest.get("variant")) or "source",
             "commit": manifest.get("commit") if re.fullmatch(r"[0-9a-f]{40}", manifest.get("commit", "")) else None}
 
