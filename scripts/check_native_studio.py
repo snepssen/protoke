@@ -71,11 +71,12 @@ def check(cli, folder):
         assert preview["composition"]["layers"][0]["ambient"] is True, preview
         batch = prepare(ready, audio, "party", visualOverride=True, compositionMode="legacy")
         preview = ci_check.api(ready, "api/studio/gpu-preview", {**request, "jobId": batch})
-        assert "fallback" not in preview, preview   # frame motion has a live preview since E59
+        # This drives the Python studio, which keeps FFmpeg for frame motion. The native applications draw it themselves.
+        assert "Shuffle with frame motion requires Compatibility." == preview["fallback"], preview
         ci_check.api(ready, "api/studio/render", {"jobId": batch, "renderer": "automatic"})
-        moving = ci_check.result(ready, batch, {"done"})
-        assert not any("compatibility renderer" in str(line) for line in moving["log"]), moving
-        print("Native still, ambient and moving previews and decoded exports verified.")
+        fallback = ci_check.result(ready, batch, {"done"})
+        assert any("Using the compatibility renderer" in str(line) for line in fallback["log"]), fallback
+        print("Native still and ambient previews, decoded export, and frame-warp fallback verified.")
         if importlib.util.find_spec("numpy"):
             automation(cli, ready, folder)
 
