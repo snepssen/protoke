@@ -7,7 +7,7 @@ Written 27 December 2026 (E50), updated through E59, from the code, the reports 
 | | Task | Done when |
 |---|---|---|
 | 1.1 | Version 2.0.0 in `pyproject.toml`, `workshop/__init__.py`, `diagnostics.py` and `NativeBackend.swift` | **Done** (E51). `release.py` packages under that name |
-| 1.2 | Hosted build and tests of the present code | **Done** for E52 to E54. All four systems and the release rehearsal passed on `release-candidate/2.0.0`. To be repeated with E59 |
+| 1.2 | Hosted build and tests of the present code | **Done** for E52 to E54. All four systems and the release rehearsal passed on `release-candidate/2.0.0`. With E59 all four systems pass again (29 December 2026), and both Mac archives pass the whole workflow on an M1, Intel through Rosetta |
 | 1.3 | The whole workflow by hand from the final archive, on each system that is offered | **Done on Apple silicon** (E52), in the window and in a simulated clean account. Intel through Rosetta only. Windows and Linux by automatic tests only, which is why they are previews |
 | 1.4 | Build the archives on GitHub, not on the maintainer's Mac: a local build holds folder names of its disk (`protokehear`) | **Shown** (E52). `release.yml` does it again for the tag |
 | 1.6 | The problems the owner found in use: director, effects, lyrics, import | **Built** (E54, E58, E59): new looks, every effect native with a live preview, supplied lyrics kept, an import that asks |
