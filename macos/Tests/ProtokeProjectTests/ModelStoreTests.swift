@@ -313,7 +313,7 @@ import Testing
         _ = try? await work.value
     }
 
-    /// The sound timing model until it is published: nothing to download, unless someone names where it is.
+    /// A model without a public address: nothing to download, unless someone names where it is.
     @Test func anUnpublishedModelInstallsOnlyFromANamedAddress() async throws {
         let staged = PinnedModel(id: "test", title: "test model", repository: "test", revision: "1.0.0", licence: "MIT", staging: "TEST_SOURCE", files: model.files)
         #expect(!store().isOffered(staged) && store().isOffered(model))
@@ -328,10 +328,13 @@ import Testing
         #expect(try store().remove(staged).state == .absent)
     }
 
-    @Test func theSoundTimingModelCarriesItsCreditsAndIsWhatTheAppRuns() {
-        let files = ModelCatalogue.wordSounds.files
+    @Test func theSoundTimingModelCarriesItsCreditsAndComesFromItsOwnRelease() throws {
+        let model = ModelCatalogue.wordSounds, files = model.files
         #expect(Set(files.map(\.name)) == ["word-sounds.json", "manifest.json", "NOTICE.txt", "CC-BY-4.0.txt", "CC0-1.0.txt"])
-        #expect(ModelStore(root: root, environment: [:]).isOffered(ModelCatalogue.wordSounds) == false)
+        let plain = ModelStore(root: root, environment: [:]), named = ModelStore(root: root, environment: ["PROTOKE_WORD_SOUNDS_SOURCE": "https://example.com/m"])
+        #expect(plain.isOffered(model))
+        #expect(try plain.address(model, files[0]).absoluteString == "https://github.com/snepssen/protoke/releases/download/sound-timing-\(model.revision)/word-sounds.json")
+        #expect(try named.address(model, files[0]).absoluteString == "https://example.com/m/word-sounds.json")
     }
 
     @Test func anOverrideComesFirstAndPlainAddressesAreRefused() async throws {

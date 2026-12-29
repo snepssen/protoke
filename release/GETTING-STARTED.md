@@ -21,10 +21,8 @@ The archive launches with its bundled compositor, which needs a Vulkan or
 Direct3D 12 driver. On Linux, also install libass and the Vulkan loader. The
 Windows archive brings libass.
 
-Choose a renderer in **Export** and a music preset in **Studio**. The preview
-shows the same composition. Changing a prepared modulation route updates
-the next proof and export. Use **Save with Song** to retain the edit. The
-prepared recipe uses the same timing and effect values on each operating
+Choose a renderer in **Export** and the look in **Studio**. The preview shows
+the same composition, with the same timing and effect values on each operating
 system. FFmpeg stays available for compatibility export and portable encoding.
 
 From the package's `App` directory, run `protoke-render --list-devices` or

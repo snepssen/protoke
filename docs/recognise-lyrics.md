@@ -29,7 +29,7 @@ Times you set by hand always stay. Opening a song that was prepared before this 
 
 **Sound timing** highlights syllables and sounds inside a word where they are heard clearly. It is off by default and never moves a word: other words are highlighted whole, as before.
 
-1. In **Settings**, set up **Sound timing (experimental)**. It also needs **Acoustic recognition** and eSpeak NG; Settings and Media say what is missing. Its model is not published yet, so the row appears only in builds that have been given a source for it.
+1. In **Settings**, set up **Sound timing (experimental)**. It also needs **Acoustic recognition** and eSpeak NG; Settings and Media say what is missing. Its model is a download of 0.8 MB from [its own release](https://github.com/snepssen/protoke/releases/tag/sound-timing-1.0.0), checked against its checksum.
 2. In **Media**, under Analysis, turn on **Experimental sound timing**, then prepare the song.
 3. In **Sync**, choose under **Highlighting**: Word, Syllable, Sound group or Automatic adaptive.
 

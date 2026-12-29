@@ -62,7 +62,7 @@ The contract stays fixed throughout: the Python service's HTTP API stays valid w
 9. **Done, E34.** A real new account downloaded the models and made a video. **Next:** E35.
 10. **Done, E35 increments 1 to 4.** Linux prepares, edits and exports songs without Python, in the E28 workspace. Increment 5 wrote the Windows core and connection, increment 6 the E28 workspace in WPF, increment 7 ran them on GitHub's Windows machines. **Next:** people trying it on their own computers. See [the handover](e35/HANDOVER.md).
 11. **Done, E49.** The display rules of sound timing. Its learned judgement of cuts is ported but not used.
-12. **Done, E50.** Sound timing passed on one unseen singer and is an optional model installed from Settings, not published. Further acoustic research belongs to Acoustic Core.
+12. **Done, E50.** Sound timing passed on one unseen singer and is an optional model installed from Settings, published on 29 December 2026 as [`sound-timing-1.0.0`](https://github.com/snepssen/protoke/releases/tag/sound-timing-1.0.0). Further acoustic research belongs to Acoustic Core.
 13. **Done on this Mac, E51.** Release engineering: own media tools for macOS 14, version 2.0.0, signing prepared, other languages kept whole (report).
 14. **Done, E52.** The hosted release candidate: archives for all four systems built on GitHub, an installer, Windows licences settled. **Next:** the `v2.0.0` release ([RELEASE-2.0.md](RELEASE-2.0.md)).
 15. **Done, E53.** Fixed Focus: the sung text in one place, upcoming text in a box beside it.

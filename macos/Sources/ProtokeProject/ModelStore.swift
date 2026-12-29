@@ -268,15 +268,15 @@ public struct ModelStore: Sendable {
     private func source(_ model: PinnedModel) -> URL? { model.staging.flatMap { environment[$0] }.flatMap { $0.isEmpty ? nil : URL(string: $0) } }
 
     /// Whether there is an address to download it from.
-    public func isOffered(_ model: PinnedModel) -> Bool { model.staging == nil || source(model) != nil }
+    public func isOffered(_ model: PinnedModel) -> Bool { model.staging == nil || model.address != nil || source(model) != nil }
 
     /// `HF_ENDPOINT` names a mirror, as it does for Hugging Face's own tools.
     public func address(_ model: PinnedModel, _ file: PinnedModel.File) throws -> URL {
-        if let staging = model.staging {
-            guard let source = source(model) else { throw Failure("The \(model.title) is not published yet, so it cannot be downloaded.") }
+        if let staging = model.staging, let source = source(model) {
             guard ModelTransfer.isAcceptable(source) else { throw Failure("\(staging) must be an https address.") }
             return source.appendingPathComponent(file.name)
         }
+        guard isOffered(model) else { throw Failure("The \(model.title) is not published yet, so it cannot be downloaded.") }
         if let address = model.address, let url = URL(string: address) { return url.appendingPathComponent(file.name) }
         let named = environment["HF_ENDPOINT"].flatMap { $0.isEmpty ? nil : $0 } ?? "https://huggingface.co"
         guard var url = URL(string: named), ModelTransfer.isAcceptable(url) else {

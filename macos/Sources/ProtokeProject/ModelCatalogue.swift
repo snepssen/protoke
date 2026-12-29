@@ -32,8 +32,8 @@ public struct PinnedModel: Sendable, Identifiable, Equatable {
     public let address: String?
     /// Also used from `models` itself, where Protoke's Python packages keep theirs.
     public let isShared: Bool
-    /// For a model that has no public address yet: an environment variable naming an
-    /// https or local address that holds its files.
+    /// An environment variable naming an https or local address to take the files from instead.
+    /// A model with this but no `address` is not public yet.
     public let staging: String?
 
     public init(id: String, title: String, repository: String, revision: String, licence: String,
@@ -95,11 +95,11 @@ public enum ModelCatalogue {
             .init("UVR-MDX-NET-Inst_HQ_3.onnx", 66_759_214, "317554b07fe1ea5279a77f2b1520a41ea4b93432560c4ffd08792c30fddf9adc"),
         ])
 
-    /// Experimental timing inside words. Not published yet, so it installs only from an address someone names.
-    /// Made by `research/e50/package50.py`; the credits travel with the weights.
+    /// Experimental timing inside words: Protoke's own model, a release of its own. The credits travel with the weights.
     public static let wordSounds = PinnedModel(
         id: "word-sounds", title: "sound timing model", repository: "word-sounds",
-        revision: "1.0.0", licence: "MIT, with credits", override: "PROTOKE_WORD_SOUNDS_DIR", staging: "PROTOKE_WORD_SOUNDS_SOURCE", files: [
+        revision: "1.0.0", licence: "MIT, with credits", override: "PROTOKE_WORD_SOUNDS_DIR",
+        address: "https://github.com/snepssen/protoke/releases/download/sound-timing-1.0.0", staging: "PROTOKE_WORD_SOUNDS_SOURCE", files: [
             .init("word-sounds.json", 831_817, "b64f6fb56738497ed3312554f076452e201e72d9219debe9b049d7e45bd3ec5e"),
             .init("manifest.json", 2_888, "c77a2f377aa15c8fff8278ada1d59fab45b45d757c581e24d851fb0ffe06bdd4"),
             .init("NOTICE.txt", 1_346, "0cd082d521f8f6fec86c416b7d6a44f59c3a20806b014aae75ebffe189d0d522"),

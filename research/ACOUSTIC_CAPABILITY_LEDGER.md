@@ -171,7 +171,7 @@ E47 put it in the Mac app.
 
 E45 cut its evidence to E9, the phoneme recogniser and the small E42 network; `real-3`, E37 and E40 together add under one point there.
 E46 tried performed pronunciations and repeats. Nothing was adopted.
-E47 runs it natively as **Experimental sound timing**: macOS only, off by default, on a local branch, model not published (an optional download since E50).
+E47 runs it natively as **Experimental sound timing**: macOS only, off by default, in 2.0 with its model as an optional download.
 Stage name `sounds`. It changes highlighting inside words, never word edges. Two of its parity limits were narrowly missed for a known
 reason. In a listening check of 100 chosen words from eight songs, 85 % (confident words) and 92 % (uncertain words) of its shown cuts
 were within 30 ms of the listener's mark for the same sound, against 63 % and 74 % for the phoneme aligner. One listener, not a blind test.

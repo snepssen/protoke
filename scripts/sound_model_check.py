@@ -1,9 +1,10 @@
-"""The optional sound timing model in the packaged Mac app, from "cannot be had" to installed, damaged, offline and removed.
+"""The optional sound timing model in the packaged Mac app, from not installed to installed, damaged, repaired and removed.
 
     python scripts/sound_model_check.py Protoke.app --package FOLDER --song AUDIO --work FOLDER [--output REPORT.json]
 
-FOLDER is what research/e50/package50.py makes. A server on this computer hands it out, so nothing is published. Uses the
-sandbox and the session of native_only_check.py: a home folder of its own, and Python cannot run unseen.
+FOLDER holds the five files of the release `sound-timing-1.0.0`. A server on this computer hands them out, spoiled ones
+too; the repair downloads the published model from GitHub. Uses the sandbox and the session of native_only_check.py: a home
+folder of its own, and Python cannot run unseen.
 """
 import argparse
 from functools import partial
@@ -73,7 +74,9 @@ def main():
 
     staged = {"PROTOKE_WORD_SOUNDS_SOURCE": source}
     s = session()
-    check.note("not published: no row and no switch", state(s) is None and switch(s) == (None, None))
+    missing = (False, "Its model is not installed. Set it up in Settings.")
+    row = state(s)
+    check.note("offered, not installed", row and not row["ready"] and not row["model"] and switch(s) == missing, str(switch(s)))
     song = options.work / "song"
     shutil.copytree(options.song.parent, song)
     track, _ = s.open(song / options.song.name, **LOOK, experimentalWordSounds=True)
@@ -81,8 +84,6 @@ def main():
     ordinary = [(w["text"], w["start"], w["end"]) for w in track["words"]]
 
     s = session(**staged)
-    row = state(s)
-    check.note("with an address: offered, not installed", row and not row["ready"] and not row["model"] and switch(s) == (False, "Its model is not installed. Set it up in Settings."), str(switch(s)))
     Handler.spoil = True
     row = act(s, "setup")
     check.note("wrong bytes are refused with a reason", not row["model"] and "checksum" in (row["error"] or ""), row["error"])
@@ -121,10 +122,10 @@ def main():
     row = act(s, "check")
     check.note("a damaged file is found", "damaged" in (row["error"] or "") and not row["ready"] and switch(s) == (False, "Its model is damaged. Set it up again in Settings."), f"{row['error']} / {switch(s)}")
     row = act(s, "setup")
-    check.note("no address: repair says why it cannot", "not published" in (row["error"] or ""), row["error"])
+    check.note("repaired from the published release", row["ready"] and not row["error"] and file.read_bytes() == good and switch(s) == (True, None), row["error"] or "")
     row = s.ask("studio/component-remove", {"component": NAME, "confirmed": True})
     check.note("removed, nothing left behind", not folder.exists() and not folder.parent.exists() and row["removable"] == 0)
-    check.note("row and switch are gone again", state(s) is None and switch(s) == (None, None))
+    check.note("offered again after that", not state(s)["model"] and switch(s) == missing, str(switch(s)))
     again, _ = s.open(options.work / "saved/Protoke.project.json")
     check.note("a saved project keeps its highlighting without the model", again["words"] == words)
     s.close()
